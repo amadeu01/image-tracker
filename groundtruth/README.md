@@ -31,7 +31,8 @@ ground truth rather than the tracker's opinion of itself.
 - **`frames/`** (gitignored) — the sampled PNGs, regenerable from
   `test_videos/`. `label.html` displays them for labelling.
 - **`label.html`** + **`serve.py`** — a small local browser tool for
-  labelling/re-labelling and inspecting frames.
+  labelling/re-labelling and inspecting frames. Its DOM-free logic is in
+  **`label_lib.js`**, tested by `node --test groundtruth/label_lib.test.js`.
 - **`extract_frames.sh`** — regenerates `frames/` from `test_videos/`. It uses
   `-fps_mode passthrough` (it used to be `-vsync 0`, which ffmpeg 9 rejects);
   that flag needs **ffmpeg >= 5.1**.
@@ -108,12 +109,23 @@ videos).
 
 1. `./groundtruth/extract_frames.sh` to produce `frames/v5_*.png` ... `v8_*.png`.
 2. `python3 groundtruth/serve.py`, open
-   `http://127.0.0.1:8765/label.html?v=v5` (then `v6`, `v7`, `v8`), and click
-   the bar position on each frame (key `o` marks a frame `occluded` when it is not
-   visible, as for v1-v4). Press "save CSV": the server writes `groundtruth/v5.csv` ... `v8.csv`
-   (same columns as above). The target is the bar's sleeve end, not the plate
-   centre; the software's Bar Point is currently the plate hub centre, so
-   these labels are what decides whether that is close enough.
+   `http://127.0.0.1:8765/label.html?v=v5` (then `v6`, `v7`, `v8`).
+   - **Drafts.** `groundtruth/drafts/v5.csv` ... `v8.csv` (gitignored) hold
+     positions an agent placed by looking at the frames, never from the
+     detector or a tracking run. They are **not ground truth**. The tool loads
+     a draft when there is no saved `vN.csv` and nothing unsaved in the
+     browser; the `source:` pill says which of `browser`, `saved file`,
+     `draft` or `empty` you are looking at.
+   - **Review.** Open every frame (`←`/`→`). Click to set or correct the bar
+     position; key `o` marks a frame `occluded` when the bar end is not
+     visible, as for v1-v4. `reviewed N / 40` counts the frames you opened and
+     the list marks the rest `unopened`.
+   - **Save.** "save CSV" writes `groundtruth/v5.csv` ... `v8.csv` (same
+     columns as above). With unopened frames it asks for a second click and
+     names how many, so a skimmed draft cannot become truth by accident.
+   The target is the bar's sleeve end, not the plate centre; the software's
+   Bar Point is currently the plate hub centre, so these labels are what
+   decides whether that is close enough.
 3. Count the reps of each clip and fill `reps` in `clips.json`:
    - **Squat**: count only a full descent followed by a full ascent. Unracking,
      the walk-out and the re-rack are not reps.
@@ -124,11 +136,12 @@ videos).
      ends before the bar is back on the floor. Tiny upward blips during a
      lowering do not split a rep; a rep ends when the bar is back on the floor.
 4. Fill `plate_px` per clip: the plate's diameter in pixels in that video's
-   frame, measured with two clicks on opposite edges of the plate on a frame
-   where it is fully visible (in the GUI calibration tool, or from the image
-   coordinates in `label.html`), or an estimate that you then confirm by
-   eye. Do not take it from the detector's output; the point of the
-   manifest is an independent number.
+   frame. In `label.html` press `m` ("measure plate") on a frame where the
+   plate is fully visible and click two opposite edges of the plate; the
+   `plate NNN.N px` pill shows the distance (measuring never changes the
+   frame's label). An agent may propose a number measured the same way, which
+   you then confirm by eye. Do not take it from the detector's output; the
+   point of the manifest is an independent number.
 5. `./groundtruth/check_clips.sh`, then grade each clip, for example:
 
    ```bash
