@@ -84,6 +84,56 @@ pub fn extract_patch(frame: &Frame, cx: i64, cy: i64, radius: u32) -> Option<Pat
     Some(Patch { radius, values })
 }
 
+/// Extracts a row-major luma region of size `width x height` starting at
+/// `(x0, y0)` into `buf` (reusing its allocation).
+///
+/// Coordinates outside the frame are clamped to the nearest border pixel,
+/// matching `Preprocessor`'s clamp-to-edge boundary convention so a halo-padded
+/// ROI can be filtered once per step rather than once per candidate patch.
+pub(crate) fn extract_luma_roi(
+    frame: &Frame,
+    x0: i64,
+    y0: i64,
+    width: usize,
+    height: usize,
+    buf: &mut Vec<f32>,
+) {
+    buf.clear();
+    let fw = frame.width() as i64;
+    let fh = frame.height() as i64;
+    if fw == 0 || fh == 0 || width == 0 || height == 0 {
+        return;
+    }
+    buf.reserve(width * height);
+    let rgb = frame.rgb();
+    let row_stride = frame.width() as usize * 3;
+    let max_fx = fw - 1;
+    let max_fy = fh - 1;
+
+    if x0 >= 0 && y0 >= 0 && x0 + width as i64 <= fw && y0 + height as i64 <= fh {
+        let start_col_byte = x0 as usize * 3;
+        let end_col_byte = start_col_byte + width * 3;
+        for dy in 0..height {
+            let row_start = (y0 as usize + dy) * row_stride;
+            let row = &rgb[row_start + start_col_byte..row_start + end_col_byte];
+            for &px in row.as_chunks::<3>().0 {
+                buf.push(luma(px));
+            }
+        }
+        return;
+    }
+
+    for dy in 0..height {
+        let fy = (y0 + dy as i64).clamp(0, max_fy) as usize;
+        let row_start = fy * row_stride;
+        for dx in 0..width {
+            let fx = (x0 + dx as i64).clamp(0, max_fx) as usize;
+            let idx = row_start + fx * 3;
+            buf.push(luma([rgb[idx], rgb[idx + 1], rgb[idx + 2]]));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +217,31 @@ mod tests {
         let patch = extract_patch(&frame, 1, 1, 1).unwrap();
         assert!(patch.get(0, 0).unwrap() < patch.get(2, 0).unwrap());
         assert_eq!(patch.get(3, 0), None);
+    }
+
+    #[test]
+    fn extract_luma_roi_matches_extract_patch_and_clamps_out_of_bounds_edges() {
+        // 4x3 frame with unique RGB per pixel so luma weights and indexing are exercised.
+        let mut rgb = Vec::with_capacity(4 * 3 * 3);
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                rgb.extend_from_slice(&[x * 40 + 10, y * 60 + 20, (x + y) * 25]);
+            }
+        }
+        let frame = Frame::new(4, 3, rgb).unwrap();
+
+        // Interior 3x3 window matches extract_patch bit-for-bit.
+        let patch = extract_patch(&frame, 1, 1, 1).unwrap();
+        let mut roi = Vec::new();
+        extract_luma_roi(&frame, 0, 0, 3, 3, &mut roi);
+        assert_eq!(roi, patch.values());
+
+        // Padded ROI extending 1px past top-left and bottom-right clamps to edge pixels.
+        extract_luma_roi(&frame, -1, -1, 6, 5, &mut roi);
+        assert_eq!(roi.len(), 30);
+        // (-1, -1) clamps to (0, 0) -> same luma as (0, 0) at (1, 1) in padded ROI.
+        assert_eq!(roi[0], roi[6 + 1]);
+        // (4, 3) clamps to (3, 2) -> same luma as (3, 2) at (4, 3) in padded ROI.
+        assert_eq!(roi[4 * 6 + 5], roi[3 * 6 + 4]);
     }
 }
