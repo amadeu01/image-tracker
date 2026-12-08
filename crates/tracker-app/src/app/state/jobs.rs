@@ -293,6 +293,13 @@ impl AppState {
                         }
                     }
                     self.start_export(&results);
+                    self.live_reps = Some(results.reps.len());
+                    if let Ok(timebase) =
+                        tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
+                    {
+                        self.live_summary =
+                            self.tracking_run.live_summary(timebase, self.calibration);
+                    }
                     self.results = Some(results);
                     // Results just became available — flip the pill back
                     // (task 13.1) so the toolbar reflects the state a

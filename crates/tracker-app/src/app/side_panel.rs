@@ -36,7 +36,10 @@ pub use results::education;
 /// (guide, status, settings, results, events) renders inside one of these
 /// on the darker `side_bg` panel, instead of 12.x's bare
 /// separator-delimited stack.
-fn section_card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(super) fn section_card<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let chrome = palette::chrome_palette(ui.visuals().dark_mode);
     egui::Frame::none()
         .fill(chrome.panel_bg)
@@ -59,7 +62,7 @@ fn section_card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -
 /// (the design notes explicitly say default fonts are fine for now). Color
 /// is the existing muted `StatusKind::Neutral` (not the new chrome accent)
 /// so labels read as quiet section dividers, not clickable/emphasized text.
-fn section_label(ui: &mut egui::Ui, text: &str) {
+pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
     let spaced = text
         .to_uppercase()
         .chars()
@@ -593,46 +596,78 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
     }
 }
 
-/// Reveals `path` in the OS file manager, best-effort and non-blocking (U4.2/U4.3):
+/// Encodes an absolute filesystem path into an RFC 3986 `file://` URI so
+/// spaces, commas, `#`, `%`, etc. never break `dbus-send` `array:string:` or
+/// file-manager URI parsing.
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+fn path_to_file_uri(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(7 + raw.len());
+    out.push_str("file://");
+    for byte in raw.bytes() {
+        let unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
+        if unreserved {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Reveals `path` in the OS file manager on a short-lived background thread so
+/// `canonicalize()` and child process reaping never touch the UI thread
+/// (`docs/gui-threading.md`):
 /// - macOS: `open -R <file>` highlights the exact file in Finder.
-/// - Linux: tries `org.freedesktop.FileManager1.ShowItems` via `dbus-send`
-///   (selects the exact file in Nautilus/Dolphin/Thunar), falling back to
-///   `xdg-open <dir>`.
+/// - Linux: tries `org.freedesktop.FileManager1.ShowItems` via `dbus-send
+///   --print-reply`, falling back to `xdg-open <dir>` whenever D-Bus or
+///   `FileManager1` is unavailable or returns non-zero.
 /// - Windows: `explorer <dir>`.
 fn open_containing_folder(path: &std::path::Path) {
-    let dir = path.parent().unwrap_or(path);
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let dir = path.parent().unwrap_or(&path).to_path_buf();
 
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("explorer").arg(dir).spawn();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result = {
-        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let uri = format!("file://{}", abs.display());
-        let dbus = std::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--dest=org.freedesktop.FileManager1",
-                "--type=method_call",
-                "/org/freedesktop/FileManager1",
-                "org.freedesktop.FileManager1.ShowItems",
-                &format!("array:string:{uri}"),
-                "string:",
-            ])
-            .spawn();
-        match dbus {
-            Ok(child) => Ok(child),
-            Err(_) => std::process::Command::new("xdg-open").arg(dir).spawn(),
+        #[cfg(target_os = "macos")]
+        let status = std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .status();
+
+        #[cfg(target_os = "windows")]
+        let status = std::process::Command::new("explorer").arg(&dir).status();
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let status = {
+            let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let uri = path_to_file_uri(&abs);
+            let dbus_ok = std::process::Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.FileManager1",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    &format!("array:string:{uri}"),
+                    "string:",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if dbus_ok {
+                Ok(std::process::ExitStatus::default())
+            } else {
+                std::process::Command::new("xdg-open").arg(&dir).status()
+            }
+        };
+
+        if let Err(e) = status {
+            tracing::warn!(dir = %dir.display(), error = %e, "failed to open containing folder");
         }
-    };
-
-    if let Err(e) = result {
-        tracing::warn!(dir = %dir.display(), error = %e, "failed to open containing folder");
-    }
+    });
 }
 
 fn events_section(ui: &mut egui::Ui, state: &AppState) {
@@ -671,4 +706,15 @@ fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color3
         ui.weak(format!("{key}:"));
         ui.colored_label(color, value);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_to_file_uri_percent_encodes_spaces_and_commas() {
+        let uri = path_to_file_uri(std::path::Path::new("/tmp/WhatsApp Video, 100% #1.mp4"));
+        assert_eq!(uri, "file:///tmp/WhatsApp%20Video%2C%20100%25%20%231.mp4");
+    }
 }

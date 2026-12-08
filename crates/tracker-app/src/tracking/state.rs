@@ -297,11 +297,12 @@ impl TrackingRunState {
             LivePhase::Eccentric
         } else {
             // Near zero velocity: if the most recent non-idle motion in the
-            // last ~1s was descending, report Bottom; otherwise Idle.
+            // last ~1.0s was descending, report Bottom; otherwise Idle.
+            let lookback = (timebase.fps().round() as usize).clamp(10, 240);
             let recent_desc = velocity
                 .iter()
                 .rev()
-                .take(30)
+                .take(lookback)
                 .find(|s| s.vy.abs() > min_v)
                 .is_some_and(|s| s.vy > min_v);
             if recent_desc {
@@ -638,5 +639,45 @@ mod tests {
 
         let err = TrackingMessage::Error("x".to_string());
         assert_eq!(err.video_frame_index(), None);
+    }
+
+    #[test]
+    fn live_summary_detects_eccentric_bottom_concentric_and_completed_reps() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        assert_eq!(state.live_summary(tb, None), None);
+
+        // Descent (y increasing -> vy > 0 -> Eccentric)
+        for i in 0..=10u64 {
+            state.apply(progress(i, i as f64 * 12.0));
+        }
+        let desc = state.live_summary(tb, None).unwrap();
+        assert_eq!(desc.current_phase, LivePhase::Eccentric);
+        assert_eq!(desc.completed_reps, 0);
+
+        // Brief pause at the bottom -> Bottom (recent motion was descending)
+        for i in 11..=16u64 {
+            state.apply(progress(i, 120.0));
+        }
+        let bot = state.live_summary(tb, None).unwrap();
+        assert_eq!(bot.current_phase, LivePhase::Bottom);
+
+        // Ascent (y decreasing -> vy < 0 -> Concentric) completing 1 rep
+        for i in 17..=26u64 {
+            state.apply(progress(i, (26 - i) as f64 * 12.0));
+        }
+        let asc = state.live_summary(tb, None).unwrap();
+        assert_eq!(asc.current_phase, LivePhase::Concentric);
+        assert_eq!(asc.completed_reps, 1);
+        assert_eq!(asc.rep_means.len(), 1);
+        assert_eq!(asc.rep_losses, vec![None]);
+        assert!(asc.current_velocity.unwrap() > 0.0);
+
+        // Rest at lockout -> Idle (recent motion was ascending, not descending)
+        for i in 27..=34u64 {
+            state.apply(progress(i, 0.0));
+        }
+        let rest = state.live_summary(tb, None).unwrap();
+        assert_eq!(rest.current_phase, LivePhase::Idle);
     }
 }

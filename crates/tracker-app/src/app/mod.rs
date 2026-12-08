@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -76,12 +77,19 @@ pub struct TrackerApp {
     pub filmstrip_override: Option<bool>,
     /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
     pub viewport: viewport::VideoViewport,
+    /// Set when `Space+drag` panned the video so releasing `Space` does not
+    /// also toggle rep-clip playback.
+    pub space_pan_used: bool,
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
     pending_file_dialog: Option<FileDialogFuture>,
     /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
     probe: Option<ProbeHandle>,
     /// Last persisted logical window size `[w, h]` (U1.3).
     last_window_size: Option<[f32; 2]>,
+    /// Debounced pending window-size save `(last_changed, [w, h])` flushed
+    /// off-thread after 600ms idle or on `App::on_exit` — never synchronous
+    /// disk I/O inside `update()` (`docs/gui-threading.md`).
+    pending_window_save: Option<(Instant, [f32; 2])>,
 }
 
 impl TrackerApp {
@@ -107,9 +115,11 @@ impl TrackerApp {
             system_dark_mode: None,
             filmstrip_override: None,
             viewport: viewport::VideoViewport::default(),
+            space_pan_used: false,
             pending_file_dialog: None,
             probe: None,
             last_window_size: theme::load_window_size(),
+            pending_window_save: None,
         }
     }
 
@@ -287,9 +297,10 @@ impl TrackerApp {
     }
 
     /// Starts the non-blocking native file dialog (`rfd::AsyncFileDialog`,
-    /// PLAN 18.2 / U4.1). Safe on both macOS AppKit main thread and Linux
-    /// `xdg-desktop-portal` without freezing the render loop.
-    pub fn prompt_open_video(&mut self) {
+    /// PLAN 18.2 / U4.1) and polls it once immediately so the `RepaintWaker`
+    /// is registered on this frame (the dialog opens right away without
+    /// waiting for another UI event).
+    pub fn prompt_open_video(&mut self, ctx: &egui::Context) {
         if self.pending_file_dialog.is_some() {
             return;
         }
@@ -299,6 +310,8 @@ impl TrackerApp {
             .add_filter("Video", VIDEO_EXTENSIONS)
             .pick_file();
         self.pending_file_dialog = Some(Box::pin(fut));
+        self.poll_file_dialog(ctx);
+        ctx.request_repaint();
     }
 
     /// Polls any in-flight `AsyncFileDialog` future without blocking.
@@ -397,14 +410,32 @@ impl TrackerApp {
             .last_window_size
             .map(|prev| (prev[0] - rounded[0]).abs() >= 4.0 || (prev[1] - rounded[1]).abs() >= 4.0)
             .unwrap_or(true);
-        if changed && !ctx.input(|i| i.pointer.any_down()) {
-            self.last_window_size = Some(rounded);
-            theme::save_window_size(rounded[0], rounded[1]);
+        if changed {
+            let pending_differs = self
+                .pending_window_save
+                .map(|(_, s)| (s[0] - rounded[0]).abs() >= 4.0 || (s[1] - rounded[1]).abs() >= 4.0)
+                .unwrap_or(true);
+            if pending_differs {
+                self.pending_window_save = Some((Instant::now(), rounded));
+                ctx.request_repaint_after(Duration::from_millis(650));
+            }
+        }
+        if let Some((since, target)) = self.pending_window_save {
+            if since.elapsed() >= Duration::from_millis(600) {
+                self.pending_window_save = None;
+                self.last_window_size = Some(target);
+                std::thread::spawn(move || theme::save_window_size(target[0], target[1]));
+            }
         }
     }
 }
 
 impl eframe::App for TrackerApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some((_, target)) = self.pending_window_save.take() {
+            theme::save_window_size(target[0], target[1]);
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Track OS theme + keep our chrome visuals installed (13.7 + U1.1).
         {
@@ -476,7 +507,12 @@ impl eframe::App for TrackerApp {
                 ctx.request_repaint();
             }
         }
-        handle_shortcuts(ctx, self.state.as_mut(), &mut self.viewport);
+        handle_shortcuts(
+            ctx,
+            self.state.as_mut(),
+            &mut self.viewport,
+            &mut self.space_pan_used,
+        );
         self.maybe_persist_window_size(ctx);
 
         let probing = self.probing_label();
@@ -498,6 +534,7 @@ fn handle_shortcuts(
     ctx: &egui::Context,
     state: Option<&mut AppState>,
     viewport: &mut viewport::VideoViewport,
+    space_pan_used: &mut bool,
 ) {
     let Some(state) = state else {
         return;
@@ -505,12 +542,12 @@ fn handle_shortcuts(
     if ctx.wants_keyboard_input() {
         return;
     }
-    let (left, right, shift, space, reset_zoom) = ctx.input(|i| {
+    let (left, right, shift, space_released, reset_zoom) = ctx.input(|i| {
         (
             i.key_pressed(egui::Key::ArrowLeft),
             i.key_pressed(egui::Key::ArrowRight),
             i.modifiers.shift,
-            i.key_pressed(egui::Key::Space) && !i.modifiers.any(),
+            i.key_released(egui::Key::Space) && !i.modifiers.any(),
             i.key_pressed(egui::Key::Num0) && !i.modifiers.any(),
         )
     });
@@ -521,9 +558,13 @@ fn handle_shortcuts(
     if right {
         state.set_frame(state.current_frame as i64 + step);
     }
-    if space && state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
-        let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
-        state.toggle_rep_clip(target);
+    if space_released {
+        if *space_pan_used {
+            *space_pan_used = false;
+        } else if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+            let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
+            state.toggle_rep_clip(target);
+        }
     }
     if reset_zoom {
         viewport.reset();

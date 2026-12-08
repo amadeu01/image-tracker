@@ -36,7 +36,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                     paint_drop_overlay(ui.painter(), ui.max_rect(), &chrome);
                 }
                 if want_open {
-                    app.prompt_open_video();
+                    app.prompt_open_video(ctx);
                 }
                 return;
             }
@@ -79,6 +79,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 .as_ref()
                 .map(|s| s.mode())
                 .unwrap_or(Mode::ViewOnly);
+            let space_held = !ctx.wants_keyboard_input()
+                && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.any());
             if response.hovered() {
                 let (zoom_delta, scroll_y, cmd_or_ctrl) = ctx.input(|i| {
                     (
@@ -111,21 +113,28 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
 
             let pan_drag = response.dragged_by(egui::PointerButton::Middle)
                 || response.dragged_by(egui::PointerButton::Secondary)
+                || (space_held && response.dragged_by(egui::PointerButton::Primary))
                 || (app.viewport.is_zoomed()
                     && mode == Mode::ViewOnly
                     && response.dragged_by(egui::PointerButton::Primary));
             if pan_drag {
+                if space_held {
+                    app.space_pan_used = true;
+                }
                 app.viewport
                     .pan_by(response.drag_delta(), canvas_rect, tex_size);
             }
 
-            // Contextual pointer cursor (U1.3).
+            // Contextual pointer cursor (U1.3 / U3.1).
             if response.hovered() {
-                let cursor = match mode {
-                    Mode::PlacingSeed | Mode::Calibrating { .. } => egui::CursorIcon::Crosshair,
-                    Mode::ViewOnly if pan_drag => egui::CursorIcon::Grabbing,
-                    Mode::ViewOnly if app.viewport.is_zoomed() => egui::CursorIcon::Grab,
-                    Mode::ViewOnly => egui::CursorIcon::Default,
+                let cursor = if pan_drag {
+                    egui::CursorIcon::Grabbing
+                } else if space_held || (mode == Mode::ViewOnly && app.viewport.is_zoomed()) {
+                    egui::CursorIcon::Grab
+                } else if matches!(mode, Mode::PlacingSeed | Mode::Calibrating { .. }) {
+                    egui::CursorIcon::Crosshair
+                } else {
+                    egui::CursorIcon::Default
                 };
                 ctx.set_cursor_icon(cursor);
             }
@@ -247,11 +256,26 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             }
 
             // Live growing bar path during active tracking (PLAN 15.5 / U2.3).
+            // Mirrors 19.1's `show_path` scoping: when `show_path` is off,
+            // draws a recent ~120-frame tail so multi-rep tracking stays clean;
+            // when `show_path` is on, draws the whole run.
             if state.results.is_none()
                 && !state.tracking_run.samples.is_empty()
                 && (state.is_tracking() || state.tracking_run.running)
             {
-                draw_live_bar_path(&painter, image_rect, tex_size, &state.tracking_run.samples);
+                let samples = &state.tracking_run.samples;
+                let slice = if state.show_path() || samples.len() <= 120 {
+                    samples.as_slice()
+                } else {
+                    &samples[samples.len() - 120..]
+                };
+                draw_polyline_segments(
+                    &painter,
+                    image_rect,
+                    tex_size,
+                    slice.iter().map(|s| (s.position, s.source)),
+                    egui::Color32::from_rgb(110, 163, 236),
+                );
             }
 
             // Live tracking crosshair (frozen & gray when searching/lost, 10.2).
@@ -285,7 +309,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             if let Some(results) = &state.results {
                 let points = results.path_points_to_draw(state.selected_rep, state.show_path());
                 if !points.is_empty() {
-                    draw_bar_path(&painter, image_rect, tex_size, points);
+                    draw_polyline_segments(
+                        &painter,
+                        image_rect,
+                        tex_size,
+                        points.iter().map(|p| (p.position, p.source)),
+                        egui::Color32::from_rgb(60, 200, 90),
+                    );
                     if let Some(point) = results.bar_path.position_at(state.current_frame) {
                         draw_crosshair(
                             &painter,
@@ -312,11 +342,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         format_clip_time(e, state.metadata.fps_num, state.metadata.fps_den),
                     );
                     let y_offset = if decoding_current { 36.0 } else { 10.0 };
+                    // Always use dark-mode bright accent on the fixed dark
+                    // translucent backdrop so contrast stays high in light mode.
                     paint_badge(
                         &painter,
                         canvas_rect.min + egui::vec2(10.0, y_offset),
                         &label,
-                        chrome.accent,
+                        palette::chrome_palette(true).accent,
                     );
                 }
             }
@@ -324,7 +356,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // Live velocity HUD top-right (PLAN 13.6 / U2.2).
             if state.display_mode() == DisplayMode::Live || state.is_tracking() {
                 if let Some(summary) = state.live_summary() {
-                    live_panel::paint_video_velocity_hud(&painter, canvas_rect, summary, dark_mode);
+                    live_panel::paint_video_velocity_hud(&painter, canvas_rect, summary);
                 }
             }
 
@@ -360,63 +392,41 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
         });
 }
 
-/// Draws a live growing polyline from `TrackingRunState::samples` during active
-/// tracking (PLAN 15.5 / U2.3) — zero heap allocations.
-fn draw_live_bar_path(
+/// Shared polyline renderer for both Review `PathPoint`s and Live `Sample`s:
+/// `tracked_color` for Tracked segments, orange for Interpolated gaps.
+fn draw_polyline_segments(
     painter: &egui::Painter,
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
-    samples: &[tracker_core::Sample],
+    mut points: impl Iterator<Item = (tracker_core::Point, tracker_core::Source)>,
+    tracked_color: egui::Color32,
 ) {
-    let tracked = egui::Color32::from_rgb(110, 163, 236);
     let interpolated = egui::Color32::from_rgb(255, 165, 0);
-    for pair in samples.windows(2) {
-        let (Some(a), Some(b)) = (
-            image_px_to_screen(image_rect, image_native_size, pair[0].position),
-            image_px_to_screen(image_rect, image_native_size, pair[1].position),
-        ) else {
-            continue;
-        };
-        let color = if pair[0].source == tracker_core::Source::Interpolated
-            || pair[1].source == tracker_core::Source::Interpolated
-        {
-            interpolated
-        } else {
-            tracked
-        };
-        painter.line_segment([a, b], egui::Stroke::new(2.0_f32, color));
-    }
-}
-
-/// Draws the Bar Path as a polyline: green for Tracked, orange for Interpolated.
-fn draw_bar_path(
-    painter: &egui::Painter,
-    image_rect: egui::Rect,
-    image_native_size: egui::Vec2,
-    points: &[tracker_core::PathPoint],
-) {
-    let tracked = egui::Color32::from_rgb(60, 200, 90);
-    let interpolated = egui::Color32::from_rgb(255, 165, 0);
-    for pair in points.windows(2) {
-        let (Some(a), Some(b)) = (
-            image_px_to_screen(image_rect, image_native_size, pair[0].position),
-            image_px_to_screen(image_rect, image_native_size, pair[1].position),
-        ) else {
-            continue;
-        };
-        let color = if pair[0].source == tracker_core::Source::Interpolated
-            || pair[1].source == tracker_core::Source::Interpolated
-        {
-            interpolated
-        } else {
-            tracked
-        };
-        painter.line_segment([a, b], egui::Stroke::new(2.0_f32, color));
+    let Some(mut prev) = points.next() else {
+        return;
+    };
+    for curr in points {
+        if let (Some(a), Some(b)) = (
+            image_px_to_screen(image_rect, image_native_size, prev.0),
+            image_px_to_screen(image_rect, image_native_size, curr.0),
+        ) {
+            let color = if prev.1 == tracker_core::Source::Interpolated
+                || curr.1 == tracker_core::Source::Interpolated
+            {
+                interpolated
+            } else {
+                tracked_color
+            };
+            painter.line_segment([a, b], egui::Stroke::new(2.0_f32, color));
+        }
+        prev = curr;
     }
 }
 
 /// GPU-sampled 3× precision magnifier loupe drawn near the cursor during
-/// Seed placement and Calibration (U3.1) — zero CPU pixel copies.
+/// Seed placement and Calibration (U3.1) — zero CPU pixel copies. Uses
+/// `viewport::loupe_sample_rects` so near frame edges the in-bounds region is
+/// clipped instead of stretched, keeping `image_px` aligned on the crosshair.
 fn paint_precision_loupe(
     painter: &egui::Painter,
     canvas_rect: egui::Rect,
@@ -426,9 +436,6 @@ fn paint_precision_loupe(
     image_px: tracker_core::Point,
     chrome: &palette::ChromePalette,
 ) {
-    if image_size.x <= 0.0 || image_size.y <= 0.0 {
-        return;
-    }
     let loupe_size = 96.0_f32;
     let offset = egui::vec2(22.0, -loupe_size - 22.0);
     let mut min = cursor + offset;
@@ -441,16 +448,15 @@ fn paint_precision_loupe(
     let loupe_rect = egui::Rect::from_min_size(min, egui::Vec2::splat(loupe_size));
 
     let sample_half_px = 16.0_f32; // 32x32 image px magnified into 96x96 -> 3×
-    let u0 = ((image_px.x as f32 - sample_half_px) / image_size.x).clamp(0.0, 1.0);
-    let v0 = ((image_px.y as f32 - sample_half_px) / image_size.y).clamp(0.0, 1.0);
-    let u1 = ((image_px.x as f32 + sample_half_px) / image_size.x).clamp(0.0, 1.0);
-    let v1 = ((image_px.y as f32 + sample_half_px) / image_size.y).clamp(0.0, 1.0);
-    let uv = egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1));
+    let Some((dest_rect, uv)) =
+        super::viewport::loupe_sample_rects(loupe_rect, image_size, image_px, sample_half_px)
+    else {
+        return;
+    };
 
     painter.rect_filled(loupe_rect.expand(2.0), 6.0, chrome.app_bg);
-    painter.image(texture.id(), loupe_rect, uv, egui::Color32::WHITE);
+    painter.image(texture.id(), dest_rect, uv, egui::Color32::WHITE);
     painter.rect_stroke(loupe_rect, 4.0, egui::Stroke::new(1.5f32, chrome.accent));
-    // Fine center crosshair inside loupe.
     let c = loupe_rect.center();
     let cross = egui::Stroke::new(
         1.0f32,

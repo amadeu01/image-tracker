@@ -62,13 +62,13 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     .on_hover_text(open_tooltip)
                     .clicked()
                 {
-                    app.prompt_open_video();
+                    app.prompt_open_video(ctx);
                 }
                 let open_shortcut = ui.ctx().input(|i| {
                     i.key_pressed(egui::Key::O) && (i.modifiers.command || i.modifiers.ctrl)
                 });
                 if open_shortcut {
-                    app.prompt_open_video();
+                    app.prompt_open_video(ctx);
                 }
                 ui.separator();
 

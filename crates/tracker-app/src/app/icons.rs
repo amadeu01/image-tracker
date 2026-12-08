@@ -36,6 +36,10 @@ pub enum Icon {
     Eye,
     /// Slashed eye (per-rep bar path only).
     EyeOff,
+    /// Right-pointing triangle (play rep clip).
+    Play,
+    /// Filled square (stop rep clip).
+    Stop,
 }
 
 /// Paints `icon` centered inside `rect` using `color`.
@@ -133,6 +137,20 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                     stroke,
                 );
             }
+        }
+        Icon::Play => {
+            let r = s * 0.34;
+            let pts = vec![
+                Pos2::new(c.x - r * 0.65, c.y - r),
+                Pos2::new(c.x + r * 0.95, c.y),
+                Pos2::new(c.x - r * 0.65, c.y + r),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        Icon::Stop => {
+            let side = s * 0.56;
+            let sq = Rect::from_center_size(c, Vec2::splat(side));
+            painter.rect_filled(sq, 1.5, color);
         }
     }
 }

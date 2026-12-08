@@ -16,21 +16,22 @@ const REP_ROW_HEIGHT: f32 = 25.0;
 /// ▶ button width, right-aligned in each row.
 const REP_PLAY_WIDTH: f32 = 24.0;
 
-/// Computes responsive left x-offsets for the 6 text columns (#, DEPTH, PEAK V,
-/// MEAN V, LOSS, TIME) from the allocated row width (U1.5). Fills the full
-/// width before the right-aligned ▶ button so columns stay spacious in a 460px
-/// panel and never collide for wide uncalibrated `px/s` values.
+/// Computes responsive column anchor x-offsets inside a row (U1.5):
+/// - `#` (left-aligned at `col[0]`)
+/// - `DEPTH`, `PEAK V`, `MEAN V`, `LOSS` (right-aligned at `col[1..=4]` so
+///   decimal places and digits align cleanly across rows)
+/// - `TIME` (left-aligned at `col[5]`)
 fn rep_col_offsets(row_width: f32) -> [f32; 6] {
     let usable = (row_width - REP_PLAY_WIDTH - 14.0).max(220.0);
     let x0 = 10.0;
     let span = usable - x0;
     [
         x0,
-        x0 + span * 0.08,
-        x0 + span * 0.24,
-        x0 + span * 0.42,
-        x0 + span * 0.60,
-        x0 + span * 0.77,
+        x0 + span * 0.21,
+        x0 + span * 0.39,
+        x0 + span * 0.57,
+        x0 + span * 0.74,
+        x0 + span * 0.78,
     ]
 }
 
@@ -124,21 +125,40 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
     let col_x = rep_col_offsets(header_rect.width());
     let header_painter = ui.painter_at(header_rect);
+    let col_align = [
+        egui::Align2::LEFT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::LEFT_CENTER,
+    ];
     for (i, ((label, tooltip), x)) in headers.iter().zip(col_x).enumerate() {
         header_painter.text(
             egui::pos2(header_rect.left() + x, header_rect.center().y),
-            egui::Align2::LEFT_CENTER,
+            col_align[i],
             label,
             egui::FontId::monospace(9.5),
             weak_color,
         );
-        let next_x = col_x
-            .get(i + 1)
-            .copied()
-            .unwrap_or((header_rect.width() - REP_PLAY_WIDTH - 6.0).max(x + 24.0));
+        let (cell_left, cell_right) = match i {
+            0 => (0.0, (col_x[1] - 32.0).max(col_x[0] + 18.0)),
+            1..=4 => {
+                let prev = if i == 1 {
+                    (col_x[1] - 46.0).max(col_x[0] + 18.0)
+                } else {
+                    col_x[i - 1]
+                };
+                (prev, col_x[i])
+            }
+            _ => (
+                col_x[5],
+                (header_rect.width() - REP_PLAY_WIDTH - 6.0).max(col_x[5] + 24.0),
+            ),
+        };
         let cell_rect = egui::Rect::from_min_max(
-            egui::pos2(header_rect.left() + x, header_rect.top()),
-            egui::pos2(header_rect.left() + next_x, header_rect.bottom()),
+            egui::pos2(header_rect.left() + cell_left, header_rect.top()),
+            egui::pos2(header_rect.left() + cell_right, header_rect.bottom()),
         );
         ui.interact(
             cell_rect,
@@ -182,24 +202,24 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             loss_color,
         );
         let cy = rect.center().y;
-        let col = |x: f32, text: &str, color: egui::Color32| {
+        let col = |idx: usize, text: &str, color: egui::Color32| {
             painter.text(
-                egui::pos2(rect.left() + x, cy),
-                egui::Align2::LEFT_CENTER,
+                egui::pos2(rect.left() + col_x[idx], cy),
+                col_align[idx],
                 text,
                 font.clone(),
                 color,
             );
         };
-        col(col_x[0], &(i + 1).to_string(), weak_color);
-        col(col_x[1], &row.depth, text_color);
-        col(col_x[2], &row.peak, text_color);
-        col(col_x[3], &row.mean, text_color);
+        col(0, &(i + 1).to_string(), weak_color);
+        col(1, &row.depth, text_color);
+        col(2, &row.peak, text_color);
+        col(3, &row.mean, text_color);
         match row.loss {
-            Some(loss) => col(col_x[4], &format!("-{:.1}%", loss.max(0.0)), loss_color),
-            None => col(col_x[4], "—", weak_color),
+            Some(loss) => col(4, &format!("-{:.1}%", loss.max(0.0)), loss_color),
+            None => col(4, "—", weak_color),
         }
-        col(col_x[5], &row.range, weak_color);
+        col(5, &row.range, weak_color);
 
         // ▶ (or ■ while looping) button, right-aligned; its response is
         // checked before the row's so a ▶ click never also row-selects.

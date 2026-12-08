@@ -151,14 +151,13 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             // timecode readout matching the VBT design mock.
             if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
                 let playing = state.rep_clip().is_some();
-                let play_label = if playing { "■" } else { "▶" };
+                let play_icon = if playing { Icon::Stop } else { Icon::Play };
                 let play_tip = if playing {
                     "stop rep clip loop (Space)"
                 } else {
                     "play selected rep as a loop (Space)"
                 };
-                if ui
-                    .add_sized(egui::vec2(30.0, 28.0), egui::Button::new(play_label))
+                if icons::icon_label_button(ui, play_icon, None, playing)
                     .on_hover_text(play_tip)
                     .clicked()
                 {

@@ -148,6 +148,56 @@ impl VideoViewport {
     }
 }
 
+/// Computes the destination sub-rect inside `loupe_rect` and matching clamped
+/// UV rect `[0..1]` for a magnifier centered on `image_px` sampling
+/// `±sample_half_px` around it. Near frame edges, the sampled region is
+/// clipped rather than stretched so `image_px` stays strictly aligned with
+/// `loupe_rect.center()` (the crosshair).
+pub fn loupe_sample_rects(
+    loupe_rect: Rect,
+    image_size: Vec2,
+    image_px: tracker_core::Point,
+    sample_half_px: f32,
+) -> Option<(Rect, Rect)> {
+    if image_size.x <= 0.0 || image_size.y <= 0.0 || sample_half_px <= 0.0 {
+        return None;
+    }
+    let span = 2.0 * sample_half_px;
+    let raw_x0 = image_px.x as f32 - sample_half_px;
+    let raw_y0 = image_px.y as f32 - sample_half_px;
+    let raw_x1 = image_px.x as f32 + sample_half_px;
+    let raw_y1 = image_px.y as f32 + sample_half_px;
+
+    let cx0 = raw_x0.clamp(0.0, image_size.x);
+    let cy0 = raw_y0.clamp(0.0, image_size.y);
+    let cx1 = raw_x1.clamp(0.0, image_size.x);
+    let cy1 = raw_y1.clamp(0.0, image_size.y);
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return None;
+    }
+
+    let fx0 = (cx0 - raw_x0) / span;
+    let fy0 = (cy0 - raw_y0) / span;
+    let fx1 = (cx1 - raw_x0) / span;
+    let fy1 = (cy1 - raw_y0) / span;
+
+    let dest = Rect::from_min_max(
+        Pos2::new(
+            loupe_rect.left() + fx0 * loupe_rect.width(),
+            loupe_rect.top() + fy0 * loupe_rect.height(),
+        ),
+        Pos2::new(
+            loupe_rect.left() + fx1 * loupe_rect.width(),
+            loupe_rect.top() + fy1 * loupe_rect.height(),
+        ),
+    );
+    let uv = Rect::from_min_max(
+        Pos2::new(cx0 / image_size.x, cy0 / image_size.y),
+        Pos2::new(cx1 / image_size.x, cy1 / image_size.y),
+    );
+    Some((dest, uv))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +249,22 @@ mod tests {
         assert_eq!(vp.consume_patch_scroll(6.0), 1);
         // Discrete mouse wheel tick (~28pt) steps by 2.
         assert_eq!(vp.consume_patch_scroll(-28.0), -2);
+    }
+
+    #[test]
+    fn loupe_sample_rects_keeps_edge_pixel_centered_without_stretching() {
+        let loupe = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::splat(96.0));
+        let img = Vec2::new(200.0, 200.0);
+        // Cursor at (0, 0): top-left half of loupe is out of image, so dest
+        // starts at the loupe center (148, 148) and maps uv (0,0) there.
+        let (dest, uv) =
+            loupe_sample_rects(loupe, img, tracker_core::Point::new(0.0, 0.0), 16.0).unwrap();
+        assert!((dest.left() - 148.0).abs() < 1e-3);
+        assert!((dest.top() - 148.0).abs() < 1e-3);
+        assert!((dest.right() - 196.0).abs() < 1e-3);
+        assert!((dest.bottom() - 196.0).abs() < 1e-3);
+        assert!((uv.left() - 0.0).abs() < 1e-5);
+        assert!((uv.top() - 0.0).abs() < 1e-5);
+        assert!((uv.right() - 16.0 / 200.0).abs() < 1e-5);
     }
 }

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Package tracker-app as a native macOS application bundle (Image Tracker.app)
-# with Retina HiDPI support, Dock icon (.icns), and Finder "Open With" video
-# file associations.
+# with Retina HiDPI support, Dock icon (.icns), Homebrew PATH discovery for
+# ffmpeg/ffprobe when launched from Finder/Spotlight, and video document types.
+#
+# Note: Finder "Open With" delivers macOS AppleEvents rather than argv;
+# launching via `open "Image Tracker.app" --args <video>` or dragging a video
+# onto the open window opens it immediately.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,14 +23,25 @@ cargo build --release -p tracker-app
 
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
-cp target/release/tracker-app "${MACOS_DIR}/tracker-app"
+cp target/release/tracker-app "${MACOS_DIR}/tracker-app-bin"
 
-# Generate .icns from assets/icons/image-tracker.png when sips/iconutil exist.
+# Wrapper ensures Finder/Spotlight launches inherit Homebrew/MacPorts PATH so
+# ffmpeg and ffprobe are found without launching from a terminal.
+cat > "${MACOS_DIR}/tracker-app" <<'WRAPPER'
+#!/usr/bin/env bash
+export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "${DIR}/tracker-app-bin" "$@"
+WRAPPER
+chmod +x "${MACOS_DIR}/tracker-app"
+
+# Generate .icns from assets/icons/image-tracker.png using Apple's standard
+# iconset sizes (16, 32, 128, 256, 512 and @2x variants).
 if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     ICONSET="$(mktemp -d)/image-tracker.iconset"
     mkdir -p "$ICONSET"
     SRC_ICON="assets/icons/image-tracker.png"
-    for sz in 16 32 64 128 256 512; do
+    for sz in 16 32 128 256 512; do
         sips -z "$sz" "$sz" "$SRC_ICON" --out "${ICONSET}/icon_${sz}x${sz}.png" >/dev/null
         sz2=$((sz * 2))
         sips -z "$sz2" "$sz2" "$SRC_ICON" --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
@@ -65,6 +80,14 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
             <string>Video</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>mp4</string>
+                <string>mov</string>
+                <string>mkv</string>
+                <string>avi</string>
+                <string>webm</string>
+            </array>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.mpeg-4</string>

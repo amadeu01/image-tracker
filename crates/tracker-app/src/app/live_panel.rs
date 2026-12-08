@@ -12,6 +12,7 @@
 use eframe::egui;
 
 use super::palette::{self, LossSeverity, StatusKind};
+use super::side_panel::{section_card, section_label};
 use super::state::AppState;
 use crate::tracking::{LivePhase, LiveSummary};
 
@@ -113,10 +114,9 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     let latest_loss = summary
         .and_then(|s| s.rep_losses.iter().rev().flatten().copied().next())
         .map(|l| l.max(0.0));
-    card_frame(&chrome).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    section_card(ui, |ui| {
         ui.horizontal(|ui| {
-            card_kicker(ui, "VELOCITY LOSS VS REP 1", weak);
+            section_label(ui, "Velocity loss vs rep 1");
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| match latest_loss {
@@ -170,9 +170,8 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     ui.add_space(12.0);
 
     // -- Completed reps compact list --------------------------------------
-    card_frame(&chrome).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        card_kicker(ui, "COMPLETED REPS", weak);
+    section_card(ui, |ui| {
+        section_label(ui, "Completed reps");
         ui.add_space(4.0);
         match summary {
             Some(s) if !s.rep_means.is_empty() => {
@@ -244,19 +243,22 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
 
 /// Draws the top-right translucent live velocity badge over `canvas_rect`
 /// while tracking is active or Live mode is selected with a summary.
+/// Always uses dark-palette foreground colors because the badge sits on a
+/// fixed dark translucent backdrop (`#141416`, readable over bright or dark
+/// video in both light and dark app themes).
 pub fn paint_video_velocity_hud(
     painter: &egui::Painter,
     canvas_rect: egui::Rect,
     summary: &LiveSummary,
-    dark_mode: bool,
 ) {
     let Some(vel) = summary.current_velocity else {
         return;
     };
-    let chrome = palette::chrome_palette(dark_mode);
+    let dark_chrome = palette::chrome_palette(true);
     let unit = if summary.calibrated { "m/s" } else { "px/s" };
     let val_str = format!("{} {unit}", format_live_velocity(vel, summary.calibrated));
-    let (phase_label, phase_color, _) = phase_style(summary.current_phase, true, chrome.accent);
+    let (phase_label, phase_color, _) =
+        phase_style(summary.current_phase, true, dark_chrome.accent);
 
     let val_galley = painter.layout_no_wrap(val_str, egui::FontId::monospace(20.0), phase_color);
     let phase_galley = painter.layout_no_wrap(
@@ -342,7 +344,20 @@ fn paint_loss_bar(
         return;
     }
     let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, chrome.button_bg);
+    // Use `side_bg` + hairline border for the unfilled track so it stays
+    // clearly distinguishable from `panel_bg` (#ffffff) in light mode as well
+    // as dark mode.
+    let track_bg = if dark_mode {
+        chrome.button_bg
+    } else {
+        chrome.side_bg
+    };
+    painter.rect(
+        rect,
+        4.0,
+        track_bg,
+        egui::Stroke::new(1.0f32, chrome.border),
+    );
     let frac = (loss_pct / max_pct).clamp(0.0, 1.0) as f32;
     if frac > 0.0 {
         let sev = palette::loss_severity(loss_pct, threshold);
