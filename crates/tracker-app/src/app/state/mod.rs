@@ -313,6 +313,9 @@ pub struct AppState {
     /// `VelocityError`), the previous value is left in place rather than
     /// cleared — see `live_rep_count`'s doc comment for why.
     live_reps: Option<usize>,
+    /// Live VBT HUD snapshot (PLAN 13.6 / UI U2.2), updated alongside
+    /// `live_reps` while tracking is active.
+    live_summary: Option<crate::tracking::LiveSummary>,
     /// Recent app events (task 7.2), newest last, capped at `MAX_EVENTS`.
     /// Fed from the same call sites that already emit `tracing` breadcrumbs,
     /// so the side panel gives on-screen visibility into the same history
@@ -392,6 +395,7 @@ impl AppState {
             results: None,
             suggested_tracker: None,
             live_reps: None,
+            live_summary: None,
             events: VecDeque::new(),
             start_time: Instant::now(),
             settings: TrackingSettings::default(),
@@ -626,6 +630,7 @@ impl AppState {
         self.bar_path = None;
         self.results = None;
         self.live_reps = None;
+        self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
         self.mode = Mode::ViewOnly;

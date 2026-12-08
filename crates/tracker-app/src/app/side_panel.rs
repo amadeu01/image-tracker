@@ -13,9 +13,11 @@
 
 use eframe::egui;
 
+use super::icons;
+use super::live_panel;
 use super::palette::{self, LossSeverity, StatusKind};
 use super::results::{self, headline_card, rep_table, velocity_chart};
-use super::state::{AppState, EventLevel};
+use super::state::{AppState, DisplayMode, EventLevel};
 
 /// Widened 320 → 460 in task 13.7 to match the design mock's fixed 460px
 /// right column (13.3 had already widened 260 → 320 for the rep table);
@@ -126,21 +128,79 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                     section_card(ui, empty_guide_section);
                     return;
                 };
-                section_card(ui, |ui| guide_section(ui, state));
-                ui.add_space(12.0);
-                section_card(ui, |ui| status_section(ui, state));
-                ui.add_space(12.0);
-                section_card(ui, |ui| {
-                    super::settings_section::tracking_settings_section(ui, state)
-                });
-                if state.results.is_some() {
-                    ui.add_space(12.0);
-                    section_card(ui, |ui| results_section(ui, state));
+                match state.display_mode() {
+                    DisplayMode::Live => {
+                        live_panel::show_side_panel(ui, state);
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "status_live", "Status", false, |ui| {
+                            status_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "events_live", "Events", false, |ui| {
+                            events_section_body(ui, state);
+                        });
+                    }
+                    DisplayMode::Results if state.results.is_some() => {
+                        // Results-first hierarchy (U2.1): headline cards, rep
+                        // table, and velocity chart appear immediately above
+                        // the fold; setup/diagnostic cards sit collapsed below.
+                        section_card(ui, |ui| results_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| {
+                            super::settings_section::tracking_settings_section(ui, state)
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "status_review", "Status", false, |ui| {
+                            status_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "guide_review", "Guide", false, |ui| {
+                            guide_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "events_review", "Events", false, |ui| {
+                            events_section_body(ui, state);
+                        });
+                    }
+                    DisplayMode::Results => {
+                        section_card(ui, |ui| guide_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| status_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| {
+                            super::settings_section::tracking_settings_section(ui, state)
+                        });
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| events_section(ui, state));
+                    }
                 }
-                ui.add_space(12.0);
-                section_card(ui, |ui| events_section(ui, state));
             });
         });
+}
+
+fn collapsible_card(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    title: &str,
+    default_open: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    section_card(ui, |ui| {
+        let color = palette::status_color(ui.visuals().dark_mode, StatusKind::Neutral);
+        let spaced = title
+            .to_uppercase()
+            .chars()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("\u{2009}");
+        egui::CollapsingHeader::new(egui::RichText::new(spaced).size(11.0).color(color).strong())
+            .id_salt(id_salt)
+            .default_open(default_open)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                body(ui);
+            });
+    });
 }
 
 /// Guide shown before any video is loaded (10.5): step 0, distinct from the
@@ -149,7 +209,7 @@ fn empty_guide_section(ui: &mut egui::Ui) {
     section_label(ui, "Guide");
     ui.colored_label(
         palette::status_color(ui.visuals().dark_mode, StatusKind::Info),
-        "▶ 0. Open a video [Ctrl+O]",
+        format!("▶ 0. Open a video [{}]", icons::OPEN_SHORTCUT_LABEL),
     );
     for (id, label) in STEPS {
         guide_step_row(ui, id, label, false, false);
@@ -158,6 +218,10 @@ fn empty_guide_section(ui: &mut egui::Ui) {
 
 fn guide_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Guide");
+    guide_section_body(ui, state);
+}
+
+fn guide_section_body(ui: &mut egui::Ui, state: &AppState) {
     let current = state.current_step().ordinal();
     for (id, label) in STEPS {
         let done = id < current;
@@ -198,7 +262,10 @@ fn guide_step_row(ui: &mut egui::Ui, id: u8, label: &str, done: bool, is_current
 
 fn status_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Status");
+    status_section_body(ui, state);
+}
 
+fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Video").strong());
     let name = state
         .video_path
@@ -330,6 +397,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
     let velocity_ok = results.velocity.is_ok();
+    let mut start_calibrating = false;
     section_label(ui, "Results");
 
     match &results.velocity {
@@ -416,7 +484,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     });
             }
 
-            // -- Uncalibrated chip ----------------------------------------
+            // -- Uncalibrated chip (clickable Calibrate CTA, U2.1) --------
             if uncalibrated {
                 ui.add_space(6.0);
                 let warn_color = palette::status_color(dark_mode, StatusKind::Warn);
@@ -426,16 +494,26 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                "Calibration not set — values shown in px/s. \
-                                 Calibrate for m/s.",
-                            )
-                            .small(),
-                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new("Calibration not set — values shown in px/s.")
+                                    .small(),
+                            );
+                            if ui
+                                .link(egui::RichText::new("Calibrate for m/s").small().strong())
+                                .on_hover_text("Click two known-distance points (e.g. plate edges)")
+                                .clicked()
+                            {
+                                start_calibrating = true;
+                            }
+                        });
                     });
             }
         }
+    }
+
+    if start_calibrating {
+        state.toggle_calibrating();
     }
 
     if velocity_ok {
@@ -515,20 +593,42 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
     }
 }
 
-/// Opens the OS file manager on `path`'s parent directory, best-effort:
-/// spawn failures (no file manager registered, sandboxed/headless
-/// environment, etc.) are logged rather than propagated — a discoverability
-/// nicety must never be able to crash the app or block the UI thread (hence
-/// `spawn`, not `status`/`output`, so this never waits on the child).
+/// Reveals `path` in the OS file manager, best-effort and non-blocking (U4.2/U4.3):
+/// - macOS: `open -R <file>` highlights the exact file in Finder.
+/// - Linux: tries `org.freedesktop.FileManager1.ShowItems` via `dbus-send`
+///   (selects the exact file in Nautilus/Dolphin/Thunar), falling back to
+///   `xdg-open <dir>`.
+/// - Windows: `explorer <dir>`.
 fn open_containing_folder(path: &std::path::Path) {
     let dir = path.parent().unwrap_or(path);
 
     #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open").arg(dir).spawn();
+    let result = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("explorer").arg(dir).spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let result = {
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let uri = format!("file://{}", abs.display());
+        let dbus = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+                &format!("array:string:{uri}"),
+                "string:",
+            ])
+            .spawn();
+        match dbus {
+            Ok(child) => Ok(child),
+            Err(_) => std::process::Command::new("xdg-open").arg(dir).spawn(),
+        }
+    };
 
     if let Err(e) = result {
         tracing::warn!(dir = %dir.display(), error = %e, "failed to open containing folder");
@@ -537,6 +637,10 @@ fn open_containing_folder(path: &std::path::Path) {
 
 fn events_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Events");
+    events_section_body(ui, state);
+}
+
+fn events_section_body(ui: &mut egui::Ui, state: &AppState) {
     if state.events.is_empty() {
         ui.weak("(none yet)");
         return;

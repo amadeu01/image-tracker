@@ -4,8 +4,9 @@
 
 use eframe::egui;
 
-use super::palette;
-use super::state::AppState;
+use super::icons::{self, Icon};
+use super::palette::{self, StatusKind};
+use super::state::{format_clip_time, AppState};
 use super::theme;
 
 /// Design's status bar (task 13.1) is "a monospace one-liner: file · frame ·
@@ -14,19 +15,31 @@ use super::theme;
 /// chrome only: every label goes through `egui::TextStyle::Monospace`
 /// (numbers/paths line up instead of proportional-font jitter) and the
 /// panel picks up the design's hairline top border via `chrome_palette`.
-pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>) {
+pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_label: Option<&str>) {
     let dark_mode = ctx.style().visuals.dark_mode;
     let border = palette::chrome_palette(dark_mode).border;
     egui::TopBottomPanel::bottom("status_bar")
         .frame(egui::Frame::side_top_panel(&ctx.style()).stroke(egui::Stroke::new(1.0f32, border)))
         .show(ctx, |ui| {
             let Some(state) = state else {
-                ui.label(
-                    egui::RichText::new("no video open — Ctrl+O or \"Open video…\"").monospace(),
-                );
+                let text = probing_label.map(str::to_string).unwrap_or_else(|| {
+                    format!(
+                        "no video open — {} or \"Open video…\" (or drop a video here)",
+                        icons::OPEN_SHORTCUT_LABEL
+                    )
+                });
+                ui.label(egui::RichText::new(text).monospace());
                 return;
             };
             ui.horizontal(|ui| {
+                if let Some(probing) = probing_label {
+                    ui.label(
+                        egui::RichText::new(probing)
+                            .monospace()
+                            .color(palette::status_color(dark_mode, StatusKind::Info)),
+                    );
+                    ui.separator();
+                }
                 ui.label(
                     egui::RichText::new(format!(
                         "{}  ·  frame {}/{}  ·  {}",
@@ -46,11 +59,11 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>) {
                     let is_paused = state.tracking_run.session_state
                         == Some(tracker_core::SessionState::NeedsReseed);
                     let color = if is_error {
-                        egui::Color32::RED
+                        palette::status_color(dark_mode, StatusKind::Error)
                     } else if is_paused {
-                        egui::Color32::YELLOW
+                        palette::status_color(dark_mode, StatusKind::Warn)
                     } else {
-                        egui::Color32::LIGHT_GREEN
+                        palette::status_color(dark_mode, StatusKind::Success)
                     };
                     ui.label(
                         egui::RichText::new(state.tracking_run.status_line())
@@ -63,7 +76,7 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>) {
                     ui.label(
                         egui::RichText::new(state.status())
                             .monospace()
-                            .color(egui::Color32::RED),
+                            .color(palette::status_color(dark_mode, StatusKind::Error)),
                     );
                 }
             });
@@ -134,24 +147,49 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             {
                 state.next_frame();
             }
+            // Transport play/pause for the selected rep clip (U2.4) + frame &
+            // timecode readout matching the VBT design mock.
+            if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+                let playing = state.rep_clip().is_some();
+                let play_label = if playing { "■" } else { "▶" };
+                let play_tip = if playing {
+                    "stop rep clip loop (Space)"
+                } else {
+                    "play selected rep as a loop (Space)"
+                };
+                if ui
+                    .add_sized(egui::vec2(30.0, 28.0), egui::Button::new(play_label))
+                    .on_hover_text(play_tip)
+                    .clicked()
+                {
+                    let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
+                    state.toggle_rep_clip(target);
+                }
+            }
+            let timecode = format_clip_time(
+                state.current_frame,
+                state.metadata.fps_num,
+                state.metadata.fps_den,
+            );
+            ui.label(
+                egui::RichText::new(format!("{} / {} · {timecode}", state.current_frame, max))
+                    .monospace()
+                    .size(11.5)
+                    .color(ui.visuals().weak_text_color()),
+            );
             // Bar-path overlay scope toggle (task 15.2, repurposed by
-            // 19.1). Off (default): only the selected rep's path segment
-            // is drawn over the video. On: the whole-set polyline is drawn
-            // — opt-in, since overlapping every rep's line reads as an
-            // unreadable scribble that hides the bar. Lives in the
-            // transport row so it's reachable both live and in review; the
-            // click persists immediately (same save-on-change stance as the
-            // stop-threshold DragValue).
-            let mut show = state.show_path();
-            if ui
-                .toggle_value(&mut show, "👁 Full Path")
+            // 19.1, crisp vector icon U1.2).
+            let show = state.show_path();
+            let path_icon = if show { Icon::Eye } else { Icon::EyeOff };
+            if icons::icon_label_button(ui, path_icon, Some("Full Path"), show)
                 .on_hover_text(
                     "off: show only the selected rep's path; on: show the whole set's path",
                 )
-                .changed()
+                .clicked()
             {
-                state.set_show_path(show);
-                theme::save_show_path(show);
+                let next = !show;
+                state.set_show_path(next);
+                theme::save_show_path(next);
             }
         });
     });
