@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>image-tracker — Barbell Path &amp; Velocity-Based Training in Rust</title>
+  <meta name="description" content="Open-source Rust desktop &amp; CLI tracker that turns ordinary phone lifting videos into calibrated m/s velocity, bar paths, rep breakdowns, and CSV/JSON/MP4 exports.">
+  <meta property="og:title" content="image-tracker — Barbell Path &amp; VBT in Rust">
+  <meta property="og:description" content="Track barbell trajectory, velocity in m/s, and velocity-loss fatigue from a phone video. Zero hardware, zero subscriptions, pure dependency-free Rust core.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/png" href="assets/image-tracker.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="assets/image-tracker.png" alt="image-tracker icon">
+        <span class="brand-mono">image-tracker</span>
+        <span class="version-pill">v0.7 · Rust</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#demo">Interactive UI</a>
+        <a href="#features">Capabilities</a>
+        <a href="#correctness">Ground Truth</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#cli">Install &amp; CLI</a>
+        <a href="#docs">Docs</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-sm" href="https://github.com/amadeu01/image-tracker" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-sm btn-primary" href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">
+          <span class="eyebrow-dot"></span>
+          <span>Open-Source Velocity-Based Training (VBT) · Native egui + Headless CLI</span>
+        </div>
+        <h1>
+          Barbell path &amp; <span class="highlight">calibrated m/s velocity</span> from an ordinary phone video.
+        </h1>
+        <p class="hero-lead">
+          VBT tethers and linear encoders cost $400–$2,000, and mobile apps lock your own lifting data behind monthly subscriptions.
+          <strong>image-tracker</strong> uses a fixed camera, the known 450&nbsp;mm diameter of a standard plate, <code>ffmpeg</code>, and a zero-dependency Rust computer-vision core to deliver honest kinematics and rep-by-rep velocity loss.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">
+            Download Latest Release (macOS &amp; Linux)
+          </a>
+          <a class="btn" href="#cli">
+            <code>cargo install --path crates/tracker-app</code>
+          </a>
+          <a class="btn" href="https://github.com/amadeu01/image-tracker/blob/main/docs/theory.md" target="_blank" rel="noopener">
+            Read the Math &amp; VBT Science →
+          </a>
+        </div>
+
+        <div class="hero-stats">
+          <div class="stat-chip">
+            <span class="stat-val">0 deps</span>
+            <span class="stat-lbl">in <code>tracker-core</code> — pure Rust pixel &amp; VBT math</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-val">539 tests</span>
+            <span class="stat-lbl">strict TDD · 249 domain tests run in ~0.1s</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-val">100% / 3.2 px</span>
+            <span class="stat-lbl">graded accuracy vs hand-labelled bar sleeve truth (v4)</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-val">MP4 + CSV + JSON</span>
+            <span class="stat-lbl">burned-in overlay video, per-rep clips &amp; open data</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive App Preview -->
+    <section id="demo" class="sim-section">
+      <div class="container">
+        <div class="sim-caption-bar">
+          <span><strong>Interactive Preview</strong> — Modeled directly on <code>tracker-app</code>'s dark VBT workspace. Click any rep row, chart dot, or timeline segment.</span>
+          <div class="threshold-control">
+            <label for="threshold-slider">Stop-set VL target:</label>
+            <input id="threshold-slider" type="range" min="10" max="35" step="5" value="20">
+            <strong id="threshold-val" style="color:var(--text-primary);">20%</strong>
+          </div>
+        </div>
+
+        <div class="sim-window" role="region" aria-label="Interactive image-tracker workspace preview">
+          <div class="sim-titlebar">
+            <div class="window-dots"><span></span><span></span><span></span></div>
+            <span>Image Tracker — squat_set_6x140kg.mp4 (576×1024 · 60 fps · cal 450 mm = 345 px)</span>
+          </div>
+
+          <div class="sim-toolbar">
+            <button type="button" class="sim-tool-btn" id="btn-prev-rep">« Prev Rep</button>
+            <button type="button" class="sim-tool-btn" id="btn-play-toggle">⏸ Pause</button>
+            <button type="button" class="sim-tool-btn" id="btn-next-rep">Next Rep »</button>
+            <button type="button" class="sim-tool-btn" id="btn-full-path">Full Path: OFF (Per-Rep)</button>
+            <div class="sim-spacer"></div>
+            <div class="mode-pill" role="tablist" aria-label="Workspace view mode">
+              <button type="button" id="mode-btn-live"><span class="live-dot"></span>Live</button>
+              <button type="button" id="mode-btn-results" class="active">Results</button>
+            </div>
+          </div>
+
+          <div class="sim-hint">
+            <span id="sim-hint-left">Reviewing Rep #3</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Per-rep path isolates each squat from full-set overlap (Milestone 19.1)</span>
+          </div>
+
+          <div class="sim-body">
+            <!-- Left Video Canvas + Scrub Bar -->
+            <div class="sim-video-col">
+              <div class="sim-canvas-wrap">
+                <div class="sim-hud-top-left">
+                  <span>▶</span>
+                  <span id="sim-clip-hud">Rep #3 · frames 608–720</span>
+                </div>
+                <div class="sim-hud-top-right">
+                  <div class="sim-hud-vel" id="sim-vel-hud">0.78 <span style="font-size:11px;color:#a0a0aa;">m/s</span></div>
+                  <div class="sim-hud-phase" id="sim-phase-hud">CONCENTRIC ▲</div>
+                </div>
+
+                <svg class="sim-svg" viewBox="0 0 300 350" aria-label="Simulated barbell trajectory">
+                  <line x1="88" y1="20" x2="88" y2="335" stroke="#252730" stroke-width="6"/>
+                  <line x1="224" y1="20" x2="224" y2="335" stroke="#252730" stroke-width="6"/>
+                  <line x1="65" y1="334" x2="245" y2="334" stroke="#2c2c34" stroke-width="2"/>
+                  <g opacity="0.55">
+                    <line x1="28" y1="78" x2="28" y2="162" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="3 3"/>
+                    <line x1="23" y1="78" x2="33" y2="78" stroke="#22d3ee" stroke-width="1.5"/>
+                    <line x1="23" y1="162" x2="33" y2="162" stroke="#22d3ee" stroke-width="1.5"/>
+                    <text x="36" y="123" fill="#22d3ee" font-family="IBM Plex Mono, monospace" font-size="9">0.450 m</text>
+                  </g>
+
+                  <g id="svg-bg-paths"></g>
+                  <polyline id="svg-active-path" points="" fill="none" stroke="#6ea3ec" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                  <line id="svg-bottom-tick" x1="139" y1="283" x2="159" y2="283" stroke="#d9a53f" stroke-width="2"/>
+
+                  <g id="svg-plate-group" transform="translate(150, 150)">
+                    <circle cx="0" cy="0" r="42" fill="rgba(110,163,236,0.04)" stroke="rgba(148,163,184,0.22)" stroke-width="2"/>
+                    <circle cx="0" cy="0" r="9" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="1.5"/>
+                    <rect x="-13" y="-13" width="26" height="26" fill="none" stroke="rgba(244,114,182,0.55)" stroke-width="1" stroke-dasharray="2 2"/>
+                  </g>
+
+                  <circle id="svg-marker-outer" cx="150" cy="150" r="8" fill="none" stroke="#4f8fe8" stroke-width="2.5"/>
+                  <circle id="svg-marker-inner" cx="150" cy="150" r="2.5" fill="#ececef"/>
+                </svg>
+              </div>
+
+              <div>
+                <div class="sim-scrub-track">
+                  <div id="sim-scrub-segments"></div>
+                  <div class="scrub-playhead" id="sim-playhead" style="left:45%;"></div>
+                </div>
+                <div class="sim-transport" style="margin-top:8px;">
+                  <span class="sim-frame-readout" id="sim-frame-readout">frame <strong>675</strong> / 1420 · 11.25s</span>
+                  <div class="sim-spacer"></div>
+                  <span style="font-size:11px;color:var(--text-muted);">Click any segment, dot, or row to inspect rep</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Side Panel -->
+            <div class="sim-side-panel">
+              <!-- Results Mode -->
+              <div id="sim-results-pane" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="headline-grid">
+                  <div class="headline-metric">
+                    <div class="hm-k">Reps</div>
+                    <div class="hm-v">6</div>
+                    <div class="hm-sub">0.15 m ROM gate</div>
+                  </div>
+                  <div class="headline-metric">
+                    <div class="hm-k">Best Mean V</div>
+                    <div class="hm-v" style="color:var(--vbt-green-bright);">0.72</div>
+                    <div class="hm-sub">m/s (Rep #1)</div>
+                  </div>
+                  <div class="headline-metric">
+                    <div class="hm-k">Velocity Loss</div>
+                    <div class="hm-v" id="hm-max-loss">−29.2%</div>
+                    <div class="hm-sub">Rep #1 → #6</div>
+                  </div>
+                </div>
+
+                <div id="sim-stop-banner" class="stop-banner"></div>
+
+                <div class="panel-card">
+                  <div class="panel-label">
+                    <span>Mean Concentric Velocity (m/s)</span>
+                    <span style="font-family:var(--font-mono);color:var(--text-muted);">MV = Δy / Δt</span>
+                  </div>
+                  <svg id="sim-vel-chart" viewBox="0 0 390 132" style="width:100%;height:auto;display:block;"></svg>
+                </div>
+
+                <div class="panel-card" style="padding:10px 10px 6px;">
+                  <div class="panel-label" style="padding:0 4px;">
+                    <span>Per-Rep Kinematics</span>
+                    <span style="font-family:var(--font-mono);color:var(--text-muted);">☑ Burn overlay in clips</span>
+                  </div>
+                  <table class="rep-table">
+                    <thead>
+                      <tr>
+                        <th>REP</th>
+                        <th>DEPTH</th>
+                        <th>MEAN V</th>
+                        <th>PEAK V</th>
+                        <th>VL %</th>
+                      </tr>
+                    </thead>
+                    <tbody id="sim-rep-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Live Mode -->
+              <div id="sim-live-pane" style="display:none;flex-direction:column;gap:10px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <div class="panel-card">
+                    <div class="panel-label">Completed Reps</div>
+                    <div id="live-rep-num" style="font-family:var(--font-mono);font-size:30px;font-weight:700;line-height:1.1;">3</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">walkout wobbles rejected</div>
+                  </div>
+                  <div class="panel-card">
+                    <div class="panel-label">Current Phase</div>
+                    <div id="live-phase-label" style="font-size:18px;font-weight:600;color:var(--vbt-green-bright);line-height:1.7;">Concentric ▲</div>
+                    <div style="font-size:11px;color:var(--text-muted);">ecc → bottom → con</div>
+                  </div>
+                </div>
+
+                <div class="panel-card">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
+                    <span class="panel-label" style="margin:0;">Velocity Loss vs Rep 1</span>
+                    <span id="live-loss-val" style="font-family:var(--font-mono);font-size:15px;font-weight:600;">−9.7%</span>
+                  </div>
+                  <div style="height:8px;background:#26262b;border-radius:4px;overflow:hidden;">
+                    <div id="live-loss-fill" style="height:100%;width:28%;background:linear-gradient(90deg,#3fbf77,#d9a53f,#e05a5a);border-radius:4px;transition:width 0.15s ease;"></div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);margin-top:6px;">
+                    <span>0% (explosive)</span>
+                    <span>20% default cue</span>
+                    <span>35%+ (high fatigue)</span>
+                  </div>
+                </div>
+
+                <div class="panel-card">
+                  <div class="panel-label">Active Tracking Strategy</div>
+                  <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-primary);display:flex;flex-direction:column;gap:5px;">
+                    <div>tracker: <span style="color:var(--accent-blue);">TemplateTracker (dual ZNCC)</span></div>
+                    <div>patch / search: <span>25×25 px / ±30 px around predicted(dt)</span></div>
+                    <div>anchor_floor: <span>0.30 (vetoes rack drift)</span></div>
+                    <div>update_threshold: <span>0.70 · coast_limit: 5 frames</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sim-statusbar">
+            <span>status: complete · 1420 frames · 0 reseeds · 0 gaps · anchor confidence 0.94</span>
+            <span>exports: squat_set.overlay.mp4 · squat_set.csv · squat_set.reps.json</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Capabilities -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Capabilities</div>
+          <h2>Built for lifters, engineered like a flight recorder</h2>
+          <p>Every metric is traceable from raw decoded RGB frames through a pure domain pipeline — no black-box cloud inference and no fabricated numbers during occlusion.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon">ZN</div>
+            <h3>Dual-Template ZNCC + Anchor Veto</h3>
+            <p>Zero-mean normalized cross-correlation is algebraically invariant to gym lighting shifts. An adaptive template tracks plate rotation while the immutable Seed anchor vetoes drift ratchets onto rack uprights.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">m/s</div>
+            <h3>Two-Click Plate Calibration</h3>
+            <p>Click opposite edges of a competition plate (450&nbsp;mm default, or enter any known distance). Pixel trajectories convert cleanly into smoothed central-difference velocities in meters per second.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">VL</div>
+            <h3>Sports-Science Grounded VBT</h3>
+            <p>Computes per-rep depth, Mean Concentric Velocity (<code>Δy / Δt</code>), Peak Speed, and Velocity Loss % vs. Rep&nbsp;1 — with configurable coaching cues grounded in peer-reviewed VBT literature (<code>theory.md §9</code>).</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">Δt</div>
+            <h3>Motion Prediction &amp; Honest Coasting</h3>
+            <p>Search windows center on constant-velocity predictions (<code>Track::predicted</code>) with a reachability gate. Brief occlusions coast and flag samples as <code>Interpolated</code> so peak speeds never count guessed frames.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">6×</div>
+            <h3>Strategy Shootout &amp; Color Advisor</h3>
+            <p>Run <code>compare</code> (or click <em>Test strategies</em> in-app) to benchmark Gaussian/Median preprocessors across your clip, or run <code>advise</code> to find which tape hue contrasts best with your gym's palette.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">AI</div>
+            <h3>Auto Lift Detection <span class="badge-next">Milestone 21</span></h3>
+            <p>In active validation: whole-frame circular Hough plate finding proposes an initial Seed automatically and classifies Squat vs. Deadlift phase order against hand-labelled ground truth.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5-Step Workflow -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Workflow</div>
+          <h2>From phone clip to VBT breakdown in five steps</h2>
+          <p>Drive interactively in the native <code>egui</code> desktop window, or automate batches headlessly from the CLI.</p>
+        </div>
+
+        <div class="steps-row">
+          <div class="step-card">
+            <div class="step-num"><span>STEP 01</span><span class="step-key">⌘O / Ctrl+O</span></div>
+            <h3>Open Video</h3>
+            <p>Load any phone MP4/MOV. Display-matrix rotation metadata (<code>rotation=-90</code>) and odd rational frame rates (<code>600/19</code>) are handled automatically.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num"><span>STEP 02</span><span class="step-key">S + Scroll</span></div>
+            <h3>Place Seed</h3>
+            <p>Click the bar sleeve end. Scroll to resize the visible <code>(2r+1)²</code> template patch preview directly over the video frame.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num"><span>STEP 03</span><span class="step-key">C</span></div>
+            <h3>Calibrate</h3>
+            <p>Click both edges of a known plate (0.450&nbsp;m default). Uncalibrated runs still work honestly in <code>px</code> and <code>px/s</code>.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num"><span>STEP 04</span><span class="step-key">Track</span></div>
+            <h3>Track Off-Thread</h3>
+            <p>A dedicated worker streams frames from <code>ffmpeg</code> while the 60&nbsp;fps UI stays responsive. Pause, re-seed on occlusion, or finish early anytime.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num"><span>STEP 05</span><span class="step-key">Export</span></div>
+            <h3>Review &amp; Export</h3>
+            <p>Loop individual rep clips with per-rep path trails, inspect velocity-loss trends, and export overlay MP4s plus per-frame &amp; per-rep CSV/JSON.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Correctness vs Confidence -->
+    <section id="correctness" class="section">
+      <div class="container audit-split">
+        <div>
+          <div class="section-kicker">Milestone 17 Engineering Audit</div>
+          <h2 style="font-size:clamp(1.6rem,2.8vw,2.15rem);margin:0 0 14px;line-height:1.2;">
+            Confidence is not correctness — ground truth is the only referee
+          </h2>
+          <p style="color:var(--text-secondary);margin:0 0 14px;">
+            During the Milestone&nbsp;17 audit, a run that scored <strong>100% tracked, 0 gaps, 0 reseeds, and 0.996 mean ZNCC</strong> was visually caught drifting off the barbell onto a stationary chrome power-rack upright.
+          </p>
+          <div class="callout-box">
+            <strong>The self-metric trap:</strong> Stationary rack steel has higher frame-to-frame correlation and smoother (lower) jitter than a moving barbell. Every self-reported tracker metric is <em>maximized</em> by a confident false lock.
+          </div>
+          <p style="color:var(--text-secondary);margin:0;">
+            We built a browser labelling tool (<code>groundtruth/label.html</code>), hand-labelled the true <strong>bar sleeve end</strong> across real gym clips, and added <code>tracker-app grade</code> to CI so every tracking change is judged within <strong>0.1 plate diameters (45&nbsp;mm)</strong> of reality.
+          </p>
+
+          <div class="metric-compare-grid">
+            <div class="mc-card bad">
+              <div class="mc-title" style="color:#f28080;">PRE-VETO DRIFT (v3)</div>
+              <div class="mc-big" style="color:#f28080;">15%</div>
+              <div style="font-size:12px;color:var(--text-secondary);">within 0.1 plate-dia · 178 px mean error (despite 0.996 ZNCC)</div>
+            </div>
+            <div class="mc-card good">
+              <div class="mc-title" style="color:var(--vbt-green-bright);">ANCHOR-VETO + MOTION GATE</div>
+              <div class="mc-big" style="color:var(--vbt-green-bright);">85% / 100%</div>
+              <div style="font-size:12px;color:var(--text-secondary);">on v3 / v4 (3.2 px mean error across the entire set)</div>
+            </div>
+          </div>
+        </div>
+
+        <figure class="audit-figure">
+          <img src="assets/17.3-veto-before-after.png" alt="Side-by-side comparison before and after Milestone 17.3 anchor veto fix: left drifts onto the rack upright, right stays locked on the barbell sleeve throughout the squat set" loading="lazy">
+          <figcaption>
+            Left: pre-17.3 max(anchor, adaptive) drift ratchet walks onto rack steel. Right: anchor_floor veto + velocity reachability gate holds the bar through every rep.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Architecture &amp; Design</div>
+          <h2>Ports, adapters, and a zero-dependency domain core</h2>
+          <p>One compiler-enforced rule keeps the codebase fast to test and impossible to tangle: <strong>dependencies point strictly inward</strong>.</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-diagram">
+            <div class="arch-layer">
+              <div class="arch-layer-title">
+                <span>tracker-app :: app (egui presentation)</span>
+                <span style="color:var(--text-muted);font-size:11px;">never blocks update()</span>
+              </div>
+              <div class="module-pills">
+                <span class="mod-pill">app/state/{jobs,review,session}</span>
+                <span class="mod-pill">video_panel</span>
+                <span class="mod-pill">side_panel</span>
+                <span class="mod-pill">results/{rep_table,velocity_chart}</span>
+                <span class="mod-pill">settings_section</span>
+                <span class="mod-pill">toolbar · bottom_bar</span>
+              </div>
+            </div>
+
+            <div class="arch-arrow">▼ non-blocking mpsc channels (try_recv) + CLI composition root ▼</div>
+
+            <div class="arch-layer">
+              <div class="arch-layer-title">
+                <span>tracker-app :: workers, jobs &amp; subprocess adapters</span>
+                <span style="color:var(--text-muted);font-size:11px;">ffmpeg · ffprobe · tracing</span>
+              </div>
+              <div class="module-pills">
+                <span class="mod-pill">tracking/{worker,run_loop,state,config}</span>
+                <span class="mod-pill">decode_worker</span>
+                <span class="mod-pill">thumbnail_worker</span>
+                <span class="mod-pill">export_job</span>
+                <span class="mod-pill">ffmpeg_source · ffmpeg_sink · ffprobe</span>
+                <span class="mod-pill">compare · grade · cli</span>
+              </div>
+            </div>
+
+            <div class="arch-arrow">▼ implements 4 pure traits ▼</div>
+
+            <div class="arch-layer core">
+              <div class="arch-layer-title">
+                <span style="color:var(--vbt-green-bright);">tracker-core :: pure domain</span>
+                <span style="color:var(--vbt-green-bright);font-size:11px;">[dependencies] = empty</span>
+              </div>
+              <div class="module-pills" style="margin-bottom:8px;">
+                <span class="mod-pill port">port: FrameSource</span>
+                <span class="mod-pill port">port: VideoSink</span>
+                <span class="mod-pill port">port: CorrelationMetric</span>
+                <span class="mod-pill port">port: Tracker</span>
+                <span class="mod-pill agg">aggregate: BarPath</span>
+              </div>
+              <div class="module-pills">
+                <span class="mod-pill">geometry · patch</span>
+                <span class="mod-pill">metric (ZNCC)</span>
+                <span class="mod-pill">preprocessor</span>
+                <span class="mod-pill">tracker · color_tracker · circle_tracker</span>
+                <span class="mod-pill">motion · session</span>
+                <span class="mod-pill">calibration · smoothing · velocity</span>
+                <span class="mod-pill">rep · rep_metrics</span>
+                <span class="mod-pill">accuracy · overlay · export</span>
+                <span class="mod-pill">color_advisor · suggest</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-principles">
+            <div class="principle-item">
+              <h4><code>BarPath</code> is the single seam</h4>
+              <p>Everything upstream of <code>BarPath</code> is pixel tracking; everything downstream (smoothing, central-difference velocity, rep segmentation, burned-in overlays, CSV/JSON, and accuracy grading) is a pure function of it.</p>
+            </div>
+            <div class="principle-item">
+              <h4>Illegal states unrepresentable</h4>
+              <p>Background work is modeled as a single mutually-exclusive <code>Job</code> enum (<code>Idle | Tracking | Exporting | Benchmarking</code>), and <code>Calibration</code> is an explicit value object rather than a loose float scale.</p>
+            </div>
+            <div class="principle-item">
+              <h4>Cardinal GUI threading rule</h4>
+              <p><code>eframe::App::update</code> never spawns a subprocess or awaits a decode. Coalescing worker threads drain stale scrub requests so the window stays locked at frame budget on macOS and Linux.</p>
+            </div>
+            <div class="principle-item">
+              <h4>Ubiquitous Language = Rust Types</h4>
+              <p>Every concept in <code>CONTEXT.md</code> (<code>Seed</code>, <code>BarPath</code>, <code>Gap</code>, <code>NeedsReseed</code>, <code>Lost</code>, <code>Preprocessor</code>, <code>Rep</code>) maps 1-to-1 to types and sentence-named unit tests.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLI & Installation -->
+    <section id="cli" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Quickstart &amp; CLI</div>
+          <h2>Run the native GUI or script every stage headlessly</h2>
+          <p>Requires <code>ffmpeg</code> and <code>ffprobe</code> on your <code>PATH</code> (<code>brew install ffmpeg</code> on macOS, <code>apt install ffmpeg</code> on Ubuntu/Debian).</p>
+        </div>
+
+        <div class="code-tabs-card">
+          <div class="code-tab-bar" role="tablist">
+            <button type="button" class="code-tab-btn active" data-tab="tab-source">Build from Source</button>
+            <button type="button" class="code-tab-btn" data-tab="tab-release">Prebuilt Release</button>
+            <button type="button" class="code-tab-btn" data-tab="tab-track">CLI: track</button>
+            <button type="button" class="code-tab-btn" data-tab="tab-compare">CLI: compare &amp; grade</button>
+            <button type="button" class="code-tab-btn" data-tab="tab-advise">CLI: advise</button>
+          </div>
+
+          <div id="tab-source" class="code-tab-pane active">
+            <div class="code-block-wrap">
+              <button type="button" class="copy-btn">Copy</button>
+              <pre><code><span class="tok-comment"># Clone, run the test suite, and open the native egui app</span>
+git clone https://github.com/amadeu01/image-tracker.git
+cd image-tracker
+cargo test --workspace
+
+<span class="tok-comment"># Launch GUI (opens empty-state picker, or pass a video path directly)</span>
+cargo run --release -p tracker-app -- path/to/squat.mp4
+
+<span class="tok-comment"># Or install `tracker-app` to ~/.cargo/bin</span>
+cargo install --path crates/tracker-app</code></pre>
+            </div>
+          </div>
+
+          <div id="tab-release" class="code-tab-pane">
+            <div class="code-block-wrap">
+              <button type="button" class="copy-btn">Copy</button>
+              <pre><code><span class="tok-comment"># Download the latest tarball for Linux (x86_64) or macOS (Apple Silicon)</span>
+<span class="tok-comment"># from https://github.com/amadeu01/image-tracker/releases/latest</span>
+tar xzf image-tracker-v0.7.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.7.0-aarch64-apple-darwin
+
+<span class="tok-comment"># macOS note: release binaries are unsigned; clear Gatekeeper quarantine once:</span>
+xattr -d com.apple.quarantine ./tracker-app
+
+./tracker-app path/to/squat.mp4</code></pre>
+            </div>
+          </div>
+
+          <div id="tab-track" class="code-tab-pane">
+            <div class="code-block-wrap">
+              <button type="button" class="copy-btn">Copy</button>
+              <pre><code><span class="tok-comment"># Headless tracking + calibrated m/s kinematics + burned-in MP4/CSV/JSON export</span>
+tracker-app track lift.mp4 \
+  --seed-frame 300 --seed 296,66 \
+  --cal 200,120,334,120 --cal-length-m 0.45 \
+  --filter gaussian:1.5 \
+  --out out/squat-set
+
+<span class="tok-comment"># Writes:</span>
+<span class="tok-comment">#   out/squat-set/lift.overlay.mp4   (traced bar path + rep bottom ticks)</span>
+<span class="tok-comment">#   out/squat-set/lift.csv / .json   (per-frame px, m, vx, vy, speed, confidence, gap_flag)</span>
+<span class="tok-comment">#   out/squat-set/lift.reps.csv/.json (per-rep depth, peak speed, mean concentric velocity)</span></code></pre>
+            </div>
+          </div>
+
+          <div id="tab-compare" class="code-tab-pane">
+            <div class="code-block-wrap">
+              <button type="button" class="copy-btn">Copy</button>
+              <pre><code><span class="tok-comment"># Shootout across filter × tracker strategies and export side-by-side overlays</span>
+tracker-app compare lift.mp4 \
+  --seed-frame 300 --seed 296,66 \
+  --full --export-overlays --out-dir out/shootout
+
+<span class="tok-comment"># Grade an exported CSV against hand-labelled bar-sleeve ground truth (0.1 plate-dia = 45mm)</span>
+tracker-app grade out/squat-set/lift.csv groundtruth/v3.csv \
+  --plate-px 134 --tolerance-dia 0.1</code></pre>
+            </div>
+          </div>
+
+          <div id="tab-advise" class="code-tab-pane">
+            <div class="code-block-wrap">
+              <button type="button" class="copy-btn">Copy</button>
+              <pre><code><span class="tok-comment"># Marker Color Advisor: samples frames across your gym clip, builds a 36-bin HSV</span>
+<span class="tok-comment"># hue histogram, and recommends marker tape colors with lowest scene presence</span>
+tracker-app advise lift.mp4 --top-n 3</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Documentation Hub -->
+    <section id="docs" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Documentation</div>
+          <h2>Deep-dive engineering &amp; sports-science docs</h2>
+          <p>Every design decision, failure mode, mathematical proof, and VBT citation is written down in the repository.</p>
+        </div>
+
+        <div class="docs-grid">
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/code-map.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">docs/code-map.md</div>
+              <h3>Guided Code Tour</h3>
+              <p>Start here if you're reading the code: GUI↔worker channels, the TrackingSession state machine, single-frame debugger walkthrough, and decision ledger.</p>
+            </div>
+            <span class="doc-arrow">Read guide →</span>
+          </a>
+
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/theory.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">docs/theory.md</div>
+              <h3>CV Math, DIC &amp; VBT Science</h3>
+              <p>Affine-invariance proof of ZNCC, worked pixel tables, Gaussian vs. Median filter math, Digital Image Correlation comparison, and VBT velocity-loss citations.</p>
+            </div>
+            <span class="doc-arrow">Read theory →</span>
+          </a>
+
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/architecture.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">docs/architecture.md</div>
+              <h3>Architecture &amp; DDD Rules</h3>
+              <p>Module dependency graph, hexagonal ports-and-adapters boundaries, value objects, the BarPath aggregate, and live Brooks-Lint audit history.</p>
+            </div>
+            <span class="doc-arrow">Read architecture →</span>
+          </a>
+
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/design/tracking-audit-2026-07-21.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">docs/design/tracking-audit-2026-07-21.md</div>
+              <h3>Tracking Correctness Audit</h3>
+              <p>How self-reported confidence masked drift onto rack hardware, and the ground-truth grading + anchor-veto design that raised accuracy from 15% to 85–100%.</p>
+            </div>
+            <span class="doc-arrow">Read audit →</span>
+          </a>
+
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/gui-threading.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">docs/gui-threading.md</div>
+              <h3>GUI Threading Rules</h3>
+              <p>Why eframe::App::update must never block, coalescing frame-decode worker design, and the pre-merge responsiveness checklist.</p>
+            </div>
+            <span class="doc-arrow">Read rules →</span>
+          </a>
+
+          <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/RUNNING.md" target="_blank" rel="noopener">
+            <div>
+              <div class="doc-path">RUNNING.md &amp; CONTEXT.md</div>
+              <h3>Running, Smoke Kit &amp; Glossary</h3>
+              <p>Developer &amp; end-user setup, Linux desktop integration, the 8-step release manual test script, and the ubiquitous domain glossary.</p>
+            </div>
+            <span class="doc-arrow">Read manual →</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong style="color:var(--text-primary);font-family:var(--font-mono);">image-tracker</strong>
+        <span> · MIT License © Amadeu Cavalcante Filho</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/amadeu01/image-tracker" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/amadeu01/image-tracker/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/amadeu01/image-tracker/blob/main/PLAN.md" target="_blank" rel="noopener">Live Task Board (PLAN.md)</a>
+        <a href="https://github.com/amadeu01/image-tracker/blob/main/ROADMAP.md" target="_blank" rel="noopener">Roadmap</a>
+        <a href="https://github.com/amadeu01/image-tracker/issues" target="_blank" rel="noopener">Report an Issue</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
