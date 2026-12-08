@@ -9,6 +9,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/rust-2021-orange.svg">
   <img alt="Status" src="https://img.shields.io/badge/status-early%20development-yellow.svg">
   <img alt="Tests" src="https://img.shields.io/badge/tests-passing-brightgreen.svg">
+  <a href="https://amadeu01.github.io/image-tracker/"><img alt="Website" src="https://img.shields.io/badge/site-github%20pages-4f8fe8.svg"></a>
   <a href="docs/theory.md"><img alt="Docs" src="https://img.shields.io/badge/docs-theory.md-blue.svg"></a>
 </p>
 
@@ -39,7 +40,9 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Early development — core tracking (adaptive template + color trackers), GUI with side panel, overlay/CSV/JSON outputs, kinematics + per-rep VBT metrics, telemetry, CI, a strategy shootout (milestone 14), and theory/VBT grounding (16.1) are done (milestones 1–15). In progress: the **tracking-correctness audit (milestone 17)** — an accuracy-vs-confidence metric that grades the tracker against hand-labelled ground truth (17.1), an anchor-veto fix for identity drift (17.3), and first-class confidence threaded through exports (17.4). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the audit writeup. See [PLAN.md](PLAN.md) for the live task board and [CONTEXT.md](CONTEXT.md) for the project's vocabulary. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/), latest run linked from that directory's index.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — 85% within 0.1 plate-dia on `v3`, 100% / 3.2 px mean error on `v4`), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding (milestone 21)** — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
+
+🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
 ## Requirements
 
@@ -51,7 +54,7 @@ See [RUNNING.md](RUNNING.md) for full run/install instructions (dev, end user, `
 ```bash
 git clone https://github.com/amadeu01/image-tracker.git
 cd image-tracker
-cargo test        # 513 workspace tests
+cargo test        # 539 workspace tests (249 pure domain tests)
 cargo run -p tracker-app -- path/to/video.mp4
 ```
 
@@ -62,33 +65,40 @@ Cargo workspace, ports-and-adapters with a light DDD core:
 ```
 crates/
 ├── tracker-core   # pure domain — ZERO dependencies, fully unit-tested
-│   ├── geometry     # Point, Frame                      ← value objects
-│   ├── patch        # grayscale patch extraction
-│   ├── metric       # CorrelationMetric trait, ZNCC     ← port
-│   ├── preprocessor # GaussianBlur/Median filters ahead of matching
-│   ├── tracker      # Tracker trait + TemplateTracker   ← port + impl
-│   ├── color        # HSV color model for the color tracker
-│   ├── session      # TrackingSession state machine: gap coasting, reseed, Lost
-│   ├── calibration  # pixel↔metric scale from a known plate length
-│   ├── velocity     # smoothing + finite-difference kinematics
-│   ├── rep          # eccentric/concentric phase segmentation
-│   ├── accuracy     # ground-truth grading (PLAN 17.1)
-│   ├── suggest      # tracker-type suggestion from a seed patch
-│   ├── frame_source # FrameSource / VideoSink traits    ← ports
-│   └── bar_path     # BarPath AGGREGATE, rational-fps Timebase
+│   ├── geometry       # Point, Frame                      ← value objects
+│   ├── patch          # grayscale patch & ROI extraction
+│   ├── metric         # CorrelationMetric trait, ZNCC     ← port
+│   ├── preprocessor   # GaussianBlur/Median filters ahead of matching
+│   ├── tracker        # Tracker trait + TemplateTracker   ← port + impl
+│   ├── color          # HSV color model + ColorTracker + Marker Color Advisor
+│   ├── circle_tracker # Hough rim circle-fit tracker (documented baseline)
+│   ├── motion         # Track constant-velocity prediction & reachability gate
+│   ├── session        # TrackingSession state machine: gap coasting, reseed, Lost
+│   ├── calibration    # pixel↔metric scale from a known plate length
+│   ├── velocity       # smoothing + central-difference kinematics
+│   ├── rep            # eccentric/concentric phase segmentation & per-rep VBT metrics
+│   ├── accuracy       # ground-truth grading (PLAN 17.1)
+│   ├── overlay        # burned-in bar path & rep-bottom tick renderer
+│   ├── export         # dependency-free CSV/JSON serialization
+│   ├── suggest        # tracker-type suggestion from a seed patch
+│   ├── frame_source   # FrameSource / VideoSink traits    ← ports
+│   └── bar_path       # BarPath AGGREGATE, rational-fps Timebase
 └── tracker-app    # adapters — ffmpeg subprocess IO, egui UI, workers, CLI
-    ├── app/         # egui presentation, one module per panel
-    ├── *_worker.rs  # dedicated threads owning a resource (decode, thumbnails)
-    ├── *_job.rs     # one-shot background work (export)
-    └── ffmpeg_*.rs  # subprocess adapters behind the core's ports
+    ├── app/           # egui presentation (state/{jobs,review,session}, results/*, panels)
+    ├── tracking/      # tracking worker thread, run loop, reducer & config
+    ├── *_worker.rs    # dedicated threads owning a resource (decode, thumbnails)
+    ├── *_job.rs       # one-shot background work (overlay & rep-clip export)
+    ├── compare.rs     # multi-strategy shootout benchmark
+    ├── grade.rs       # CLI ground-truth accuracy grader
+    └── ffmpeg_*.rs    # subprocess adapters behind the core's ports
 ```
 
 **The one rule: dependencies point inward.** `tracker-core`'s
 `[dependencies]` table is empty and stays empty, so the compiler makes it
 impossible for domain code to reach for `egui`, `serde` or the filesystem.
 Everything crosses the boundary through four dependency-free traits —
-`FrameSource`, `VideoSink`, `CorrelationMetric`, `Tracker` — which is why 233
-of the workspace's tests are pure domain tests that run in 0.1 s with no
+`FrameSource`, `VideoSink`, `CorrelationMetric`, `Tracker` — which is why 249
+of the workspace's tests are pure domain tests that run in ~0.1 s with no
 `ffmpeg` on the `PATH`.
 
 `BarPath` is the single aggregate root, and it is the seam of the whole system:
@@ -149,7 +159,7 @@ Contributions welcome! The project is built strictly test-first:
 3. No `unwrap()` outside tests. `tracker-core` stays dependency-free. GUI changes must obey the [GUI threading rules](docs/gui-threading.md) — never block the eframe `update` thread (no synchronous decode/subprocess/dialog in the render loop).
 4. Use the vocabulary from [CONTEXT.md](CONTEXT.md) in names and tests; if you introduce a term, add it there. Know which layer you're in — [docs/architecture.md](docs/architecture.md) §3 has the dependency rule and §5 the file/naming conventions.
 5. Changing tracking behaviour? Prove it by **grading against ground truth**, not by watching a self-reported metric improve — see [docs/architecture.md §5](docs/architecture.md#5-how-the-code-is-organised).
-5. Update your task's status row in PLAN.md in the same commit, and open a PR.
+6. Update your task's status row in PLAN.md in the same commit, and open a PR.
 
 Found a bug or have a video the tracker chokes on? Open an issue with the clip (or a few frames) attached.
 

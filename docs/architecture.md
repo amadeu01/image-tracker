@@ -40,8 +40,8 @@ that is the invariant.
 graph TD
     subgraph App_UI["tracker-app :: app — egui presentation"]
         Mod["mod.rs — TrackerApp, the eframe update loop"]
-        State["state.rs — AppState (see §7 debt)"]
-        SidePanel["side_panel.rs — guide/status/results"]
+        State["state/{mod,jobs,review,session}.rs — AppState"]
+        SidePanel["side_panel.rs + results/* — guide/status/results"]
         VideoPanel[video_panel.rs]
         Toolbar[toolbar.rs]
         BottomBar[bottom_bar.rs]
@@ -52,7 +52,7 @@ graph TD
 
     subgraph App_Adapters["tracker-app :: adapters, jobs, workers"]
         Cli["cli.rs — headless entry (fan-out 6)"]
-        Tracking["tracking.rs — tracking worker thread"]
+        Tracking["tracking/{mod,config,state,worker,run_loop}.rs"]
         Compare["compare.rs — strategy shootout"]
         Decode["decode_worker.rs — display decode thread"]
         ThumbW[thumbnail_worker.rs]
@@ -124,13 +124,13 @@ graph TD
     classDef warning fill:#ffd43b,stroke:#e67700
     classDef clean fill:#51cf66,stroke:#2b8a3e,color:#fff
 
-    class State critical
-    class SidePanel,Tracking,Compare warning
-    class Mod,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
+    class Compare warning
+    class Mod,State,SidePanel,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Tracking,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
 ```
 
-Colours are the 2026-07-23 audit verdict: 🔴 has a Critical finding, 🟡 a
-Warning, 🟢 clean. See §7.
+Colours reflect current post-remediation status after Milestones 20.1–20.5 and
+the `tracking/` split: 🟢 clean, 🟡 `compare.rs` remains on the
+`scripts/check-file-sizes.sh` allow-list awaiting its module split. See §7.
 
 ---
 
@@ -211,8 +211,8 @@ Four traits in `tracker-core` are the only doors in or out:
 | `Tracker` | "follow this thing" | template / color / circle | scripted trackers |
 
 Every one is dependency-free and substitutable without editing the module under
-test — which is why 233 of the 513 tests are pure domain tests that run in
-0.1 s with no ffmpeg on the PATH.
+test — which is why 249 of the 539 workspace tests are pure domain tests that
+run in ~0.1 s with no ffmpeg on the PATH.
 
 ### `Job`: illegal states unrepresentable (task 20.5)
 
@@ -389,13 +389,13 @@ chart + headline cards, and education copy moved to
 
 ### ✅ Resolved: two more files past the size threshold — PLAN 19.6, guardrail landed 20.2
 
-`tracking.rs` (2043 lines, 1076-line body) and `compare.rs` (1640 lines,
-1066-line body) are on the same trajectory `state.rs` took; the audit that
-flagged `app.rs` at 872 lines was right early. Rather than refactor two
-stable, well-tested files this milestone, `scripts/check-file-sizes.sh` now
-fails CI on any non-test `.rs` body over 800 lines, with these two as an
-explicit, commented allow-list entry — so this stops being rediscovered by a
-manual audit and instead gets caught at the PR that introduces new bloat.
+`tracking.rs` (since split into `tracking/{mod,config,state,worker,run_loop}.rs`,
+all well under 800 body lines) and `compare.rs` (1647 lines, ~1066-line body)
+were on the same trajectory `state.rs` took; the audit that flagged `app.rs` at
+872 lines was right early. `scripts/check-file-sizes.sh` fails CI on any
+non-test `.rs` body over 800 lines, with `compare.rs` as an explicit, commented
+allow-list entry until its module split — so bloat gets caught at the PR that
+introduces it rather than rediscovered by manual audit.
 
 ### ✅ Resolved: two disproven tracker strategies in the compare matrix — PLAN 17.6, closed by 20.3
 
