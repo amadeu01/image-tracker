@@ -63,9 +63,11 @@ painfully.
 ```bash
 cargo run --release -p tracker-app -- track <video> \
   --seed-frame N --seed X,Y --out <dir> \
-  [--tracker auto|template|color] \
+  [--tracker auto|template|color|circle] \
+  [--filter gaussian:<sigma>|median:<k>]... \
   [--patch-radius N] [--search-radius N] [--min-score F] \
-  [--update-threshold F] [--coast-limit N] \
+  [--update-threshold F] [--anchor-floor F] \
+  [--coast-limit N] [--reacquire-min-score F] \
   [--cal x1,y1,x2,y2 --cal-length-m M]
 ```
 
@@ -77,12 +79,15 @@ Flags:
 | `--seed-frame N` | yes | Frame index to seed the tracker on. |
 | `--seed X,Y` | yes | Pixel coordinates of the seed point on that frame. |
 | `--out <dir>` | yes | Output directory (created if missing). |
-| `--tracker auto\|template\|color` | no | Which tracker to run; `auto` (default) suggests one from the seed patch. |
-| `--patch-radius N` | no | Template tracker patch radius override. |
-| `--search-radius N` | no | Template tracker search-window radius override. |
-| `--min-score F` | no | Minimum correlation score to accept a match. |
-| `--update-threshold F` | no | Score above which the tracker refreshes its template. |
-| `--coast-limit N` | no | Consecutive misses tolerated before pausing (`NeedsReseed`). |
+| `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
+| `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |
+| `--patch-radius N` | no | Template tracker patch radius override (default `12`, i.e. `25×25` px). |
+| `--search-radius N` | no | Tracker search-window radius override around the predicted position (default `30`). |
+| `--min-score F` | no | Minimum correlation score to accept a match (default `0.4`). |
+| `--update-threshold F` | no | Score above which the tracker refreshes its adaptive template (default `0.7`). |
+| `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto against drift, default `0.3`). |
+| `--coast-limit N` | no | Consecutive misses tolerated before pausing (`NeedsReseed`, default `5`). |
+| `--reacquire-min-score F` | no | Stricter mid-gap match score required to close an open gap and reacquire (default `0.5`). |
 | `--cal x1,y1,x2,y2` | no | Two calibration pixel points (e.g. both edges of a plate). |
 | `--cal-length-m M` | no | Real-world distance between the two `--cal` points, in meters. Both `--cal` and `--cal-length-m` are needed together — if only one is given, calibration is skipped (px units used) rather than the run failing. |
 
@@ -90,11 +95,54 @@ When calibration is given, velocity/rep output is in m/s and meters instead
 of px/s and pixels.
 
 Headless runs have no UI to place a new seed if the tracker loses the bar, so
-`track` auto-resumes from the last known position on every `NeedsReseed`
+`track` auto-resumes from the last known tracked position on every `NeedsReseed`
 pause and counts the reseed events, rather than stopping the run.
 
 Output written to `--out/<video-stem>.{csv,json,overlay.mp4}` and
 `--out/<video-stem>.reps.{csv,json}`.
+
+### Other CLI subcommands (`compare`, `grade`, `advise`)
+
+#### Strategy shootout (`compare`)
+
+Benchmarks the filter × tracker strategy matrix across a ~200-frame segment (or
+the entire remainder of the clip with `--full`), printing tracked %, gaps,
+reseeds, mean score, jitter, gating notes, and a recommended winner:
+
+```bash
+cargo run --release -p tracker-app -- compare <video> \
+  --seed-frame N --seed X,Y \
+  [--frames 200] [--full] [--out results.json] \
+  [--export-overlays] [--out-dir <dir>]
+```
+
+With `--export-overlays`, renders `<stem>.<strategy-slug>.overlay.mp4` per
+strategy into `--out-dir` (or beside the source video if omitted) for visual
+side-by-side inspection.
+
+#### Ground-truth accuracy grading (`grade`)
+
+Scores an exported per-frame points CSV against hand-labelled `bar_sleeve_end`
+ground truth (`groundtruth/*.csv`; see [groundtruth/README.md](groundtruth/README.md)):
+
+```bash
+cargo run --release -p tracker-app -- grade <points.csv> <truth.csv> \
+  [--plate-px 134] [--tolerance-dia 0.1]
+```
+
+Reports the percentage of visible labelled frames within `--tolerance-dia` plate
+diameters (default `0.1` = 45 mm on a 450 mm competition plate), mean/max pixel
+and plate-diameter error, and any false-confidence detections on occluded frames.
+
+#### Marker Color Advisor (`advise`)
+
+Samples frames evenly across a video, builds an HSV hue histogram of the gym
+scene, and recommends physical marker tape colors with minimal background
+presence:
+
+```bash
+cargo run --release -p tracker-app -- advise <video> [--top-n 3]
+```
 
 ### Tests
 
@@ -126,7 +174,8 @@ Logs are written to a rotating file under your OS's standard data directory
 2. Extract it:
 
    ```bash
-   tar xzf tracker-app-<version>-<platform>.tar.gz
+   tar xzf image-tracker-<version>-<target>.tar.gz
+   cd image-tracker-<version>-<target>
    ```
 3. Run the extracted binary directly:
 
@@ -246,11 +295,12 @@ result.
    ./scripts/smoke-report.sh
    ```
 
-   *Expected*: builds the release binary, runs the scriptable checks (usage
-   exit code, a headless track run producing a CSV with >= 2500 rows,
-   version banner + log file presence), and writes
-   `docs/smoke/YYYY-MM-DD.md` with those results auto-filled and empty GUI
-   checkboxes for steps 1–6 above. Walk through the GUI checklist by hand,
-   check off the boxes, fill in tester/platform/notes, and commit the
-   report. See [docs/smoke/README.md](docs/smoke/README.md) and
+   *Expected*: builds the release binary, runs the 5 scriptable checks (invalid
+   CLI usage exit code, headless `track` accuracy graded against
+   `groundtruth/v3.csv` >= 80% and `groundtruth/v4.csv` >= 90% within 0.1
+   plate-diameters, all 5 export files present, and startup banner + log file
+   presence), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
+   with those results auto-filled and 8 empty GUI checkboxes. Walk through the
+   GUI checklist by hand, check off the boxes, fill in tester/platform/notes,
+   and commit the report. See [docs/smoke/README.md](docs/smoke/README.md) and
    [docs/smoke/](docs/smoke/) for prior runs.
