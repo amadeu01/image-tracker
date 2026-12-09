@@ -87,7 +87,13 @@ Rules that fall out of the model:
       dialog appears even once, the change is not done.
 - [ ] Every spawned `Child` has a `Drop` that kills+reaps it.
 
-## Audit 2026-07-22
+## Audit 2026-07-22 (historical snapshot — G1 & G2 resolved in PLAN 18.1)
+
+> **Status update:** Task **18.1** (`decode_worker.rs`) moved display-frame
+> decoding and seed-frame suggestion decoding completely off the UI thread,
+> closing findings **G1** and **G2** below. Findings **G3** and **G4** remain
+> tracked under PLAN **18.2**. The audit record below is preserved in its
+> original tense to document the root-cause analysis.
 
 Trigger: users frequently got the OS "application is not responding" dialog,
 most reliably during a long tracking run and while scrubbing.

@@ -77,7 +77,7 @@
           </div>
           <div class="stat-chip">
             <span class="stat-val">100% / 3.2 px</span>
-            <span class="stat-lbl">graded accuracy vs hand-labelled bar sleeve truth (v4)</span>
+            <span class="stat-lbl">graded accuracy vs hand-labelled Bar Point truth (v4)</span>
           </div>
           <div class="stat-chip">
             <span class="stat-val">MP4 + CSV + JSON</span>
@@ -112,8 +112,8 @@
             <button type="button" class="sim-tool-btn" id="btn-full-path">Full Path: OFF (Per-Rep)</button>
             <div class="sim-spacer"></div>
             <div class="mode-pill" role="tablist" aria-label="Workspace view mode">
-              <button type="button" id="mode-btn-live"><span class="live-dot"></span>Live</button>
-              <button type="button" id="mode-btn-results" class="active">Results</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="sim-live-pane" id="mode-btn-live"><span class="live-dot"></span>Live</button>
+              <button type="button" role="tab" aria-selected="true" aria-controls="sim-results-pane" id="mode-btn-results" class="active">Results</button>
             </div>
           </div>
 
@@ -177,7 +177,7 @@
             <!-- Right Side Panel -->
             <div class="sim-side-panel">
               <!-- Results Mode -->
-              <div id="sim-results-pane" style="display:flex;flex-direction:column;gap:10px;">
+              <div id="sim-results-pane" role="tabpanel" aria-labelledby="mode-btn-results" style="display:flex;flex-direction:column;gap:10px;">
                 <div class="headline-grid">
                   <div class="headline-metric">
                     <div class="hm-k">Reps</div>
@@ -227,7 +227,7 @@
               </div>
 
               <!-- Live Mode -->
-              <div id="sim-live-pane" style="display:none;flex-direction:column;gap:10px;">
+              <div id="sim-live-pane" role="tabpanel" aria-labelledby="mode-btn-live" style="display:none;flex-direction:column;gap:10px;">
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                   <div class="panel-card">
                     <div class="panel-label">Completed Reps</div>
@@ -312,15 +312,15 @@
           </article>
 
           <article class="feature-card">
-            <div class="feature-icon">6×</div>
+            <div class="feature-icon">7×</div>
             <h3>Strategy Shootout &amp; Color Advisor</h3>
-            <p>Run <code>compare</code> (or click <em>Test strategies</em> in-app) to benchmark Gaussian/Median preprocessors across your clip, or run <code>advise</code> to find which tape hue contrasts best with your gym's palette.</p>
+            <p>Run <code>compare</code> (or click <em>Test strategies</em> in-app) to benchmark the 7-strategy filter × tracker matrix across your clip, or run <code>advise</code> to find which tape hue contrasts best with your gym's palette.</p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon">AI</div>
-            <h3>Auto Lift Detection <span class="badge-next">Milestone 21</span></h3>
-            <p>In active validation: whole-frame circular Hough plate finding proposes an initial Seed automatically and classifies Squat vs. Deadlift phase order against hand-labelled ground truth.</p>
+            <h3>Auto Lift Detection <span class="badge-next">In Progress</span></h3>
+            <p>Next up (<a href="https://github.com/amadeu01/image-tracker/blob/main/docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md" target="_blank" rel="noopener">design spec</a>): whole-frame circular plate finding proposes a Seed automatically and classifies Squat vs. Deadlift phase order against hand-labelled ground truth.</p>
           </article>
         </div>
       </div>
@@ -344,7 +344,7 @@
           <div class="step-card">
             <div class="step-num"><span>STEP 02</span><span class="step-key">S + Scroll</span></div>
             <h3>Place Seed</h3>
-            <p>Click the bar sleeve end. Scroll to resize the visible <code>(2r+1)²</code> template patch preview directly over the video frame.</p>
+            <p>Click the <strong>Bar Point</strong> (where the sleeve exits the plate face). Scroll to resize the visible <code>(2r+1)²</code> template patch preview directly over the frame.</p>
           </div>
           <div class="step-card">
             <div class="step-num"><span>STEP 03</span><span class="step-key">C</span></div>
@@ -380,7 +380,7 @@
             <strong>The self-metric trap:</strong> Stationary rack steel has higher frame-to-frame correlation and smoother (lower) jitter than a moving barbell. Every self-reported tracker metric is <em>maximized</em> by a confident false lock.
           </div>
           <p style="color:var(--text-secondary);margin:0;">
-            We built a browser labelling tool (<code>groundtruth/label.html</code>), hand-labelled the true <strong>bar sleeve end</strong> across real gym clips, and added <code>tracker-app grade</code> to CI so every tracking change is judged within <strong>0.1 plate diameters (45&nbsp;mm)</strong> of reality.
+            We built a browser labelling tool (<code>groundtruth/label.html</code>), hand-labelled the true <strong>Bar Point</strong> (sleeve end, avoiding plate-disc parallax) across real gym clips, and added <code>tracker-app grade</code> to CI so every tracking change is judged within <strong>0.1 plate diameters (45&nbsp;mm)</strong> of reality.
           </p>
 
           <div class="metric-compare-grid">
@@ -509,15 +509,15 @@
         </div>
 
         <div class="code-tabs-card">
-          <div class="code-tab-bar" role="tablist">
-            <button type="button" class="code-tab-btn active" data-tab="tab-source">Build from Source</button>
-            <button type="button" class="code-tab-btn" data-tab="tab-release">Prebuilt Release</button>
-            <button type="button" class="code-tab-btn" data-tab="tab-track">CLI: track</button>
-            <button type="button" class="code-tab-btn" data-tab="tab-compare">CLI: compare &amp; grade</button>
-            <button type="button" class="code-tab-btn" data-tab="tab-advise">CLI: advise</button>
+          <div class="code-tab-bar" role="tablist" aria-label="Installation and CLI examples">
+            <button type="button" role="tab" aria-selected="true" aria-controls="tab-source" id="btn-tab-source" class="code-tab-btn active" data-tab="tab-source">Build from Source</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="tab-release" id="btn-tab-release" class="code-tab-btn" data-tab="tab-release">Prebuilt Release</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="tab-track" id="btn-tab-track" class="code-tab-btn" data-tab="tab-track">CLI: track</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="tab-compare" id="btn-tab-compare" class="code-tab-btn" data-tab="tab-compare">CLI: compare &amp; grade</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="tab-advise" id="btn-tab-advise" class="code-tab-btn" data-tab="tab-advise">CLI: advise</button>
           </div>
 
-          <div id="tab-source" class="code-tab-pane active">
+          <div id="tab-source" role="tabpanel" aria-labelledby="btn-tab-source" class="code-tab-pane active">
             <div class="code-block-wrap">
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Clone, run the test suite, and open the native egui app</span>
@@ -533,7 +533,7 @@ cargo install --path crates/tracker-app</code></pre>
             </div>
           </div>
 
-          <div id="tab-release" class="code-tab-pane">
+          <div id="tab-release" role="tabpanel" aria-labelledby="btn-tab-release" class="code-tab-pane">
             <div class="code-block-wrap">
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Download the latest tarball for Linux (x86_64) or macOS (Apple Silicon)</span>
@@ -548,7 +548,7 @@ xattr -d com.apple.quarantine ./tracker-app
             </div>
           </div>
 
-          <div id="tab-track" class="code-tab-pane">
+          <div id="tab-track" role="tabpanel" aria-labelledby="btn-tab-track" class="code-tab-pane">
             <div class="code-block-wrap">
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Headless tracking + calibrated m/s kinematics + burned-in MP4/CSV/JSON export</span>
@@ -565,7 +565,7 @@ tracker-app track lift.mp4 \
             </div>
           </div>
 
-          <div id="tab-compare" class="code-tab-pane">
+          <div id="tab-compare" role="tabpanel" aria-labelledby="btn-tab-compare" class="code-tab-pane">
             <div class="code-block-wrap">
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Shootout across filter × tracker strategies and export side-by-side overlays</span>
@@ -573,13 +573,13 @@ tracker-app compare lift.mp4 \
   --seed-frame 300 --seed 296,66 \
   --full --export-overlays --out-dir out/shootout
 
-<span class="tok-comment"># Grade an exported CSV against hand-labelled bar-sleeve ground truth (0.1 plate-dia = 45mm)</span>
+<span class="tok-comment"># Grade an exported CSV against hand-labelled Bar Point ground truth (0.1 plate-dia = 45mm)</span>
 tracker-app grade out/squat-set/lift.csv groundtruth/v3.csv \
   --plate-px 134 --tolerance-dia 0.1</code></pre>
             </div>
           </div>
 
-          <div id="tab-advise" class="code-tab-pane">
+          <div id="tab-advise" role="tabpanel" aria-labelledby="btn-tab-advise" class="code-tab-pane">
             <div class="code-block-wrap">
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Marker Color Advisor: samples frames across your gym clip, builds a 36-bin HSV</span>

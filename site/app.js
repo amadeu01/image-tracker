@@ -120,22 +120,25 @@ function repPoints(rep) {
   return [...rep.descentPts, ...rep.ascentPts.slice(1)];
 }
 
-function renderSimulator() {
+function selectRep(idx) {
+  if (Number.isNaN(idx) || idx < 0 || idx >= REPS.length) return;
+  state.selectedRepIdx = idx;
+  state.animT = 0;
+  renderDiscreteState();
+  renderPlayheadFrame();
+}
+
+// Updates only discrete UI structures (tables, chart, scrub segments, tabs,
+// banners). Never called from the 60 fps animation loop, so DOM nodes stay
+// stable across mousedown -> mouseup and hover tooltips never flicker.
+function renderDiscreteState() {
   const activeRep = REPS[state.selectedRepIdx];
   const pts = repPoints(activeRep);
-  const pos = interpolatePolyline(pts, state.animT);
-  const isConcentric = state.animT >= 0.5;
-  const currentFrame = Math.round(
-    activeRep.startFrame + (activeRep.endFrame - activeRep.startFrame) * state.animT
-  );
-  const currentSec = (currentFrame / FPS).toFixed(2);
-
-  const phaseProgress = isConcentric ? (state.animT - 0.5) * 2 : state.animT * 2;
-  const instSpeed = (Math.sin(phaseProgress * Math.PI) * activeRep.peakVel).toFixed(2);
 
   const fullPathBtn = document.getElementById('btn-full-path');
   if (fullPathBtn) {
     fullPathBtn.classList.toggle('active', state.showFullPath);
+    fullPathBtn.setAttribute('aria-pressed', String(state.showFullPath));
     fullPathBtn.textContent = state.showFullPath ? 'Full Path: ON' : 'Full Path: OFF (Per-Rep)';
   }
 
@@ -144,39 +147,40 @@ function renderSimulator() {
     playBtn.textContent = state.playing ? '⏸ Pause' : '▶ Loop Rep';
   }
 
-  document.getElementById('mode-btn-results')?.classList.toggle('active', state.mode === 'results');
-  document.getElementById('mode-btn-live')?.classList.toggle('active', state.mode === 'live');
+  const resultsBtn = document.getElementById('mode-btn-results');
+  const liveBtn = document.getElementById('mode-btn-live');
+  if (resultsBtn && liveBtn) {
+    const isResults = state.mode === 'results';
+    resultsBtn.classList.toggle('active', isResults);
+    resultsBtn.setAttribute('aria-selected', String(isResults));
+    liveBtn.classList.toggle('active', !isResults);
+    liveBtn.setAttribute('aria-selected', String(!isResults));
+  }
 
   const hintLeft = document.getElementById('sim-hint-left');
   if (hintLeft) {
     hintLeft.textContent = state.mode === 'results'
       ? `Reviewing Rep #${activeRep.rep} (${activeRep.meanVel.toFixed(2)} m/s mean concentric · −${velocityLossPct(activeRep).toFixed(1)}% loss vs Rep 1)`
-      : `Live tracking worker · ZNCC anchor score 0.94 · 0 gaps · motion gate active`;
+      : `Live HUD design preview (PLAN 13.6) · ZNCC anchor score 0.94 · 0 gaps · motion gate active`;
   }
 
   const bgPathsGroup = document.getElementById('svg-bg-paths');
-  const activePathEl = document.getElementById('svg-active-path');
-  const bottomTickEl = document.getElementById('svg-bottom-tick');
-  const markerOuter = document.getElementById('svg-marker-outer');
-  const markerInner = document.getElementById('svg-marker-inner');
-  const plateGroup = document.getElementById('svg-plate-group');
-
   if (bgPathsGroup) {
-    if (state.showFullPath) {
-      bgPathsGroup.innerHTML = REPS.map((r, idx) => {
-        if (idx === state.selectedRepIdx) return '';
-        const poly = repPoints(r).map((p) => p.join(',')).join(' ');
-        return `<polyline points="${poly}" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-opacity="0.28" stroke-linejoin="round"/>`;
-      }).join('');
-    } else {
-      bgPathsGroup.innerHTML = '';
-    }
+    bgPathsGroup.innerHTML = state.showFullPath
+      ? REPS.map((r, idx) => {
+          if (idx === state.selectedRepIdx) return '';
+          const poly = repPoints(r).map((p) => p.join(',')).join(' ');
+          return `<polyline points="${poly}" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-opacity="0.28" stroke-linejoin="round"/>`;
+        }).join('')
+      : '';
   }
 
+  const activePathEl = document.getElementById('svg-active-path');
   if (activePathEl) {
     activePathEl.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
   }
 
+  const bottomTickEl = document.getElementById('svg-bottom-tick');
   if (bottomTickEl) {
     const b = activeRep.descentPts[activeRep.descentPts.length - 1];
     bottomTickEl.setAttribute('x1', String(b[0] - 10));
@@ -185,39 +189,9 @@ function renderSimulator() {
     bottomTickEl.setAttribute('y2', String(b[1]));
   }
 
-  if (markerOuter && markerInner) {
-    markerOuter.setAttribute('cx', pos[0].toFixed(1));
-    markerOuter.setAttribute('cy', pos[1].toFixed(1));
-    markerInner.setAttribute('cx', pos[0].toFixed(1));
-    markerInner.setAttribute('cy', pos[1].toFixed(1));
-  }
-
-  if (plateGroup) {
-    plateGroup.setAttribute('transform', `translate(${pos[0].toFixed(1)}, ${pos[1].toFixed(1)})`);
-  }
-
   const clipHud = document.getElementById('sim-clip-hud');
   if (clipHud) {
     clipHud.textContent = `Rep #${activeRep.rep} · frames ${activeRep.startFrame}–${activeRep.endFrame}`;
-  }
-  const velHud = document.getElementById('sim-vel-hud');
-  if (velHud) {
-    velHud.innerHTML = `${instSpeed} <span style="font-size:11px;color:#a0a0aa;">m/s</span>`;
-    velHud.style.color = isConcentric ? '#4ade80' : '#6ea3ec';
-  }
-  const phaseHud = document.getElementById('sim-phase-hud');
-  if (phaseHud) {
-    phaseHud.textContent = isConcentric ? 'CONCENTRIC ▲' : 'ECCENTRIC ▼';
-  }
-
-  const frameReadout = document.getElementById('sim-frame-readout');
-  if (frameReadout) {
-    frameReadout.innerHTML = `frame <strong style="color:#ececef">${currentFrame}</strong> / ${TOTAL_FRAMES} · ${currentSec}s`;
-  }
-
-  const playhead = document.getElementById('sim-playhead');
-  if (playhead) {
-    playhead.style.left = `${((currentFrame / TOTAL_FRAMES) * 100).toFixed(2)}%`;
   }
 
   const scrubContainer = document.getElementById('sim-scrub-segments');
@@ -231,13 +205,6 @@ function renderSimulator() {
       const selectedClass = idx === state.selectedRepIdx ? 'selected' : '';
       return `<div class="scrub-rep-seg ${selectedClass}" data-rep-idx="${idx}" title="Rep #${r.rep}: ${r.meanVel.toFixed(2)} m/s (−${loss.toFixed(1)}%)" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${col}33;border:1px solid ${col};"></div>`;
     }).join('');
-    scrubContainer.querySelectorAll('.scrub-rep-seg').forEach((el) => {
-      el.addEventListener('click', () => {
-        state.selectedRepIdx = Number(el.getAttribute('data-rep-idx'));
-        state.animT = 0;
-        renderSimulator();
-      });
-    });
   }
 
   const resultsPane = document.getElementById('sim-results-pane');
@@ -284,13 +251,6 @@ function renderSimulator() {
         <td><span class="loss-pill ${pillClass}">${idx === 0 ? 'baseline' : '−' + loss.toFixed(1) + '%'}</span></td>
       </tr>`;
     }).join('');
-    tbody.querySelectorAll('.rep-row').forEach((row) => {
-      row.addEventListener('click', () => {
-        state.selectedRepIdx = Number(row.getAttribute('data-rep-idx'));
-        state.animT = 0;
-        renderSimulator();
-      });
-    });
   }
 
   const liveLossVal = document.getElementById('live-loss-val');
@@ -306,6 +266,57 @@ function renderSimulator() {
   }
   const liveRepNum = document.getElementById('live-rep-num');
   if (liveRepNum) liveRepNum.textContent = String(activeRep.rep);
+}
+
+// Lightweight per-animation-frame update: mutates only attributes/text of
+// persistent elements without detaching any clickable DOM nodes.
+function renderPlayheadFrame() {
+  const activeRep = REPS[state.selectedRepIdx];
+  const pts = repPoints(activeRep);
+  const clampedT = ((state.animT % 1) + 1) % 1;
+  const pos = interpolatePolyline(pts, clampedT);
+  const isConcentric = clampedT >= 0.5;
+  const currentFrame = Math.round(
+    activeRep.startFrame + (activeRep.endFrame - activeRep.startFrame) * clampedT
+  );
+  const currentSec = (currentFrame / FPS).toFixed(2);
+
+  const phaseProgress = isConcentric ? (clampedT - 0.5) * 2 : clampedT * 2;
+  const instSpeed = Math.max(0, Math.sin(phaseProgress * Math.PI) * activeRep.peakVel).toFixed(2);
+
+  const markerOuter = document.getElementById('svg-marker-outer');
+  const markerInner = document.getElementById('svg-marker-inner');
+  const plateGroup = document.getElementById('svg-plate-group');
+  if (markerOuter && markerInner) {
+    markerOuter.setAttribute('cx', pos[0].toFixed(1));
+    markerOuter.setAttribute('cy', pos[1].toFixed(1));
+    markerInner.setAttribute('cx', pos[0].toFixed(1));
+    markerInner.setAttribute('cy', pos[1].toFixed(1));
+  }
+  if (plateGroup) {
+    plateGroup.setAttribute('transform', `translate(${pos[0].toFixed(1)}, ${pos[1].toFixed(1)})`);
+  }
+
+  const velHud = document.getElementById('sim-vel-hud');
+  if (velHud) {
+    velHud.innerHTML = `${instSpeed} <span style="font-size:11px;color:#a0a0aa;">m/s</span>`;
+    velHud.style.color = isConcentric ? '#4ade80' : '#6ea3ec';
+  }
+  const phaseHud = document.getElementById('sim-phase-hud');
+  if (phaseHud) {
+    phaseHud.textContent = isConcentric ? 'CONCENTRIC ▲' : 'ECCENTRIC ▼';
+  }
+
+  const frameReadout = document.getElementById('sim-frame-readout');
+  if (frameReadout) {
+    frameReadout.innerHTML = `frame <strong style="color:#ececef">${currentFrame}</strong> / ${TOTAL_FRAMES} · ${currentSec}s`;
+  }
+
+  const playhead = document.getElementById('sim-playhead');
+  if (playhead) {
+    playhead.style.left = `${((currentFrame / TOTAL_FRAMES) * 100).toFixed(2)}%`;
+  }
+
   const livePhaseLabel = document.getElementById('live-phase-label');
   if (livePhaseLabel) {
     livePhaseLabel.textContent = isConcentric ? 'Concentric ▲' : 'Eccentric ▼';
@@ -364,70 +375,70 @@ function renderVelocityChart() {
   });
 
   svg.innerHTML = html;
-  svg.querySelectorAll('.chart-rep-dot').forEach((dot) => {
-    dot.addEventListener('click', () => {
-      state.selectedRepIdx = Number(dot.getAttribute('data-rep-idx'));
-      state.animT = 0;
-      renderSimulator();
-    });
+}
+
+function attachDelegatedRepClick(containerId, itemSelector) {
+  const container = document.getElementById(containerId);
+  container?.addEventListener('click', (e) => {
+    const target = e.target.closest?.(itemSelector);
+    if (!target) return;
+    selectRep(Number(target.getAttribute('data-rep-idx')));
   });
 }
 
 function initSimulator() {
+  attachDelegatedRepClick('sim-scrub-segments', '[data-rep-idx]');
+  attachDelegatedRepClick('sim-vel-chart', '[data-rep-idx]');
+  attachDelegatedRepClick('sim-rep-tbody', '[data-rep-idx]');
+
   document.getElementById('btn-full-path')?.addEventListener('click', () => {
     state.showFullPath = !state.showFullPath;
-    renderSimulator();
+    renderDiscreteState();
   });
 
   document.getElementById('btn-play-toggle')?.addEventListener('click', () => {
     state.playing = !state.playing;
-    renderSimulator();
+    renderDiscreteState();
   });
 
   document.getElementById('btn-prev-rep')?.addEventListener('click', () => {
-    state.selectedRepIdx = (state.selectedRepIdx - 1 + REPS.length) % REPS.length;
-    state.animT = 0;
-    renderSimulator();
+    selectRep((state.selectedRepIdx - 1 + REPS.length) % REPS.length);
   });
 
   document.getElementById('btn-next-rep')?.addEventListener('click', () => {
-    state.selectedRepIdx = (state.selectedRepIdx + 1) % REPS.length;
-    state.animT = 0;
-    renderSimulator();
+    selectRep((state.selectedRepIdx + 1) % REPS.length);
   });
 
   document.getElementById('mode-btn-results')?.addEventListener('click', () => {
     state.mode = 'results';
-    renderSimulator();
+    renderDiscreteState();
   });
 
   document.getElementById('mode-btn-live')?.addEventListener('click', () => {
     state.mode = 'live';
-    renderSimulator();
+    renderDiscreteState();
   });
 
   const slider = document.getElementById('threshold-slider');
   const sliderVal = document.getElementById('threshold-val');
-  slider?.addListener ? null : null;
   slider?.addEventListener('input', (e) => {
     state.stopThresholdPct = Number(e.target.value);
     if (sliderVal) sliderVal.textContent = `${state.stopThresholdPct}%`;
-    renderSimulator();
+    renderDiscreteState();
   });
 
-  renderSimulator();
+  renderDiscreteState();
+  renderPlayheadFrame();
 
   let lastTs = performance.now();
   function tick(now) {
-    const dt = (now - lastTs) / 1000;
+    // Clamp dt so resuming a backgrounded browser tab never produces a multi-second jump.
+    const dt = Math.min(Math.max(0, (now - lastTs) / 1000), 0.1);
     lastTs = now;
     if (state.playing) {
       const activeRep = REPS[state.selectedRepIdx];
-      state.animT += dt / activeRep.durationS;
-      if (state.animT > 1) {
-        state.animT -= 1;
-      }
-      renderSimulator();
+      state.animT = (state.animT + dt / activeRep.durationS) % 1;
+      renderPlayheadFrame();
     }
     requestAnimationFrame(tick);
   }
@@ -441,7 +452,11 @@ function initTabsAndCopy() {
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.getAttribute('data-tab');
-      tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      tabBtns.forEach((b) => {
+        const isActive = b === btn;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', String(isActive));
+      });
       tabPanes.forEach((p) => p.classList.toggle('active', p.id === target));
     });
   });

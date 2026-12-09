@@ -38,10 +38,10 @@ that is the invariant.
 
 ```mermaid
 graph TD
-    subgraph App_UI["tracker-app :: app — egui presentation"]
-        Mod["mod.rs — TrackerApp, the eframe update loop"]
-        State["state/{mod,jobs,review,session}.rs — AppState"]
-        SidePanel["side_panel.rs + results/* — guide/status/results"]
+    subgraph App_UI["tracker-app :: app -- egui presentation"]
+        Mod["mod.rs -- TrackerApp, the eframe update loop"]
+        State["state/{mod,jobs,review,session}.rs -- AppState"]
+        SidePanel["side_panel.rs + results/* -- guide/status/results"]
         VideoPanel[video_panel.rs]
         Toolbar[toolbar.rs]
         BottomBar[bottom_bar.rs]
@@ -51,28 +51,28 @@ graph TD
     end
 
     subgraph App_Adapters["tracker-app :: adapters, jobs, workers"]
-        Cli["cli.rs — headless entry (fan-out 6)"]
+        Cli["cli.rs -- headless entry (fan-out 6)"]
         Tracking["tracking/{mod,config,state,worker,run_loop}.rs"]
-        Compare["compare.rs — strategy shootout"]
-        Decode["decode_worker.rs — display decode thread"]
+        Compare["compare.rs -- strategy shootout"]
+        Decode["decode_worker.rs -- display decode thread"]
         ThumbW[thumbnail_worker.rs]
         ExportJob[export_job.rs]
         OverlayExp[overlay_export.rs]
         Ffmpeg["ffmpeg_source.rs / ffmpeg_sink.rs / ffprobe.rs"]
-        Grade["grade.rs — ground-truth grading CLI"]
+        Grade["grade.rs -- ground-truth grading CLI"]
         Cache["frame_cache.rs / seek_source.rs"]
         Telemetry[telemetry.rs]
-        ScreenMap["screen_map.rs — video↔screen coords"]
+        ScreenMap["screen_map.rs -- video<->screen coords"]
     end
 
-    subgraph Core["tracker-core — zero external dependencies"]
-        Ports["PORTS: frame_source.rs · video_sink.rs · metric.rs · tracker.rs"]
-        Session["session.rs — TrackingSession state machine"]
-        Trackers["tracker.rs (template) · color_tracker.rs · circle_tracker.rs"]
-        Reps["rep.rs · rep_metrics.rs · velocity.rs · smoothing.rs"]
-        Model["bar_path.rs · calibration.rs · geometry.rs · patch.rs"]
-        Vision["preprocessor.rs · color.rs · color_advisor.rs · suggest.rs"]
-        Out["accuracy.rs · export.rs · overlay.rs"]
+    subgraph Core["tracker-core -- zero external dependencies"]
+        Ports["PORTS: frame_source.rs + video_sink.rs + metric.rs + tracker.rs"]
+        Session["session.rs -- TrackingSession state machine"]
+        Trackers["tracker.rs (template) + color_tracker.rs + circle_tracker.rs"]
+        Reps["rep.rs + rep_metrics.rs + velocity.rs + smoothing.rs"]
+        Model["bar_path.rs + calibration.rs + geometry.rs + patch.rs + tuning.rs"]
+        Vision["preprocessor.rs + color.rs + color_advisor.rs + suggest.rs"]
+        Out["accuracy.rs + export.rs + overlay.rs"]
     end
 
     Mod --> State
@@ -277,7 +277,7 @@ crates/
     └── main.rs            # binary entry
 ```
 
-`tracker-core` stays deliberately flat: 23 modules, no nesting. A domain this
+`tracker-core` stays deliberately flat: 24 modules, no nesting. A domain this
 size does not need a package hierarchy, and flat means every concept is one
 `grep` away.
 
@@ -288,7 +288,7 @@ size does not need a package hierarchy, and flat means every concept is one
   requests: a burst of stale "want frame N" messages is drained and only the
   newest serviced, so a worker can never fall more than one unit of work behind.
 - `*_job.rs` — one-shot, spawned and joined (`export_job`).
-- `tracking.rs` / `compare.rs` — the long-running tracking thread and the
+- `tracking/*` / `compare.rs` — the long-running tracking thread and the
   strategy shootout that drives it repeatedly.
 - Everything else is synchronous and called from wherever.
 
@@ -334,18 +334,18 @@ v4 100 % (mean 3.2 px). Background:
 
 ```mermaid
 graph LR
-    MP4[("video.mp4")] --> Probe["ffprobe → VideoMetadata"]
+    MP4[("video.mp4")] --> Probe["ffprobe -> VideoMetadata"]
     Probe --> UI["AppState: scrub, seed, calibrate"]
-    UI -->|Seed + Calibration + settings| Worker["tracking.rs worker thread"]
+    UI -->|Seed + Calibration + settings| Worker["tracking/* worker thread"]
     Src["FfmpegFrameSource (FrameSource port)"] --> Worker
     Worker --> Sess["TrackingSession.step per frame"]
     Sess -->|Found / Miss / NeedsReseed| Sess
     Sess --> BP[["BarPath aggregate"]]
-    BP --> Reps["segment_reps → RepMetrics"]
-    BP --> Vel["smoothing → velocity"]
-    BP --> Ov["overlay.rs → VideoSink → overlay.mp4"]
-    BP --> Exp["export.rs → CSV / JSON"]
-    BP --> Grade["accuracy.rs vs groundtruth → grade"]
+    BP --> Reps["segment_reps -> RepMetrics"]
+    BP --> Vel["smoothing -> velocity"]
+    BP --> Ov["overlay.rs -> VideoSink -> overlay.mp4"]
+    BP --> Exp["export.rs -> CSV / JSON"]
+    BP --> Grade["accuracy.rs vs groundtruth -> grade"]
     Reps --> Panel["side_panel results: table, chart, clips"]
     Vel --> Panel
 ```

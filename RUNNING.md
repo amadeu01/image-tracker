@@ -295,11 +295,12 @@ result.
    ./scripts/smoke-report.sh
    ```
 
-   *Expected*: builds the release binary, runs the scriptable checks (usage
-   exit code, a headless track run producing a CSV with >= 2500 rows,
-   version banner + log file presence), and writes
-   `docs/smoke/YYYY-MM-DD.md` with those results auto-filled and empty GUI
-   checkboxes for steps 1–6 above. Walk through the GUI checklist by hand,
-   check off the boxes, fill in tester/platform/notes, and commit the
-   report. See [docs/smoke/README.md](docs/smoke/README.md) and
+   *Expected*: builds the release binary, runs the 5 scriptable checks (invalid
+   CLI usage exit code, headless `track` accuracy graded against
+   `groundtruth/v3.csv` >= 80% and `groundtruth/v4.csv` >= 90% within 0.1
+   plate-diameters, all 5 export files present, and startup banner + log file
+   presence), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
+   with those results auto-filled and 8 empty GUI checkboxes. Walk through the
+   GUI checklist by hand, check off the boxes, fill in tester/platform/notes,
+   and commit the report. See [docs/smoke/README.md](docs/smoke/README.md) and
    [docs/smoke/](docs/smoke/) for prior runs.

@@ -6,7 +6,7 @@ Features we've agreed on but deliberately deferred, so nothing gets lost. Near-t
 
 *(Note: the original v1 polish backlog — Review state + Results panel, stop-at-EOF fix, lost-object honesty, in-app calibration guidance, thumbnail filmstrip, live phase counter, velocity-loss chart, and per-rep clip overlays — shipped across Milestones 10, 13, 15, 17, 18.1, and 19.)*
 
-- **Auto lift detection & unseeded bar finding** (Milestone 21): whole-frame plate detection, automatic `SeedProposal` with GUI confirm/reject, and lift-aware rep segmentation (squat, deadlift, bench press).
+- **Auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)): whole-frame plate detection, automatic `SeedProposal` with GUI confirm/reject, and lift-aware rep segmentation (squat, deadlift, bench press).
 - **Results dashboard from existing exports** (PLAN 16.3 / 16.4): open `<video>.csv` / `.json` / `.reps.json` directly in the GUI without re-tracking, plus 2D bar-path and full-set velocity-vs-time plots.
 - **Off-thread file dialog & `ffprobe` on video open** (PLAN 18.2) and live in-progress path polyline while tracking (PLAN 15.5).
 

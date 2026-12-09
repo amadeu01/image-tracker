@@ -32,12 +32,12 @@ graph LR
         P["poll_tracking()<br/>drains messages"]
     end
     subgraph Worker["Worker thread"]
-        W["decode → track → emit"]
+        W["decode -> track -> emit"]
     end
     A -->|spawn + TrackingJob| W
     W -->|"channel: Progress / Done / Error"| P
     P --> BP["BarPath"]
-    BP --> Der["velocity · reps · export"]
+    BP --> Der["velocity + reps + export"]
 ```
 
 ---
@@ -237,11 +237,11 @@ match best {
 
 ```mermaid
 graph LR
-    Pred["predicted spot"] --> Box["scan ±search_radius"]
+    Pred["predicted spot"] --> Box["scan +/-search_radius"]
     Box --> Z["ZNCC each candidate<br/>(metric.rs)"]
     Z --> Best["best score"]
-    Best -->|≥ min_score| F["Found(position)"]
-    Best -->|< min_score| M["Miss"]
+    Best -->|">= min_score"| F["Found(position)"]
+    Best -->|"< min_score"| M["Miss"]
 ```
 
 ### 5.3 The trust layer — `session.rs`, `TrackingSession::step`
@@ -321,7 +321,7 @@ up); `rep_metrics` aggregates each concentric phase:
 ```mermaid
 graph TD
     BP["BarPath.points"] --> SM["smooth (velocity.rs)"]
-    SM --> FD["central difference → VelocitySample"]
+    SM --> FD["central difference -> VelocitySample"]
     FD --> Seg["segment_reps by sign(vy)<br/>(rep.rs)"]
     Seg --> RM["per-rep mean/peak/loss<br/>(rep_metrics.rs)"]
     RM --> UI["Results panel table + chart"]

@@ -20,7 +20,6 @@
   --vbt-green-bright: #4ade80;
   --vbt-amber: #d9a53f;
   --vbt-red: #e05a5a;
-  --seed-pink: #f472b6;
 
   --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -1091,9 +1090,6 @@ code, pre {
 }
 
 .tok-comment { color: #6e7681; }
-.tok-cmd     { color: #79c0ff; }
-.tok-flag    { color: #d2a8ff; }
-.tok-str     { color: #a5d6ff; }
 
 /* Docs Hub */
 .docs-grid {
