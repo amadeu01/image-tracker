@@ -20,6 +20,35 @@ use super::config::{rep_segmentation_config, TrackerSelection};
 /// without doing real work on every `poll_tracking` drain.
 pub const LIVE_REP_RECOMPUTE_INTERVAL: u64 = 30;
 
+/// How often (in processed frames) the live VBT HUD recomputes velocity,
+/// phase, and completed reps during tracking (PLAN 13.6 / UI U2.2).
+pub const LIVE_HUD_RECOMPUTE_INTERVAL: u64 = 10;
+
+/// Instantaneous movement phase derived from the latest vertical velocity
+/// during an active tracking run (PLAN 13.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivePhase {
+    Idle,
+    Eccentric,
+    Bottom,
+    Concentric,
+}
+
+/// Snapshot of live VBT metrics derived from `TrackingRunState::samples` while
+/// a run is in progress (PLAN 13.6 / UI U2.2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveSummary {
+    pub completed_reps: usize,
+    /// Mean concentric velocity per completed rep (m/s if calibrated, else px/s).
+    pub rep_means: Vec<f64>,
+    /// Velocity loss (%) per completed rep vs rep 1 (`None` for rep 1).
+    pub rep_losses: Vec<Option<f64>>,
+    /// Magnitude of current vertical velocity (m/s or px/s).
+    pub current_velocity: Option<f64>,
+    pub current_phase: LivePhase,
+    pub calibrated: bool,
+}
+
 /// A message sent from the tracking worker thread to the UI thread.
 #[derive(Debug, Clone)]
 pub enum TrackingMessage {
@@ -223,6 +252,74 @@ impl TrackingRunState {
             && self
                 .frames_processed
                 .is_multiple_of(LIVE_REP_RECOMPUTE_INTERVAL)
+    }
+
+    /// Whether this frame's `Progress` should trigger a live VBT HUD recompute
+    /// (every `LIVE_HUD_RECOMPUTE_INTERVAL` processed frames).
+    pub fn should_recompute_live_hud(&self) -> bool {
+        self.frames_processed > 0
+            && self
+                .frames_processed
+                .is_multiple_of(LIVE_HUD_RECOMPUTE_INTERVAL)
+    }
+
+    /// Derives the live VBT HUD snapshot (completed reps, per-rep mean
+    /// velocity & velocity loss %, instantaneous velocity, and movement phase)
+    /// from the partial samples collected so far (PLAN 13.6). Pure — never
+    /// panics, returns `None` until enough samples exist to differentiate.
+    pub fn live_summary(
+        &self,
+        timebase: Timebase,
+        calibration: Option<Calibration>,
+    ) -> Option<LiveSummary> {
+        if self.samples.len() < 2 {
+            return None;
+        }
+        let bar_path = BarPath::new(&self.samples, &[], timebase, 0);
+        let velocity =
+            tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref()).ok()?;
+        let cfg = rep_segmentation_config(calibration.is_some());
+        let reps = tracker_core::segment_reps(&velocity, cfg);
+        let metrics = tracker_core::all_rep_metrics(
+            &reps,
+            &velocity,
+            bar_path.points(),
+            calibration.as_ref(),
+        );
+        let rep_losses = tracker_core::velocity_loss_percent(&metrics);
+        let rep_means = metrics.iter().map(|m| m.mean_concentric_velocity).collect();
+
+        let min_v = cfg.min_velocity();
+        let last = velocity.last()?;
+        let current_phase = if last.vy < -min_v {
+            LivePhase::Concentric
+        } else if last.vy > min_v {
+            LivePhase::Eccentric
+        } else {
+            // Near zero velocity: if the most recent non-idle motion in the
+            // last ~1.0s was descending, report Bottom; otherwise Idle.
+            let lookback = (timebase.fps().round() as usize).clamp(10, 240);
+            let recent_desc = velocity
+                .iter()
+                .rev()
+                .take(lookback)
+                .find(|s| s.vy.abs() > min_v)
+                .is_some_and(|s| s.vy > min_v);
+            if recent_desc {
+                LivePhase::Bottom
+            } else {
+                LivePhase::Idle
+            }
+        };
+
+        Some(LiveSummary {
+            completed_reps: reps.len(),
+            rep_means,
+            rep_losses,
+            current_velocity: Some(last.vy.abs()),
+            current_phase,
+            calibrated: calibration.is_some(),
+        })
     }
 
     /// Recomputes a rep count from the samples collected so far, using the
@@ -542,5 +639,45 @@ mod tests {
 
         let err = TrackingMessage::Error("x".to_string());
         assert_eq!(err.video_frame_index(), None);
+    }
+
+    #[test]
+    fn live_summary_detects_eccentric_bottom_concentric_and_completed_reps() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        assert_eq!(state.live_summary(tb, None), None);
+
+        // Descent (y increasing -> vy > 0 -> Eccentric)
+        for i in 0..=10u64 {
+            state.apply(progress(i, i as f64 * 12.0));
+        }
+        let desc = state.live_summary(tb, None).unwrap();
+        assert_eq!(desc.current_phase, LivePhase::Eccentric);
+        assert_eq!(desc.completed_reps, 0);
+
+        // Brief pause at the bottom -> Bottom (recent motion was descending)
+        for i in 11..=16u64 {
+            state.apply(progress(i, 120.0));
+        }
+        let bot = state.live_summary(tb, None).unwrap();
+        assert_eq!(bot.current_phase, LivePhase::Bottom);
+
+        // Ascent (y decreasing -> vy < 0 -> Concentric) completing 1 rep
+        for i in 17..=26u64 {
+            state.apply(progress(i, (26 - i) as f64 * 12.0));
+        }
+        let asc = state.live_summary(tb, None).unwrap();
+        assert_eq!(asc.current_phase, LivePhase::Concentric);
+        assert_eq!(asc.completed_reps, 1);
+        assert_eq!(asc.rep_means.len(), 1);
+        assert_eq!(asc.rep_losses, vec![None]);
+        assert!(asc.current_velocity.unwrap() > 0.0);
+
+        // Rest at lockout -> Idle (recent motion was ascending, not descending)
+        for i in 27..=34u64 {
+            state.apply(progress(i, 0.0));
+        }
+        let rest = state.live_summary(tb, None).unwrap();
+        assert_eq!(rest.current_phase, LivePhase::Idle);
     }
 }

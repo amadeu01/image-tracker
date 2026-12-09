@@ -277,6 +277,13 @@ pub fn chrome_visuals(dark_mode: bool) -> eframe::egui::Visuals {
     v
 }
 
+/// Shared pulsing alpha in `[0.35, 1.0]` for live-status dots (toolbar Live
+/// pill + Live HUD phase indicator), driven by egui's `input().time` (seconds).
+pub fn pulse_alpha(time_secs: f64) -> f32 {
+    let wave = (0.5 + 0.5 * (time_secs * 3.0).sin()) as f32;
+    0.35 + 0.65 * wave
+}
+
 /// Installs `chrome_visuals` on the context. Called at startup, on the
 /// theme toggle, and whenever `TrackerApp::update` detects the effective
 /// visuals have drifted back to stock (e.g. a system `ThemeChanged`

@@ -7,6 +7,8 @@
 
 use eframe::egui;
 
+use super::icons::{self, Icon};
+use super::palette;
 use super::TrackerApp;
 use crate::thumbnail_strip::{self, THUMBNAIL_HEIGHT};
 
@@ -25,26 +27,35 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
     }
     let current_frame = app.state.as_ref().map(|s| s.current_frame).unwrap_or(0);
     let highlighted = thumbnail_strip::nearest_slot(&frame_indices, current_frame);
+    let placeholder_width = app
+        .state
+        .as_ref()
+        .map(|s| {
+            let w = s.metadata.display_width().max(1) as f32;
+            let h = s.metadata.display_height().max(1) as f32;
+            (THUMBNAIL_HEIGHT as f32 * (w / h)).clamp(24.0, 120.0)
+        })
+        .unwrap_or(THUMBNAIL_HEIGHT as f32 * 16.0 / 9.0);
 
     // Task 13.7: once results exist the rep-segment scrub is the primary
     // navigation (per the design, which dropped the filmstrip entirely), so
     // the strip defaults to collapsed then — but stays one click away via
-    // the 🎞 toggle below, and stays open by default pre-tracking.
+    // the Filmstrip toggle below, and stays open by default pre-tracking.
     let has_results = app
         .state
         .as_ref()
         .map(|s| s.results.is_some())
         .unwrap_or(false);
     let open = app.filmstrip_override.unwrap_or(!has_results);
+    let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);
 
     egui::TopBottomPanel::bottom("thumbnail_strip").show(ctx, |ui| {
         let label = if open {
-            "🎞 Filmstrip ▾"
+            "Filmstrip ▾"
         } else {
-            "🎞 Filmstrip ▸"
+            "Filmstrip ▸"
         };
-        if ui
-            .small_button(label)
+        if icons::icon_label_button(ui, Icon::Filmstrip, Some(label), false)
             .on_hover_text(if open {
                 "hide the thumbnail filmstrip"
             } else {
@@ -57,35 +68,45 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
         if !open {
             return;
         }
-        ui.horizontal(|ui| {
-            for (slot, &frame_index) in frame_indices.iter().enumerate() {
-                let is_current = highlighted == Some(slot);
-                match &app.thumbnail_textures[slot] {
-                    Some(tex) => {
-                        let size = tex.size_vec2();
-                        let response = ui
-                            .add(egui::ImageButton::new((tex.id(), size)).selected(is_current))
-                            .on_hover_text(format!("jump to frame {frame_index}"));
-                        if response.clicked() {
-                            if let Some(state) = app.state.as_mut() {
-                                state.set_frame(frame_index as i64);
+        egui::ScrollArea::horizontal()
+            .id_salt("filmstrip_scroll")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (slot, &frame_index) in frame_indices.iter().enumerate() {
+                        let is_current = highlighted == Some(slot);
+                        match &app.thumbnail_textures[slot] {
+                            Some(tex) => {
+                                let size = tex.size_vec2();
+                                let response = ui
+                                    .add(
+                                        egui::ImageButton::new((tex.id(), size))
+                                            .selected(is_current),
+                                    )
+                                    .on_hover_text(format!("jump to frame {frame_index}"));
+                                if response.clicked() {
+                                    if let Some(state) = app.state.as_mut() {
+                                        state.set_frame(frame_index as i64);
+                                    }
+                                }
+                            }
+                            None => {
+                                // Aspect-matched placeholder box for a thumbnail
+                                // that hasn't arrived from the decode thread yet
+                                // (U1.5: avoids layout jumps on portrait video).
+                                let (rect, _response) = ui.allocate_exact_size(
+                                    egui::vec2(placeholder_width, THUMBNAIL_HEIGHT as f32),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().rect(
+                                    rect,
+                                    2.0,
+                                    chrome.button_bg,
+                                    egui::Stroke::new(1.0f32, chrome.border),
+                                );
                             }
                         }
                     }
-                    None => {
-                        // Placeholder box for a thumbnail that hasn't
-                        // arrived from the decode thread yet (10.6:
-                        // "placeholder boxes fill in as thumbs arrive").
-                        let width = THUMBNAIL_HEIGHT as f32 * 16.0 / 9.0; // rough guess pre-decode
-                        let (rect, _response) = ui.allocate_exact_size(
-                            egui::vec2(width, THUMBNAIL_HEIGHT as f32),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter()
-                            .rect_filled(rect, 2.0, egui::Color32::from_gray(60));
-                    }
-                }
-            }
-        });
+                });
+            });
     });
 }

@@ -1,21 +1,14 @@
 //! egui app shell (task 2.3): open a video, show a frame, scrub through it.
 //!
-//! Split (task 7.2, audit finding: this file was 927 lines) into:
-//! - `state.rs` — `AppState`, `Mode`, `Seed`, the workflow-step/event-ring
-//!   logic behind the side panel, and (nearly) all the unit tests. No egui
-//!   `Context` dependency.
-//! - `toolbar.rs` — the top toolbar (seed/calibrate toggles, Track/Resume).
-//! - `bottom_bar.rs` — the one-line status summary + scrub bar.
-//! - `side_panel.rs` — the guide/status/events panel (new in 7.2).
-//! - `video_panel.rs` — the central frame view, click handling, overlays.
-//!
-//! This file just owns `TrackerApp` (state + texture/cache) and wires the
-//! pieces together in `eframe::App::update`. Public surface is unchanged:
-//! callers still just use `app::run`, `app::AppState`, etc. (re-exported
-//! below), so `main.rs` didn't need to change.
+//! Wires `AppState` (pure domain/session state) to egui panels and off-thread
+//! workers (`decode_worker`, `probe_worker`, `thumbnail_worker`, `tracking`,
+//! `export_job`, `compare`) so `eframe::App::update` never blocks on IO or
+//! subprocesses (`docs/gui-threading.md`).
 
 mod banner;
 mod bottom_bar;
+mod icons;
+mod live_panel;
 mod palette;
 mod results;
 mod settings_section;
@@ -25,112 +18,87 @@ mod theme;
 mod thumbnail_panel;
 mod toolbar;
 mod video_panel;
+mod viewport;
 
 pub use state::{AppState, DisplayMode, Mode, Phase, Seed, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
 use crate::decode_worker::{self, DecodeHandle, DecodeMessage};
 use crate::ffprobe::VideoMetadata;
+use crate::probe_worker::{self, ProbeHandle, ProbeMessage};
 use crate::seek_source::SeekingFrameDecoder;
 use crate::thumbnail_worker::{self, ThumbnailHandle, ThumbnailMessage};
 
-/// How many decoded frames `TrackerApp::frames` keeps on the UI side (task
-/// 18.1). This is a *second*, much smaller cache than the decode worker's
-/// own `FrameCache` — the worker's cache exists so it doesn't re-spawn
-/// ffmpeg for a frame it already decoded; this one exists so the UI thread
-/// can read a `tracker_core::Frame` it already has (to draw the texture, or
-/// to run `suggest_tracker` for a seed placed on the currently-visible
-/// frame — see `video_panel.rs`'s seed-placement handler) without ever
-/// blocking on the worker. Small: unlike the worker's cache this is never
-/// used to avoid a re-decode, just to answer "do I already have this frame
-/// in hand".
 const UI_FRAME_CACHE_CAPACITY: usize = 8;
-
-/// Video extensions offered in the "Open video…" file dialog (10.5). Not
-/// exhaustive (ffmpeg reads far more), just the common ones a user is likely
-/// to have on disk.
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm"];
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 600.0];
 
-/// The eframe `App`. Thin by design: state transitions live on `AppState`
-/// (tested in `state.rs`); this struct wires that state to egui widgets and
-/// to the seek-based frame cache (see `frame_cache.rs` for why: a scrub bar
-/// needs random access but full-video caching is too much memory).
-///
-/// `state`/`cache` are `None` in the empty state (10.5): no video loaded yet,
-/// either because the app was started with no CLI arg or because an "Open
-/// video" attempt hasn't succeeded yet. Every other field lives inside
-/// `AppState` once a video *is* loaded, so there's a single source of truth
-/// for "is a video open" — `state.is_some()`.
+type FileDialogFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
+
+/// Minimal `std::task::Wake` implementation that nudges egui to repaint as
+/// soon as `rfd::AsyncFileDialog` resolves (no tokio/async-std runtime needed).
+struct RepaintWaker(egui::Context);
+
+impl Wake for RepaintWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
 pub struct TrackerApp {
     pub state: Option<AppState>,
-    /// The async frame-decode worker (task 18.1): the UI sends "want frame
-    /// N" and drains replies with `try_recv` in `update`/`poll_decode`.
-    /// Never call a decoder synchronously from here again — see
-    /// `docs/gui-threading.md` finding G1, which this replaces.
     decode: Option<DecodeHandle<tracker_core::Frame>>,
-    /// Small UI-side cache of recently-decoded frames, populated only from
-    /// `DecodeMessage::Decoded` replies (see `UI_FRAME_CACHE_CAPACITY`).
-    /// `frame_order` tracks insertion order for eviction (a plain FIFO is
-    /// enough here — this is a "do I already have it" convenience cache,
-    /// not a performance-critical LRU like the worker's own).
     frames: HashMap<u64, tracker_core::Frame>,
     frame_order: VecDeque<u64>,
-    /// Set when a seed was placed on a frame the UI didn't already have in
-    /// `frames` (task 18.1's fix for finding G2): `(frame_index, position)`
-    /// the seed was placed at. The frame is requested from the worker and
-    /// `note_seed_suggestion` is applied once it arrives in `poll_decode`,
-    /// instead of blocking the click handler on a synchronous decode.
     pending_seed_suggestion: Option<(u64, tracker_core::Point)>,
     texture: Option<egui::TextureHandle>,
-    /// Which frame `texture` currently shows, so we don't re-upload every
-    /// frame when nothing changed.
     texture_frame: Option<u64>,
-    /// Message from the most recent failed "Open video" attempt, shown in
-    /// the empty-state central panel (which has no `AppState.status` to
-    /// write to). Cleared as soon as an open succeeds.
     pub open_error: Option<String>,
-    /// The background thumbnail-decode worker for the current video (10.6),
-    /// once spawned by `load_video`. `None` before the first video loads;
-    /// dropping a previous handle here (on a second "Open video") also
-    /// stops that worker sending any more messages into the void — see
-    /// `thumbnail_worker::spawn_thumbnails`'s early-return-on-send-error.
     thumbnails: Option<ThumbnailHandle>,
-    /// Decoded thumbnail textures, indexed the same way as
-    /// `thumbnails.frame_indices` (slot `i` here <-> `frame_indices[i]`
-    /// there). `None` entries are still-loading placeholders; sized to
-    /// `frame_indices.len()` as soon as the handle is spawned so the strip
-    /// can lay out every placeholder box immediately (10.6's "placeholder
-    /// boxes fill in as thumbs arrive").
     thumbnail_textures: Vec<Option<egui::TextureHandle>>,
-    /// User's explicit theme override (task 12.4), persisted via
-    /// `theme::save_override`/loaded via `theme::load_override`. `None`
-    /// means "no override yet" — egui/winit already applied the system
-    /// theme before the first frame, and `update` leaves it alone rather
-    /// than fighting further `ThemeChanged` events.
+    /// `None` = follow OS appearance, `Some(true)` = dark, `Some(false)` = light.
     theme_override: Option<bool>,
-    /// User's explicit filmstrip open/closed override (task 13.7). `None`
-    /// means "use the default": open pre-tracking, collapsed once results
-    /// exist (the design replaced the strip with the segment scrub as the
-    /// primary navigation). See `thumbnail_panel::show`.
+    /// Last OS appearance observed before/outside an explicit override, so
+    /// cycling back to System immediately restores the real OS theme (U1.1).
+    system_dark_mode: Option<bool>,
     pub filmstrip_override: Option<bool>,
+    /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
+    pub viewport: viewport::VideoViewport,
+    /// Set when `Space+drag` panned the video so releasing `Space` does not
+    /// also toggle rep-clip playback.
+    pub space_pan_used: bool,
+    /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
+    pending_file_dialog: Option<FileDialogFuture>,
+    /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
+    probe: Option<ProbeHandle>,
+    /// Last persisted logical window size `[w, h]` (U1.3).
+    last_window_size: Option<[f32; 2]>,
+    /// Debounced pending window-size save `(last_changed, [w, h])` flushed
+    /// off-thread after 600ms idle or on `App::on_exit` — never synchronous
+    /// disk I/O inside `update()` (`docs/gui-threading.md`).
+    pending_window_save: Option<(Instant, [f32; 2])>,
 }
 
 impl TrackerApp {
-    /// Starts with a video already loaded (CLI-arg path, unchanged from
-    /// before 10.5).
     pub fn new(video_path: PathBuf, metadata: VideoMetadata) -> Self {
         let mut app = Self::empty();
         app.load_video(video_path, metadata);
         app
     }
 
-    /// Starts with no video loaded (10.5's empty state): `tracker-app` with
-    /// no CLI arg opens straight to the "Open a video to begin" prompt
-    /// instead of refusing to start.
     pub fn empty() -> Self {
         Self {
             state: None,
@@ -144,27 +112,54 @@ impl TrackerApp {
             thumbnails: None,
             thumbnail_textures: Vec::new(),
             theme_override: theme::load_override(),
+            system_dark_mode: None,
             filmstrip_override: None,
+            viewport: viewport::VideoViewport::default(),
+            space_pan_used: false,
+            pending_file_dialog: None,
+            probe: None,
+            last_window_size: theme::load_window_size(),
+            pending_window_save: None,
         }
     }
 
-    /// Flips the effective theme and persists the new choice (task 12.4).
-    /// Called from the toolbar's sun/moon button; applies immediately via
-    /// `ctx.set_visuals` rather than waiting for the next frame's poll so
-    /// the click feels instant.
-    pub fn toggle_theme(&mut self, ctx: &egui::Context) {
-        let new_dark = !ctx.style().visuals.dark_mode;
-        palette::apply_chrome(ctx, new_dark);
-        self.theme_override = Some(new_dark);
-        theme::save_override(new_dark);
+    pub fn theme_override(&self) -> Option<bool> {
+        self.theme_override
     }
 
-    /// Rebuilds every video-dependent piece of state (`AppState`, the seek
-    /// decoder/frame cache, the current texture) for a newly opened video.
-    /// Used by both constructors above and by `open_video` (10.5) — opening
-    /// a *second* video mid-session goes through exactly the same reset a
-    /// fresh launch would, so there's no stale seed/calibration/tracking
-    /// state left over from the previous video.
+    /// Cycles System (`None`) -> Dark (`Some(true)`) -> Light (`Some(false)`) -> System (`None`).
+    pub fn cycle_theme(&mut self, ctx: &egui::Context) {
+        let next = match self.theme_override {
+            None => Some(true),
+            Some(true) => Some(false),
+            Some(false) => None,
+        };
+        self.theme_override = next;
+        match next {
+            Some(dark) => {
+                palette::apply_chrome(ctx, dark);
+                theme::save_override(dark);
+            }
+            None => {
+                let sys_dark = self.system_dark_mode.unwrap_or(true);
+                palette::apply_chrome(ctx, sys_dark);
+                theme::clear_override();
+            }
+        }
+    }
+
+    /// Human-readable status string while an off-thread `ffprobe` is running.
+    pub fn probing_label(&self) -> Option<String> {
+        self.probe.as_ref().map(|p| {
+            let name = p
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.path.display().to_string());
+            format!("probing {name}…")
+        })
+    }
+
     fn load_video(&mut self, video_path: PathBuf, metadata: VideoMetadata) {
         let decoder = SeekingFrameDecoder::new(
             video_path.clone(),
@@ -184,22 +179,12 @@ impl TrackerApp {
         self.thumbnail_textures = vec![None; thumb_handle.frame_indices.len()];
         self.thumbnails = Some(thumb_handle);
         let mut state = AppState::new(video_path, metadata);
-        // Restore the persisted stop-set threshold (task 13.5), if the user
-        // has ever changed it from `TrackingSettings::default`'s 20% —
-        // mirrors `theme_override`'s load-once-at-startup pattern above,
-        // kept out of `AppState::new` itself so state.rs stays free of
-        // filesystem IO (its tests construct `AppState` directly, often
-        // many times per test).
         if let Some(pct) = theme::load_stop_threshold() {
             state.settings_mut().stop_threshold_pct = pct;
         }
-        // Restore the persisted bar-path overlay visibility (task 15.2),
-        // same pattern as the stop threshold above.
         if let Some(show) = theme::load_show_path() {
             state.set_show_path(show);
         }
-        // Restore the persisted "burn overlay into rep clips" choice (task
-        // 19.3), same pattern as the two loads above.
         if let Some(burn) = theme::load_burn_overlay_in_rep_clips() {
             state.settings_mut().burn_overlay_in_rep_clips = burn;
         }
@@ -210,11 +195,9 @@ impl TrackerApp {
         self.pending_seed_suggestion = None;
         self.texture = None;
         self.texture_frame = None;
+        self.viewport.reset();
     }
 
-    /// Records a newly-decoded frame in the small UI-side cache
-    /// (`frames`/`frame_order`), evicting the oldest entry once
-    /// `UI_FRAME_CACHE_CAPACITY` is exceeded.
     fn remember_frame(&mut self, frame_index: u64, frame: tracker_core::Frame) {
         if !self.frames.contains_key(&frame_index) {
             self.frame_order.push_back(frame_index);
@@ -227,19 +210,10 @@ impl TrackerApp {
         self.frames.insert(frame_index, frame);
     }
 
-    /// Drains the decode worker's reply channel (task 18.1), uploading a
-    /// texture when the arriving frame is the one currently wanted
-    /// (`state.current_frame`) and resolving a pending seed suggestion
-    /// (the G2 fix — see `pending_seed_suggestion`'s doc comment) when its
-    /// frame arrives. Returns `true` if anything was processed, so `update`
-    /// knows to request a repaint, mirroring `poll_thumbnails`.
     fn poll_decode(&mut self, ctx: &egui::Context) -> bool {
         let Some(handle) = &self.decode else {
             return false;
         };
-        // Drain into a `Vec` first: `remember_frame` etc below need `&mut
-        // self`, which can't coexist with `handle.results` borrowing
-        // `self.decode` immutably.
         let messages: Vec<_> = handle.results.try_iter().collect();
         let mut any = false;
         for msg in messages {
@@ -294,12 +268,6 @@ impl TrackerApp {
         any
     }
 
-    /// Drains any pending messages from the thumbnail-decode worker (10.6),
-    /// uploading each arriving thumbnail as its own small texture as soon as
-    /// it's ready — the strip shows placeholders for slots that haven't
-    /// arrived yet rather than blocking on the whole batch. Returns `true`
-    /// if at least one message was processed (caller should request a
-    /// repaint), mirroring `AppState::poll_tracking`/`poll_export`'s shape.
     fn poll_thumbnails(&mut self, ctx: &egui::Context) -> bool {
         let Some(handle) = &self.thumbnails else {
             return false;
@@ -328,68 +296,95 @@ impl TrackerApp {
         any
     }
 
-    /// Opens the "Open video…" native file dialog (`rfd`), filtered to
-    /// common video extensions, and loads whatever the user picks. No-op if
-    /// the dialog is cancelled. Errors (e.g. `ffprobe` failing on the
-    /// chosen file) are surfaced via `open_error`/an `AppState` event
-    /// rather than left to crash the app — it stays exactly as usable as it
-    /// was before the attempt.
-    pub fn prompt_open_video(&mut self) {
+    /// Starts the non-blocking native file dialog (`rfd::AsyncFileDialog`,
+    /// PLAN 18.2 / U4.1) and polls it once immediately so the `RepaintWaker`
+    /// is registered on this frame (the dialog opens right away without
+    /// waiting for another UI event).
+    pub fn prompt_open_video(&mut self, ctx: &egui::Context) {
+        if self.pending_file_dialog.is_some() {
+            return;
+        }
         tracing::info!("file dialog opened");
-        let Some(path) = rfd::FileDialog::new()
+        let fut = rfd::AsyncFileDialog::new()
             .set_title("Open video")
             .add_filter("Video", VIDEO_EXTENSIONS)
-            .pick_file()
-        else {
-            tracing::info!("file dialog cancelled");
-            return; // dialog cancelled
-        };
-        tracing::info!(path = %path.display(), "file dialog picked path");
-        self.open_video(path);
+            .pick_file();
+        self.pending_file_dialog = Some(Box::pin(fut));
+        self.poll_file_dialog(ctx);
+        ctx.request_repaint();
     }
 
-    /// Probes `video_path` and, on success, loads it (replacing any
-    /// previously loaded video and its session state). On failure, leaves
-    /// the current state untouched and records the error for display.
-    fn open_video(&mut self, video_path: PathBuf) {
-        match crate::ffprobe::probe(&video_path) {
-            Ok(metadata) => {
-                tracing::info!(video = %video_path.display(), "opening video");
-                let metadata_for_event = metadata;
-                self.load_video(video_path.clone(), metadata);
-                self.open_error = None;
-                if let Some(state) = &mut self.state {
-                    state.note_video_opened(&video_path, &metadata_for_event);
+    /// Polls any in-flight `AsyncFileDialog` future without blocking.
+    fn poll_file_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let Some(fut) = self.pending_file_dialog.as_mut() else {
+            return false;
+        };
+        let waker = Waker::from(Arc::new(RepaintWaker(ctx.clone())));
+        let mut cx = Context::from_waker(&waker);
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Pending => false,
+            Poll::Ready(picked) => {
+                self.pending_file_dialog = None;
+                match picked {
+                    Some(handle) => {
+                        let path = handle.path().to_path_buf();
+                        tracing::info!(path = %path.display(), "file dialog picked path");
+                        self.open_video(path);
+                    }
+                    None => {
+                        tracing::info!("file dialog cancelled");
+                    }
                 }
-            }
-            Err(e) => {
-                let message = format!("failed to open {}: {e}", video_path.display());
-                tracing::error!(video = %video_path.display(), error = %e, "failed to probe video");
-                if let Some(state) = &mut self.state {
-                    state.set_status(message.clone());
-                    state.note_error(message.clone());
-                }
-                self.open_error = Some(message);
+                true
             }
         }
     }
 
-    /// Requests the currently-wanted frame from the decode worker if the
-    /// displayed texture doesn't already match `state.current_frame` (task
-    /// 18.1, replacing the synchronous `FrameCache::get` this used to call
-    /// directly — see `docs/gui-threading.md` finding G1). Never decodes
-    /// anything itself: if the UI-side `frames` cache already has the
-    /// wanted frame (e.g. it was decoded for a previous purpose, like a
-    /// seed suggestion), upload it immediately; otherwise ask the worker
-    /// and let `poll_decode` pick up the reply on a later frame. Safe to
-    /// call every `update` — a repeat `want()` for the same index the
-    /// worker is already decoding is coalesced away for free.
+    /// Starts an off-thread `ffprobe` for `video_path` (PLAN 18.2 / U4.1).
+    pub fn open_video(&mut self, video_path: PathBuf) {
+        tracing::info!(video = %video_path.display(), "probing video off-thread");
+        self.open_error = None;
+        self.probe = Some(probe_worker::spawn_probe(video_path));
+    }
+
+    /// Polls any in-flight background `ffprobe` worker without blocking.
+    fn poll_probe(&mut self) -> bool {
+        let Some(handle) = &self.probe else {
+            return false;
+        };
+        let Some(msg) = handle.try_recv() else {
+            return false;
+        };
+        self.probe = None;
+        match msg {
+            ProbeMessage::Probed { path, metadata } => {
+                tracing::info!(video = %path.display(), "opening video");
+                let metadata_for_event = metadata;
+                self.load_video(path.clone(), metadata);
+                self.open_error = None;
+                if let Some(state) = &mut self.state {
+                    state.note_video_opened(&path, &metadata_for_event);
+                }
+            }
+            ProbeMessage::Error { path, message } => {
+                let text = format!("failed to open {}: {message}", path.display());
+                tracing::error!(video = %path.display(), error = %message, "failed to probe video");
+                if let Some(state) = &mut self.state {
+                    state.set_status(text.clone());
+                    state.note_error(text.clone());
+                }
+                self.open_error = Some(text);
+            }
+        }
+        true
+    }
+
     fn request_current_frame(&mut self, ctx: &egui::Context) {
         let Some(state) = &mut self.state else {
             return;
         };
         if self.texture_frame == Some(state.current_frame) {
-            return; // already showing the right frame
+            return;
         }
         if let Some(frame) = self.frames.get(&state.current_frame).cloned() {
             let size = [frame.width() as usize, frame.height() as usize];
@@ -404,30 +399,78 @@ impl TrackerApp {
             decode.want(state.current_frame);
         }
     }
+
+    fn maybe_persist_window_size(&mut self, ctx: &egui::Context) {
+        let size = ctx.screen_rect().size();
+        if size.x < MIN_WINDOW_SIZE[0] * 0.5 || size.y < MIN_WINDOW_SIZE[1] * 0.5 {
+            return;
+        }
+        let rounded = [size.x.round(), size.y.round()];
+        let changed = self
+            .last_window_size
+            .map(|prev| (prev[0] - rounded[0]).abs() >= 4.0 || (prev[1] - rounded[1]).abs() >= 4.0)
+            .unwrap_or(true);
+        if changed {
+            let pending_differs = self
+                .pending_window_save
+                .map(|(_, s)| (s[0] - rounded[0]).abs() >= 4.0 || (s[1] - rounded[1]).abs() >= 4.0)
+                .unwrap_or(true);
+            if pending_differs {
+                self.pending_window_save = Some((Instant::now(), rounded));
+                ctx.request_repaint_after(Duration::from_millis(650));
+            }
+        }
+        if let Some((since, target)) = self.pending_window_save {
+            if since.elapsed() >= Duration::from_millis(600) {
+                self.pending_window_save = None;
+                self.last_window_size = Some(target);
+                std::thread::spawn(move || theme::save_window_size(target[0], target[1]));
+            }
+        }
+    }
 }
 
 impl eframe::App for TrackerApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some((_, target)) = self.pending_window_save.take() {
+            theme::save_window_size(target[0], target[1]);
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep the chrome visuals installed (task 13.7, superseding 12.4's
-        // stock `Visuals::dark()/light()` re-apply). The effective theme is
-        // the persisted user override when there is one, else whatever
-        // egui/winit's system-theme-follow currently says
-        // (`visuals.dark_mode`) — so with no override, a system
-        // `ThemeChanged` flips `dark_mode`, `panel_fill` no longer matches
-        // our palette, and this reinstalls the chrome for the new theme
-        // instead of fighting the follow logic. The `panel_fill` check also
-        // covers the very first frame (stock visuals) and any future stock
-        // re-application; when nothing drifted this is a cheap no-op
-        // comparison, never a per-frame `set_visuals`.
+        // Track OS theme + keep our chrome visuals installed (13.7 + U1.1).
         {
             let visuals = ctx.style().visuals.clone();
-            let dark = self.theme_override.unwrap_or(visuals.dark_mode);
+            if self.system_dark_mode.is_none() || self.theme_override.is_none() {
+                self.system_dark_mode = Some(visuals.dark_mode);
+            }
+            let dark = self
+                .theme_override
+                .unwrap_or_else(|| self.system_dark_mode.unwrap_or(visuals.dark_mode));
             if visuals.dark_mode != dark
                 || visuals.panel_fill != palette::chrome_palette(dark).app_bg
             {
                 palette::apply_chrome(ctx, dark);
             }
         }
+
+        // Drag-and-drop video open (U1.4).
+        if let Some(dropped) =
+            ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()))
+        {
+            tracing::info!(path = %dropped.display(), "video dropped onto window");
+            self.open_video(dropped);
+        }
+
+        if self.poll_file_dialog(ctx) {
+            ctx.request_repaint();
+        }
+        if self.poll_probe() {
+            ctx.request_repaint();
+        }
+        if self.probe.is_some() {
+            ctx.request_repaint();
+        }
+
         if let Some(state) = &mut self.state {
             if state.poll_tracking() {
                 ctx.request_repaint();
@@ -438,26 +481,9 @@ impl eframe::App for TrackerApp {
             if state.poll_benchmark() {
                 ctx.request_repaint();
             }
-            // While a run/export/benchmark is active, keep repainting so
-            // progress keeps flowing even if nothing else prompts a redraw.
             if state.is_tracking() || state.is_exporting() || state.is_benchmarking() {
                 ctx.request_repaint();
             }
-            // Rep clip loop (task 13.3): while a ▶'d clip is armed, step
-            // the playhead one frame per UI frame and schedule the next
-            // repaint one video-frame-duration out, so the loop cycles at
-            // roughly video fps through the async decode worker
-            // (`request_current_frame`/`poll_decode` below pick up the new
-            // `current_frame`). Task 19.2: `advance_rep_clip` only steps
-            // once `self.texture_frame` already matches `current_frame`,
-            // i.e. the frame it's about to leave has actually rendered —
-            // otherwise the loop outruns the async decode and every
-            // texture reply arrives for an already-stale `current_frame`,
-            // which `poll_decode` then silently drops (see that method's
-            // `frame_index == state.current_frame` check), leaving the
-            // video frame frozen under a still-advancing path overlay.
-            // While waiting on a still-in-flight decode, keep repainting
-            // so the wait doesn't stall on some unrelated input event.
             if state.rep_clip().is_some() {
                 if state.advance_rep_clip(self.texture_frame) {
                     let (num, den) = (state.metadata.fps_num.max(1), state.metadata.fps_den.max(1));
@@ -476,51 +502,53 @@ impl eframe::App for TrackerApp {
             ctx.request_repaint();
         }
         self.request_current_frame(ctx);
-        // Keep repainting while the wanted frame hasn't arrived yet, so the
-        // "decoding…" state (video_panel.rs) and the eventual texture both
-        // show up promptly instead of waiting for some unrelated input to
-        // trigger the next repaint.
         if let Some(state) = &self.state {
             if self.texture_frame != Some(state.current_frame) {
                 ctx.request_repaint();
             }
         }
-        handle_frame_step_shortcuts(ctx, self.state.as_mut());
+        handle_shortcuts(
+            ctx,
+            self.state.as_mut(),
+            &mut self.viewport,
+            &mut self.space_pan_used,
+        );
+        self.maybe_persist_window_size(ctx);
 
+        let probing = self.probing_label();
         toolbar::show(ctx, self);
         banner::show(ctx, self.state.as_ref());
-        bottom_bar::show_status_bar(ctx, self.state.as_ref());
+        bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing.as_deref());
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
-        // Thumbnail strip after the scrub bar so it stacks above it
-        // (`TopBottomPanel::bottom` panels stack upward from the bottom in
-        // call order); hidden entirely in the empty state (10.5) since
-        // there's no video/thumbnails to show.
         thumbnail_panel::show(ctx, self);
-        // Side panel before the central panel so it claims its space first
-        // (egui lays out panels in call order); the video then fills
-        // whatever's left instead of an empty area to its right.
         side_panel::show(ctx, self.state.as_mut());
         video_panel::show(self, ctx);
     }
 }
 
-/// ←/→ = ±1 frame, Shift+←/→ = ±10 (task 10.6). Guarded by
-/// `wants_keyboard_input` so this doesn't steal arrow-key input from a
-/// focused text field — e.g. the calibration "known length" `DragValue`,
-/// which egui lets left/right arrows nudge while it's focused. No-op with
-/// no video loaded.
-fn handle_frame_step_shortcuts(ctx: &egui::Context, state: Option<&mut AppState>) {
+/// Global keyboard shortcuts when no text/numeric input is focused:
+/// - `←/→` = ±1 frame, `Shift+←/→` = ±10 frames (10.6)
+/// - `Space` = play/pause rep clip loop when reps exist (U2.4)
+/// - `0` = reset video zoom/pan (U3.1)
+fn handle_shortcuts(
+    ctx: &egui::Context,
+    state: Option<&mut AppState>,
+    viewport: &mut viewport::VideoViewport,
+    space_pan_used: &mut bool,
+) {
     let Some(state) = state else {
         return;
     };
     if ctx.wants_keyboard_input() {
         return;
     }
-    let (left, right, shift) = ctx.input(|i| {
+    let (left, right, shift, space_released, reset_zoom) = ctx.input(|i| {
         (
             i.key_pressed(egui::Key::ArrowLeft),
             i.key_pressed(egui::Key::ArrowRight),
             i.modifiers.shift,
+            i.key_released(egui::Key::Space) && !i.modifiers.any(),
+            i.key_pressed(egui::Key::Num0) && !i.modifiers.any(),
         )
     });
     let step: i64 = if shift { 10 } else { 1 };
@@ -530,17 +558,27 @@ fn handle_frame_step_shortcuts(ctx: &egui::Context, state: Option<&mut AppState>
     if right {
         state.set_frame(state.current_frame as i64 + step);
     }
+    if space_released {
+        if *space_pan_used {
+            *space_pan_used = false;
+        } else if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+            let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
+            state.toggle_rep_clip(target);
+        }
+    }
+    if reset_zoom {
+        viewport.reset();
+    }
 }
 
-/// Runs the app: creates the native window and hands control to eframe's
-/// event loop. Not called from unit tests (no display in CI); `main.rs`
-/// invokes this after CLI parsing (and, when a video path was given,
-/// `ffprobe`) succeed. `video` is `None` for the no-arg empty-state launch
-/// (10.5).
 pub fn run(video: Option<(PathBuf, VideoMetadata)>) -> eframe::Result<()> {
+    let initial_size = theme::load_window_size().unwrap_or(DEFAULT_WINDOW_SIZE);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("image-tracker")
+            .with_inner_size(initial_size)
+            .with_min_inner_size(MIN_WINDOW_SIZE)
+            .with_drag_and_drop(true)
             .with_icon(std::sync::Arc::new(app_icon())),
         ..Default::default()
     };
@@ -556,9 +594,6 @@ pub fn run(video: Option<(PathBuf, VideoMetadata)>) -> eframe::Result<()> {
     )
 }
 
-/// Decodes the embedded app icon PNG (10.5) for the window/taskbar. Decode
-/// failure (shouldn't happen — the PNG is generated at build/asset time and
-/// checked in) falls back to a blank 1x1 icon rather than panicking.
 fn app_icon() -> egui::IconData {
     const ICON_BYTES: &[u8] = include_bytes!("../../../../assets/icons/image-tracker.png");
     match image::load_from_memory(ICON_BYTES) {

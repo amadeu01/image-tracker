@@ -4,7 +4,8 @@
 
 use eframe::egui;
 
-use super::palette;
+use super::icons::{self, Icon};
+use super::palette::{self, StatusKind};
 use super::state::{DisplayMode, Mode};
 use super::TrackerApp;
 
@@ -21,36 +22,53 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                // Theme toggle (task 12.4): always available, independent of
-                // whether a video is loaded. Reflects the *effective* theme
-                // (`ctx.style().visuals.dark_mode`), which follows the system
-                // theme until the user overrides it here.
+                // Theme cycle (task 12.4 / U1.1): cycles System -> Dark -> Light -> System
+                // with crisp vector icons (U1.2) instead of emoji glyphs.
                 let dark_mode = ctx.style().visuals.dark_mode;
-                let (icon, hover) = if dark_mode {
-                    ("☀", "switch to light theme")
-                } else {
-                    ("🌙", "switch to dark theme")
+                let (icon, label, hover) = match app.theme_override() {
+                    None => (
+                        Icon::ThemeSystem,
+                        "Auto",
+                        "Theme: System (click to switch to Dark)",
+                    ),
+                    Some(true) => (
+                        Icon::ThemeDark,
+                        "Dark",
+                        "Theme: Dark (click to switch to Light)",
+                    ),
+                    Some(false) => (
+                        Icon::ThemeLight,
+                        "Light",
+                        "Theme: Light (click to follow System)",
+                    ),
                 };
-                if ui.button(icon).on_hover_text(hover).clicked() {
-                    app.toggle_theme(ctx);
+                if icons::icon_label_button(ui, icon, Some(label), false)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    app.cycle_theme(ctx);
                 }
                 ui.separator();
 
                 // Always available (10.5): opening a video works from an empty
                 // window and any time afterward (loads a fresh session on the
                 // new file).
+                let open_tooltip = format!(
+                    "open a video file to track ({})",
+                    icons::OPEN_SHORTCUT_LABEL
+                );
                 if ui
                     .button("Open video…")
-                    .on_hover_text("open a video file to track (Ctrl+O)")
+                    .on_hover_text(open_tooltip)
                     .clicked()
                 {
-                    app.prompt_open_video();
+                    app.prompt_open_video(ctx);
                 }
-                let ctrl_o = ui.ctx().input(|i| {
+                let open_shortcut = ui.ctx().input(|i| {
                     i.key_pressed(egui::Key::O) && (i.modifiers.command || i.modifiers.ctrl)
                 });
-                if ctrl_o {
-                    app.prompt_open_video();
+                if open_shortcut {
+                    app.prompt_open_video(ctx);
                 }
                 ui.separator();
 
@@ -72,8 +90,14 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 {
                     state.toggle_placing_seed();
                 }
-                // Key toggle, e.g. 's' for seed placement.
-                if ui.ctx().input(|i| i.key_pressed(egui::Key::S)) {
+                // Key toggle, e.g. 's' for seed placement — guarded against
+                // text fields and modified combos (Cmd+S / Ctrl+S).
+                let wants_kb = ui.ctx().wants_keyboard_input();
+                if !wants_kb
+                    && ui
+                        .ctx()
+                        .input(|i| i.key_pressed(egui::Key::S) && !i.modifiers.any())
+                {
                     state.toggle_placing_seed();
                 }
 
@@ -95,8 +119,13 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 {
                     state.toggle_calibrating();
                 }
-                // Key toggle, 'c' for calibration.
-                if ui.ctx().input(|i| i.key_pressed(egui::Key::C)) {
+                // Key toggle, 'c' for calibration — guarded against text
+                // fields and modified combos (Cmd+C / Ctrl+C).
+                if !wants_kb
+                    && ui
+                        .ctx()
+                        .input(|i| i.key_pressed(egui::Key::C) && !i.modifiers.any())
+                {
                     state.toggle_calibrating();
                 }
 
@@ -137,7 +166,10 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         .seed
                         .map(|s| Some(s.frame_index) == state.tracking_run.last_frame_index)
                         .unwrap_or(false);
-                    ui.colored_label(egui::Color32::YELLOW, "tracking paused: click a new seed");
+                    ui.colored_label(
+                        palette::status_color(dark_mode, StatusKind::Warn),
+                        "tracking paused: click a new seed",
+                    );
                     if ui
                         .add_enabled(ready, egui::Button::new("Resume"))
                         .on_hover_text(
@@ -272,13 +304,10 @@ fn display_mode_pill(ui: &mut egui::Ui, state: &mut super::state::AppState) {
         state.set_display_mode(DisplayMode::Live);
     }
     if live_selected {
-        // Pulsing dot: alpha oscillates with wall-clock time via egui's
-        // per-frame `input().time`, and `request_repaint` keeps frames
-        // flowing so the pulse actually animates instead of freezing at
-        // whatever alpha the last user-triggered repaint happened to catch.
+        // Pulsing dot using shared `palette::pulse_alpha`, keeping frames
+        // flowing while Live is selected.
         let t = ui.input(|i| i.time);
-        let alpha = (0.5 + 0.5 * (t * 3.0).sin()) as f32;
-        let dot_color = accent.gamma_multiply(0.4 + 0.6 * alpha);
+        let dot_color = accent.gamma_multiply(palette::pulse_alpha(t));
         let (rect, _response) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
         ui.painter().circle_filled(rect.center(), 4.0, dot_color);
         ui.ctx().request_repaint();

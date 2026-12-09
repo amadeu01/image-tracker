@@ -91,6 +91,11 @@ impl AppState {
         self.live_reps
     }
 
+    /// Live VBT HUD snapshot while a run is active (PLAN 13.6 / UI U2.2).
+    pub fn live_summary(&self) -> Option<&crate::tracking::LiveSummary> {
+        self.live_summary.as_ref()
+    }
+
     /// Whether a tracking run is currently active or paused.
     pub fn is_tracking(&self) -> bool {
         matches!(self.job, Job::Tracking { .. })
@@ -176,6 +181,7 @@ impl AppState {
         self.tracking_run = TrackingRunState::started();
         self.bar_path = None;
         self.live_reps = None;
+        self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
         // A fresh run has no results to show yet — flip the pill to Live
@@ -239,14 +245,15 @@ impl AppState {
             // recompute (e.g. too few samples yet) just skips the update
             // rather than touching `tracking_run`/`tracking` — it must
             // never disturb the run itself.
-            if self.tracking_run.should_recompute_live_reps() {
+            if self.tracking_run.should_recompute_live_hud() {
                 if let Ok(timebase) =
                     tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
                 {
-                    if let Some(count) =
-                        self.tracking_run.live_rep_count(timebase, self.calibration)
+                    if let Some(summary) =
+                        self.tracking_run.live_summary(timebase, self.calibration)
                     {
-                        self.live_reps = Some(count);
+                        self.live_reps = Some(summary.completed_reps);
+                        self.live_summary = Some(summary);
                     }
                 }
             }
@@ -286,6 +293,13 @@ impl AppState {
                         }
                     }
                     self.start_export(&results);
+                    self.live_reps = Some(results.reps.len());
+                    if let Ok(timebase) =
+                        tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
+                    {
+                        self.live_summary =
+                            self.tracking_run.live_summary(timebase, self.calibration);
+                    }
                     self.results = Some(results);
                     // Results just became available — flip the pill back
                     // (task 13.1) so the toolbar reflects the state a

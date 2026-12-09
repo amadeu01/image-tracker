@@ -11,14 +11,29 @@ use super::education;
 use crate::app::palette;
 use crate::app::state::{format_clip_time, AppState};
 
-/// Rep-table row height (design mock: ~28px rows; slightly tighter here).
-const REP_ROW_HEIGHT: f32 = 22.0;
-/// Left x-offset of each text column (#, DEPTH, PEAK V, MEAN V, LOSS, TIME)
-/// inside a row, in px — the design mock's fixed grid columns, compressed to
-/// fit the panel. The ▶ button is right-aligned separately.
-const REP_COL_X: [f32; 6] = [8.0, 26.0, 64.0, 102.0, 140.0, 178.0];
+/// Rep-table row height (design mock: ~26px rows for comfortable click targets).
+const REP_ROW_HEIGHT: f32 = 25.0;
 /// ▶ button width, right-aligned in each row.
 const REP_PLAY_WIDTH: f32 = 24.0;
+
+/// Computes responsive column anchor x-offsets inside a row (U1.5):
+/// - `#` (left-aligned at `col[0]`)
+/// - `DEPTH`, `PEAK V`, `MEAN V`, `LOSS` (right-aligned at `col[1..=4]` so
+///   decimal places and digits align cleanly across rows)
+/// - `TIME` (left-aligned at `col[5]`)
+fn rep_col_offsets(row_width: f32) -> [f32; 6] {
+    let usable = (row_width - REP_PLAY_WIDTH - 14.0).max(220.0);
+    let x0 = 10.0;
+    let span = usable - x0;
+    [
+        x0,
+        x0 + span * 0.21,
+        x0 + span * 0.39,
+        x0 + span * 0.57,
+        x0 + span * 0.74,
+        x0 + span * 0.78,
+    ]
+}
 
 /// What a click inside the rep table asked for, resolved after the render
 /// loop (the rows borrow `state.results` immutably while drawing).
@@ -92,15 +107,12 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
     let dark_mode = ui.visuals().dark_mode;
     let chrome = palette::chrome_palette(dark_mode);
     let threshold = state.settings().stop_threshold_pct;
-    let font = egui::FontId::monospace(10.0);
+    let font = egui::FontId::monospace(11.0);
     let weak_color = ui.visuals().weak_text_color();
     let text_color = ui.visuals().text_color();
 
-    // Header row: uppercase weak labels at the same fixed offsets, each
-    // hoverable for its 19.4 education tooltip. Column width for hit-testing
-    // is "to the next column's x" (last column runs to the row's right
-    // edge) — the header has no separate widget per cell, so `ui.interact`
-    // is used directly on a rect carved out of the header row.
+    // Header row: uppercase weak labels at responsive column offsets, each
+    // hoverable for its 19.4 education tooltip.
     let headers: [(&str, &str); 6] = [
         ("#", "Rep number (1-based)."),
         ("DEPTH", education::TIP_DEPTH),
@@ -110,20 +122,43 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         ("TIME", education::TIP_TIME),
     ];
     let (header_rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 16.0), egui::Sense::hover());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+    let col_x = rep_col_offsets(header_rect.width());
     let header_painter = ui.painter_at(header_rect);
-    for (i, ((label, tooltip), x)) in headers.iter().zip(REP_COL_X).enumerate() {
+    let col_align = [
+        egui::Align2::LEFT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::RIGHT_CENTER,
+        egui::Align2::LEFT_CENTER,
+    ];
+    for (i, ((label, tooltip), x)) in headers.iter().zip(col_x).enumerate() {
         header_painter.text(
             egui::pos2(header_rect.left() + x, header_rect.center().y),
-            egui::Align2::LEFT_CENTER,
+            col_align[i],
             label,
-            egui::FontId::monospace(9.0),
+            egui::FontId::monospace(9.5),
             weak_color,
         );
-        let next_x = REP_COL_X.get(i + 1).copied().unwrap_or(header_rect.width());
+        let (cell_left, cell_right) = match i {
+            0 => (0.0, (col_x[1] - 32.0).max(col_x[0] + 18.0)),
+            1..=4 => {
+                let prev = if i == 1 {
+                    (col_x[1] - 46.0).max(col_x[0] + 18.0)
+                } else {
+                    col_x[i - 1]
+                };
+                (prev, col_x[i])
+            }
+            _ => (
+                col_x[5],
+                (header_rect.width() - REP_PLAY_WIDTH - 6.0).max(col_x[5] + 24.0),
+            ),
+        };
         let cell_rect = egui::Rect::from_min_max(
-            egui::pos2(header_rect.left() + x, header_rect.top()),
-            egui::pos2(header_rect.left() + next_x, header_rect.bottom()),
+            egui::pos2(header_rect.left() + cell_left, header_rect.top()),
+            egui::pos2(header_rect.left() + cell_right, header_rect.bottom()),
         );
         ui.interact(
             cell_rect,
@@ -142,12 +177,21 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         if !ui.is_rect_visible(rect) {
             continue;
         }
+        let col_x = rep_col_offsets(rect.width());
         let painter = ui.painter_at(rect);
         if row.selected {
             painter.rect_filled(rect, 0.0, chrome.accent.gamma_multiply(0.18));
         } else if response.hovered() {
             painter.rect_filled(rect, 0.0, weak_color.gamma_multiply(0.10));
         }
+        // Subtle row divider matching the design mock.
+        painter.line_segment(
+            [
+                egui::pos2(rect.left(), rect.bottom()),
+                egui::pos2(rect.right(), rect.bottom()),
+            ],
+            egui::Stroke::new(1.0f32, chrome.border.gamma_multiply(0.6)),
+        );
         // 3px left border in the loss-severity color (rep 1's missing loss
         // counts as 0% → green, matching the mock's `lossColor` for rep 1).
         let severity = palette::loss_severity(row.loss.unwrap_or(0.0), threshold);
@@ -158,24 +202,24 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             loss_color,
         );
         let cy = rect.center().y;
-        let col = |x: f32, text: &str, color: egui::Color32| {
+        let col = |idx: usize, text: &str, color: egui::Color32| {
             painter.text(
-                egui::pos2(rect.left() + x, cy),
-                egui::Align2::LEFT_CENTER,
+                egui::pos2(rect.left() + col_x[idx], cy),
+                col_align[idx],
                 text,
                 font.clone(),
                 color,
             );
         };
-        col(REP_COL_X[0], &(i + 1).to_string(), weak_color);
-        col(REP_COL_X[1], &row.depth, text_color);
-        col(REP_COL_X[2], &row.peak, text_color);
-        col(REP_COL_X[3], &row.mean, text_color);
+        col(0, &(i + 1).to_string(), weak_color);
+        col(1, &row.depth, text_color);
+        col(2, &row.peak, text_color);
+        col(3, &row.mean, text_color);
         match row.loss {
-            Some(loss) => col(REP_COL_X[4], &format!("-{:.1}%", loss.max(0.0)), loss_color),
-            None => col(REP_COL_X[4], "—", weak_color),
+            Some(loss) => col(4, &format!("-{:.1}%", loss.max(0.0)), loss_color),
+            None => col(4, "—", weak_color),
         }
-        col(REP_COL_X[5], &row.range, weak_color);
+        col(5, &row.range, weak_color);
 
         // ▶ (or ■ while looping) button, right-aligned; its response is
         // checked before the row's so a ▶ click never also row-selects.
@@ -243,5 +287,24 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         .clicked()
     {
         state.start_rep_clip_export();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rep_col_offsets_increase_monotonically_and_leave_room_for_play_button() {
+        for width in [300.0, 430.0, 600.0] {
+            let cols = rep_col_offsets(width);
+            for pair in cols.windows(2) {
+                assert!(pair[1] > pair[0], "columns must increase for width={width}");
+            }
+            assert!(
+                cols[5] < width - REP_PLAY_WIDTH,
+                "TIME column must leave space for play button at width={width}"
+            );
+        }
     }
 }

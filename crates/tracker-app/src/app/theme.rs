@@ -58,6 +58,9 @@ struct AppConfig {
     /// `settings.json` files keep parsing unchanged.
     #[serde(default)]
     burn_overlay_in_rep_clips: Option<bool>,
+    /// Last-saved window inner size `[width, height]` in logical points (U1.3).
+    #[serde(default)]
+    window_size: Option<[f32; 2]>,
 }
 
 fn config_path() -> PathBuf {
@@ -112,6 +115,7 @@ fn load() -> AppConfig {
             stop_threshold_pct: None,
             show_path: None,
             burn_overlay_in_rep_clips: None,
+            window_size: None,
         },
         Err(_) => AppConfig::default(),
     }
@@ -149,6 +153,35 @@ pub fn load_override() -> Option<bool> {
 pub fn save_override(dark_mode: bool) {
     let mut cfg = load();
     cfg.dark_mode = Some(dark_mode);
+    write(&cfg);
+}
+
+/// Clears the explicit theme override so the app returns to following the OS
+/// system appearance (U1.1). Preserves all other persisted settings.
+pub fn clear_override() {
+    let mut cfg = load();
+    cfg.dark_mode = None;
+    write(&cfg);
+}
+
+/// Loads the persisted window size `[width, height]` in logical points (U1.3),
+/// rejecting implausible/degenerate sizes.
+pub fn load_window_size() -> Option<[f32; 2]> {
+    load().window_size.filter(|&[w, h]| {
+        w.is_finite()
+            && h.is_finite()
+            && (640.0..=8192.0).contains(&w)
+            && (480.0..=8192.0).contains(&h)
+    })
+}
+
+/// Persists the window inner size `[width, height]` in logical points (U1.3).
+pub fn save_window_size(width: f32, height: f32) {
+    if !width.is_finite() || !height.is_finite() || width < 640.0 || height < 480.0 {
+        return;
+    }
+    let mut cfg = load();
+    cfg.window_size = Some([width.round(), height.round()]);
     write(&cfg);
 }
 
@@ -232,6 +265,7 @@ mod tests {
             stop_threshold_pct: Some(15.0),
             show_path: Some(false),
             burn_overlay_in_rep_clips: Some(true),
+            window_size: Some([1280.0, 820.0]),
         };
         let json = serde_json::to_string(&cfg).unwrap();
         let back: AppConfig = serde_json::from_str(&json).unwrap();
@@ -239,6 +273,7 @@ mod tests {
         assert_eq!(back.stop_threshold_pct, Some(15.0));
         assert_eq!(back.show_path, Some(false));
         assert_eq!(back.burn_overlay_in_rep_clips, Some(true));
+        assert_eq!(back.window_size, Some([1280.0, 820.0]));
     }
 
     #[test]
