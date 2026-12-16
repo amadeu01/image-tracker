@@ -86,6 +86,11 @@ impl AppState {
         &self.exported_files
     }
 
+    /// Errors reported by the current run's export job, if any.
+    pub fn export_errors(&self) -> &[String] {
+        &self.export_errors
+    }
+
     /// Live rep count while a run is active.
     pub fn live_reps(&self) -> Option<usize> {
         self.live_reps
@@ -184,6 +189,9 @@ impl AppState {
         self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
+        // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
+        // during live tracking doesn't overwrite the seed or mutate tuning.
+        self.mode = Mode::ViewOnly;
         // A fresh run has no results to show yet — flip the pill to Live
         // (task 13.1) so the toolbar reflects what's actually happening.
         self.display_mode = super::DisplayMode::Live;
@@ -201,6 +209,7 @@ impl AppState {
         };
         let mut any = false;
         let mut finished = false;
+        let mut entered_reseed = false;
         let messages = handle.drain();
         for msg in messages {
             any = true;
@@ -231,13 +240,16 @@ impl AppState {
             let now_paused =
                 self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed);
             if now_paused && !was_paused {
-                self.push_event(
-                    EventLevel::Warn,
-                    format!(
-                        "tracking paused @ frame {}: object lost",
-                        self.tracking_run.last_frame_index.unwrap_or_default()
-                    ),
-                );
+                entered_reseed = true;
+                if !self.settings.auto_resume_on_loss {
+                    self.push_event(
+                        EventLevel::Warn,
+                        format!(
+                            "tracking paused @ frame {}: object lost",
+                            self.tracking_run.last_frame_index.unwrap_or_default()
+                        ),
+                    );
+                }
             }
             // Task 10.8: live rep counter, thrown every
             // `LIVE_REP_RECOMPUTE_INTERVAL` processed frames. Cheap pure
@@ -257,6 +269,15 @@ impl AppState {
                     }
                 }
             }
+        }
+        if !finished
+            && entered_reseed
+            && self.settings.auto_resume_on_loss
+            && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
+        {
+            // Mirror `cli::run_track`'s recovery loop so brief blurs/occlusions
+            // don't stall a full-video GUI run forever awaiting manual clicks.
+            self.auto_resume_from_last_tracked("auto-resumed");
         }
         if finished {
             self.bar_path = self.tracking_run.bar_path.clone();
@@ -475,6 +496,7 @@ impl AppState {
             reps: results.reps.clone(),
         };
         self.exported_files.clear();
+        self.export_errors.clear();
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_export(job),
@@ -496,10 +518,16 @@ impl AppState {
             any = true;
             match msg {
                 ExportMessage::Written(path) => {
-                    self.push_event(EventLevel::Info, format!("exported: {}", path.display()));
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    self.push_event(EventLevel::Info, format!("exported: {name}"));
                     self.exported_files.push(path);
                 }
                 ExportMessage::Error(e) => {
+                    self.export_errors.push(e.clone());
+                    self.status = format!("export failed: {e}");
                     self.push_event(EventLevel::Error, format!("export failed: {e}"));
                 }
                 ExportMessage::Done => done = true,
@@ -521,9 +549,50 @@ impl AppState {
             return;
         };
         handle.resume(seed.frame_index, seed.position);
+        self.mode = Mode::ViewOnly;
         self.push_event(
             EventLevel::Info,
             format!("resumed tracking @ frame {}", seed.frame_index),
+        );
+    }
+
+    /// Whether a `NeedsReseed`-paused run can continue directly from the last
+    /// known tracked position without manually clicking a new seed.
+    pub fn can_continue_from_last_position(&self) -> bool {
+        self.is_tracking()
+            && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
+            && self.tracking_run.last_frame_index.is_some()
+            && self.tracking_run.last_tracked_position.is_some()
+    }
+
+    /// Resumes a `NeedsReseed`-paused run using the last tracked position on
+    /// the paused frame (the same recovery `cli::run_track` performs).
+    pub fn continue_tracking_from_last_position(&mut self) {
+        if !self.can_continue_from_last_position() {
+            return;
+        }
+        self.auto_resume_from_last_tracked("continued");
+    }
+
+    fn auto_resume_from_last_tracked(&mut self, verb: &str) {
+        let (Job::Tracking { handle, .. }, Some(idx), Some(pos)) = (
+            &self.job,
+            self.tracking_run.last_frame_index,
+            self.tracking_run.last_tracked_position,
+        ) else {
+            return;
+        };
+        tracing::warn!(
+            video_frame_index = idx,
+            x = pos.x,
+            y = pos.y,
+            "{verb} tracking from last tracked position"
+        );
+        handle.resume(idx, pos);
+        self.mode = Mode::ViewOnly;
+        self.push_event(
+            EventLevel::Warn,
+            format!("{verb} @ frame {idx} from last tracked position"),
         );
     }
 
@@ -639,9 +708,12 @@ impl AppState {
         self.bar_path = None;
         self.results = None;
         self.live_reps = None;
+        self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
+        self.export_errors.clear();
         self.mode = Mode::PlacingSeed;
+        self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
         self.push_event(EventLevel::Warn, "tracking discarded".to_string());
     }
@@ -767,9 +839,85 @@ mod tests {
         assert!(state.seed.is_some());
         // Calibration is untouched by Discard too.
         assert!(state.calibration.is_some());
+        assert!(
+            state.live_summary().is_none(),
+            "discard must clear stale live HUD metrics"
+        );
+        assert_eq!(
+            state.display_mode(),
+            crate::app::DisplayMode::Results,
+            "discard must return side panel from Live back to setup view"
+        );
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Warn);
         assert!(event.message.contains("discarded"));
+    }
+
+    #[test]
+    fn start_tracking_disarms_seed_and_calibration_modes() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        state.toggle_placing_seed();
+        state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        assert_eq!(state.mode(), Mode::PlacingSeed);
+        state.start_tracking();
+        assert_eq!(state.mode(), Mode::ViewOnly);
+    }
+
+    #[test]
+    fn auto_resume_on_loss_defaults_to_true_and_continue_is_gated_on_needs_reseed() {
+        let mut state = state_with_active_run();
+        assert!(state.settings().auto_resume_on_loss);
+        assert!(
+            !state.can_continue_from_last_position(),
+            "not paused for reseed yet"
+        );
+        state
+            .tracking_run
+            .apply(tracking::TrackingMessage::Progress {
+                video_frame_index: 5,
+                position: tracker_core::Point::new(12.0, 34.0),
+                source: tracker_core::Source::Tracked,
+                state: tracker_core::SessionState::Tracking,
+            });
+        state
+            .tracking_run
+            .apply(tracking::TrackingMessage::Progress {
+                video_frame_index: 10,
+                position: tracker_core::Point::new(15.0, 40.0),
+                source: tracker_core::Source::Interpolated,
+                state: tracker_core::SessionState::NeedsReseed,
+            });
+        assert!(state.can_continue_from_last_position());
+        state.set_mode(Mode::PlacingSeed);
+        state.continue_tracking_from_last_position();
+        assert_eq!(state.mode(), Mode::ViewOnly);
+        assert!(state
+            .events
+            .back()
+            .unwrap()
+            .message
+            .contains("continued @ frame 10"));
+    }
+
+    #[test]
+    fn banner_text_reports_exporting_and_export_errors_honestly() {
+        let mut state = super::super::test_support::state_in_review();
+        assert!(state.banner_text().contains("Exports written"));
+
+        // While an export job is still running, the banner must say Exporting,
+        // not prematurely claim "Exports written".
+        state.start_rep_clip_export();
+        assert!(state.is_exporting());
+        assert!(
+            state.banner_text().contains("Exporting"),
+            "got: {}",
+            state.banner_text()
+        );
+
+        // Once idle with an export error, surface the error directly.
+        state.job = Job::Idle;
+        state.export_errors.push("disk full".to_string());
+        assert!(state.banner_text().contains("disk full"));
     }
 
     #[test]

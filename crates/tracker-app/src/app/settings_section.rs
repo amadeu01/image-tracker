@@ -58,6 +58,10 @@ pub mod education {
     pub const TIP_STOP_THRESHOLD: &str =
         "Velocity loss (vs rep 1) at which the Results header recommends \
          stopping the set (5–40%, default 20%).";
+    pub const TIP_AUTO_RESUME: &str =
+        "Automatically recover from brief tracking losses using the last \
+         tracked position (same as the CLI), instead of pausing for a manual \
+         reseed click.";
 
     // -- Tooltips: benchmark -------------------------------------------
     pub const TIP_TEST_STRATEGIES: &str = "Benchmark all 6 filter × tracker combinations ({none, \
@@ -237,6 +241,16 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                         theme::save_stop_threshold(state.settings().stop_threshold_pct);
                     }
                 });
+                if ui
+                    .checkbox(
+                        &mut state.settings_mut().auto_resume_on_loss,
+                        "Auto-resume on brief loss",
+                    )
+                    .on_hover_text(education::TIP_AUTO_RESUME)
+                    .changed()
+                {
+                    theme::save_auto_resume_on_loss(state.settings().auto_resume_on_loss);
+                }
 
                 ui.add_space(6.0);
                 egui::CollapsingHeader::new("Advanced")
@@ -441,6 +455,7 @@ mod tests {
         ("TIP_MEDIAN", TIP_MEDIAN),
         ("TIP_MEDIAN_K", TIP_MEDIAN_K),
         ("TIP_STOP_THRESHOLD", TIP_STOP_THRESHOLD),
+        ("TIP_AUTO_RESUME", TIP_AUTO_RESUME),
         ("TIP_TEST_STRATEGIES", TIP_TEST_STRATEGIES),
         ("TIP_APPLY_WINNER", TIP_APPLY_WINNER),
         ("TIP_PATCH_RADIUS", TIP_PATCH_RADIUS),

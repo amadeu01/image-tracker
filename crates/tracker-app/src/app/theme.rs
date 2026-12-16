@@ -61,6 +61,10 @@ struct AppConfig {
     /// Last-saved window inner size `[width, height]` in logical points (U1.3).
     #[serde(default)]
     window_size: Option<[f32; 2]>,
+    /// Whether GUI tracking auto-resumes from the last tracked position on
+    /// brief `NeedsReseed` pauses (CLI parity). `None` defaults to `true`.
+    #[serde(default)]
+    auto_resume_on_loss: Option<bool>,
 }
 
 fn config_path() -> PathBuf {
@@ -116,6 +120,7 @@ fn load() -> AppConfig {
             show_path: None,
             burn_overlay_in_rep_clips: None,
             window_size: None,
+            auto_resume_on_loss: None,
         },
         Err(_) => AppConfig::default(),
     }
@@ -229,6 +234,19 @@ pub fn save_burn_overlay_in_rep_clips(burn: bool) {
     write(&cfg);
 }
 
+/// Loads the persisted "auto-resume on brief loss" choice, if set. `None`
+/// defaults to `true` (`TrackingSettings::default`).
+pub fn load_auto_resume_on_loss() -> Option<bool> {
+    load().auto_resume_on_loss
+}
+
+/// Persists the "auto-resume on brief loss" choice.
+pub fn save_auto_resume_on_loss(auto_resume: bool) {
+    let mut cfg = load();
+    cfg.auto_resume_on_loss = Some(auto_resume);
+    write(&cfg);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +284,7 @@ mod tests {
             show_path: Some(false),
             burn_overlay_in_rep_clips: Some(true),
             window_size: Some([1280.0, 820.0]),
+            auto_resume_on_loss: Some(false),
         };
         let json = serde_json::to_string(&cfg).unwrap();
         let back: AppConfig = serde_json::from_str(&json).unwrap();
@@ -274,6 +293,7 @@ mod tests {
         assert_eq!(back.show_path, Some(false));
         assert_eq!(back.burn_overlay_in_rep_clips, Some(true));
         assert_eq!(back.window_size, Some([1280.0, 820.0]));
+        assert_eq!(back.auto_resume_on_loss, Some(false));
     }
 
     #[test]

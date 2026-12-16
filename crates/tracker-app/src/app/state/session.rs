@@ -205,12 +205,20 @@ impl AppState {
         self.current_frame = clamp_frame_index(requested, self.frame_count());
     }
 
+    /// Manual user seek (scrub slider, arrow keys, thumbnail click): clamps to
+    /// valid range and disarms any active rep-clip loop so the playhead doesn't
+    /// immediately snap back on the next frame.
+    pub fn scrub_frame(&mut self, requested: i64) {
+        self.rep_clip = None;
+        self.set_frame(requested);
+    }
+
     pub fn next_frame(&mut self) {
-        self.set_frame(self.current_frame as i64 + 1);
+        self.scrub_frame(self.current_frame as i64 + 1);
     }
 
     pub fn prev_frame(&mut self) {
-        self.set_frame(self.current_frame as i64 - 1);
+        self.scrub_frame(self.current_frame as i64 - 1);
     }
 }
 
@@ -393,5 +401,15 @@ mod tests {
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Error);
         assert!(event.message.contains("calibration failed"));
+    }
+
+    #[test]
+    fn scrub_frame_disarms_active_rep_clip() {
+        let mut state = super::super::test_support::state_in_review();
+        state.toggle_rep_clip(0);
+        assert_eq!(state.rep_clip(), Some(0));
+        state.scrub_frame(5);
+        assert_eq!(state.current_frame, 5);
+        assert_eq!(state.rep_clip(), None);
     }
 }

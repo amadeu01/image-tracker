@@ -31,54 +31,75 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                 ui.label(egui::RichText::new(text).monospace());
                 return;
             };
+            let file_name = state
+                .video_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| state.video_path.display().to_string());
+            let left_summary = format!(
+                "{}  ·  frame {}/{}  ·  {}",
+                file_name,
+                state.current_frame,
+                state.metadata.frame_count.unwrap_or(0).saturating_sub(1),
+                state.status_line(),
+            );
+            let left_tooltip = format!("{}\n{}", state.video_path.display(), state.status_line());
+            let tracking_active = state.is_tracking()
+                || state.tracking_run.error.is_some()
+                || state.bar_path.is_some();
+
+            // Place errors and live tracking status on the right first so they
+            // are never clipped off-screen, while the left-hand file/mode
+            // summary truncates gracefully inside the remaining space.
             ui.horizontal(|ui| {
-                if let Some(probing) = probing_label {
-                    ui.label(
-                        egui::RichText::new(probing)
-                            .monospace()
-                            .color(palette::status_color(dark_mode, StatusKind::Info)),
-                    );
-                    ui.separator();
-                }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}  ·  frame {}/{}  ·  {}",
-                        state.video_path.display(),
-                        state.current_frame,
-                        state.metadata.frame_count.unwrap_or(0).saturating_sub(1),
-                        state.status_line(),
-                    ))
-                    .monospace(),
-                );
-                let tracking_active = state.is_tracking()
-                    || state.tracking_run.error.is_some()
-                    || state.bar_path.is_some();
-                if tracking_active {
-                    ui.separator();
-                    let is_error = state.tracking_run.error.is_some();
-                    let is_paused = state.tracking_run.session_state
-                        == Some(tracker_core::SessionState::NeedsReseed);
-                    let color = if is_error {
-                        palette::status_color(dark_mode, StatusKind::Error)
-                    } else if is_paused {
-                        palette::status_color(dark_mode, StatusKind::Warn)
-                    } else {
-                        palette::status_color(dark_mode, StatusKind::Success)
-                    };
-                    ui.label(
-                        egui::RichText::new(state.tracking_run.status_line())
-                            .monospace()
-                            .color(color),
-                    );
-                }
-                if !state.status().is_empty() {
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(state.status())
-                            .monospace()
-                            .color(palette::status_color(dark_mode, StatusKind::Error)),
-                    );
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !state.status().is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(state.status())
+                                    .monospace()
+                                    .color(palette::status_color(dark_mode, StatusKind::Error)),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(state.status());
+                        ui.separator();
+                    }
+                    if tracking_active {
+                        let is_error = state.tracking_run.error.is_some();
+                        let is_paused = state.tracking_run.session_state
+                            == Some(tracker_core::SessionState::NeedsReseed);
+                        let color = if is_error {
+                            palette::status_color(dark_mode, StatusKind::Error)
+                        } else if is_paused {
+                            palette::status_color(dark_mode, StatusKind::Warn)
+                        } else {
+                            palette::status_color(dark_mode, StatusKind::Success)
+                        };
+                        let line = state.tracking_run.status_line();
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&line).monospace().color(color))
+                                .truncate(),
+                        )
+                        .on_hover_text(&line);
+                        ui.separator();
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if let Some(probing) = probing_label {
+                            ui.label(
+                                egui::RichText::new(probing)
+                                    .monospace()
+                                    .color(palette::status_color(dark_mode, StatusKind::Info)),
+                            );
+                            ui.separator();
+                        }
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&left_summary).monospace())
+                                .truncate(),
+                        )
+                        .on_hover_text(&left_tooltip);
+                    });
+                });
             });
         });
 }
@@ -120,36 +141,75 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             return;
         };
         show_rep_segments(ui, state);
+        let actively_tracking = state.is_tracking()
+            && !state.is_paused()
+            && state.tracking_run.session_state != Some(tracker_core::SessionState::NeedsReseed);
+        let has_reps = state.results.as_ref().is_some_and(|r| !r.reps.is_empty());
+        let max = state.metadata.frame_count.unwrap_or(1).saturating_sub(1);
+        let timecode = format_clip_time(
+            state.current_frame,
+            state.metadata.fps_num,
+            state.metadata.fps_den,
+        );
+        let readout = format!("{} / {} · {timecode}", state.current_frame, max);
+
         ui.horizontal(|ui| {
             // Bigger prev/next buttons (10.6) -- easier click targets than
             // the old text-sized buttons, since these get used far more
             // often than a one-off toolbar action.
             let button_size = egui::vec2(56.0, 28.0);
-            if ui
-                .add_sized(button_size, egui::Button::new("<< prev"))
-                .on_hover_text("previous frame (←)")
-                .clicked()
-            {
-                state.prev_frame();
-            }
-            let max = state.metadata.frame_count.unwrap_or(1).saturating_sub(1);
-            let mut frame_val = state.current_frame;
-            let slider = ui
-                .add(egui::Slider::new(&mut frame_val, 0..=max))
-                .on_hover_text("scrub to a frame (←/→ = ±1, Shift+←/→ = ±10)");
-            if slider.changed() {
-                state.set_frame(frame_val as i64);
-            }
-            if ui
-                .add_sized(button_size, egui::Button::new("next >>"))
-                .on_hover_text("next frame (→)")
-                .clicked()
-            {
-                state.next_frame();
-            }
+            let readout_w = ui
+                .painter()
+                .layout_no_wrap(
+                    readout.clone(),
+                    egui::FontId::monospace(11.5),
+                    ui.visuals().weak_text_color(),
+                )
+                .size()
+                .x;
+            // Expand the scrub slider to fill the remaining horizontal bar
+            // width rather than sitting at egui's ~100px default.
+            let spacing = ui.spacing().item_spacing.x;
+            let play_w = if has_reps { 30.0 + spacing } else { 0.0 };
+            let full_path_w = 96.0;
+            let slider_value_box_w = 56.0;
+            let fixed_w = button_size.x * 2.0
+                + play_w
+                + readout_w
+                + full_path_w
+                + slider_value_box_w
+                + spacing * 6.0;
+            let target_slider_w = (ui.available_width() - fixed_w).max(100.0);
+
+            ui.add_enabled_ui(!actively_tracking, |ui| {
+                if ui
+                    .add_sized(button_size, egui::Button::new("<< prev"))
+                    .on_hover_text("previous frame (←)")
+                    .clicked()
+                {
+                    state.prev_frame();
+                }
+                let mut frame_val = state.current_frame;
+                let prev_slider_w = ui.spacing().slider_width;
+                ui.spacing_mut().slider_width = target_slider_w;
+                let slider = ui
+                    .add(egui::Slider::new(&mut frame_val, 0..=max))
+                    .on_hover_text("scrub to a frame (←/→ = ±1, Shift+←/→ = ±10)");
+                ui.spacing_mut().slider_width = prev_slider_w;
+                if slider.changed() {
+                    state.scrub_frame(frame_val as i64);
+                }
+                if ui
+                    .add_sized(button_size, egui::Button::new("next >>"))
+                    .on_hover_text("next frame (→)")
+                    .clicked()
+                {
+                    state.next_frame();
+                }
+            });
             // Transport play/pause for the selected rep clip (U2.4) + frame &
             // timecode readout matching the VBT design mock.
-            if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+            if has_reps {
                 let playing = state.rep_clip().is_some();
                 let play_icon = if playing { Icon::Stop } else { Icon::Play };
                 let play_tip = if playing {
@@ -165,13 +225,8 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                     state.toggle_rep_clip(target);
                 }
             }
-            let timecode = format_clip_time(
-                state.current_frame,
-                state.metadata.fps_num,
-                state.metadata.fps_den,
-            );
             ui.label(
-                egui::RichText::new(format!("{} / {} · {timecode}", state.current_frame, max))
+                egui::RichText::new(readout)
                     .monospace()
                     .size(11.5)
                     .color(ui.visuals().weak_text_color()),
@@ -298,8 +353,8 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
             let frac = pointer_frac(pos);
             match segment_at(&bounds, total, frac) {
                 Some(i) => state.select_rep(i),
-                // Empty track: coarse seek to the clicked frame.
-                None => state.set_frame((frac as f64 * total as f64).round() as i64),
+                // Empty track: coarse seek to the clicked frame (disarms any active clip).
+                None => state.scrub_frame((frac as f64 * total as f64).round() as i64),
             }
         }
     }

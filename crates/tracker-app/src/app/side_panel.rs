@@ -62,7 +62,7 @@ pub(super) fn section_card<R>(
 /// (the design notes explicitly say default fonts are fine for now). Color
 /// is the existing muted `StatusKind::Neutral` (not the new chrome accent)
 /// so labels read as quiet section dividers, not clickable/emphasized text.
-pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
+pub(super) fn section_label_inline(ui: &mut egui::Ui, text: &str) {
     let spaced = text
         .to_uppercase()
         .chars()
@@ -70,7 +70,13 @@ pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
         .collect::<Vec<_>>()
         .join("\u{2009}");
     let color = palette::status_color(ui.visuals().dark_mode, StatusKind::Neutral);
-    ui.label(egui::RichText::new(spaced).size(11.0).color(color).strong());
+    ui.add(
+        egui::Label::new(egui::RichText::new(spaced).size(11.0).color(color).strong()).truncate(),
+    );
+}
+
+pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
+    section_label_inline(ui, text);
     ui.add_space(2.0);
 }
 
@@ -117,8 +123,17 @@ const STEP_HOWTO: [(u8, &str); 5] = [
 
 pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
     let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);
+    // Cap the width so no overflowing widget can make the panel swallow the
+    // video canvas (egui's resizable SidePanel adopts its content width) and
+    // always preserve at least ~360px (or half the window) for the video.
+    let screen_w = ctx.screen_rect().width();
+    let max_width = (screen_w * 0.5)
+        .min((screen_w - 360.0).max(280.0))
+        .max(280.0);
+    let default_width = PANEL_WIDTH.min(max_width);
     egui::SidePanel::right("side_panel")
-        .default_width(PANEL_WIDTH)
+        .default_width(default_width)
+        .width_range(280.0..=max_width)
         .resizable(true)
         .frame(
             egui::Frame::default()
@@ -426,30 +441,31 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                 .fold(f64::NEG_INFINITY, f64::max);
 
             // -- Headline cards: REPS / SET TIME / VEL. LOSS -------------
-            ui.horizontal(|ui| {
+            let set_time = results
+                .set_duration_seconds()
+                .map(|s| format!("{s:.1}s"))
+                .unwrap_or_else(|| "—".to_string());
+            let (loss_text, loss_color) = if max_loss.is_finite() {
+                let severity = palette::loss_severity(max_loss, threshold);
+                (
+                    format!("-{max_loss:.1}%"),
+                    Some(palette::loss_severity_color(dark_mode, severity)),
+                )
+            } else {
+                ("—".to_string(), None)
+            };
+            let reps_text = results.reps.len().to_string();
+            ui.columns(3, |cols| {
+                headline_card(&mut cols[0], "REPS", reps_text, None, education::TIP_REPS);
                 headline_card(
-                    ui,
-                    "REPS",
-                    results.reps.len().to_string(),
+                    &mut cols[1],
+                    "SET TIME",
+                    set_time,
                     None,
-                    education::TIP_REPS,
+                    education::TIP_SET_TIME,
                 );
-                let set_time = results
-                    .set_duration_seconds()
-                    .map(|s| format!("{s:.1}s"))
-                    .unwrap_or_else(|| "—".to_string());
-                headline_card(ui, "SET TIME", set_time, None, education::TIP_SET_TIME);
-                let (loss_text, loss_color) = if max_loss.is_finite() {
-                    let severity = palette::loss_severity(max_loss, threshold);
-                    (
-                        format!("-{max_loss:.1}%"),
-                        Some(palette::loss_severity_color(dark_mode, severity)),
-                    )
-                } else {
-                    ("—".to_string(), None)
-                };
                 headline_card(
-                    ui,
+                    &mut cols[2],
                     "VEL. LOSS",
                     loss_text,
                     loss_color,
@@ -467,6 +483,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.vertical(|ui| {
                             ui.label(
                                 egui::RichText::new("Stop set recommended")
@@ -497,6 +514,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 egui::RichText::new("Calibration not set — values shown in px/s.")
@@ -566,32 +584,59 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
 /// "open folder" button; a folder-open failure surfaces as an event rather
 /// than panicking (`open_containing_folder`'s doc comment).
 fn files_section(ui: &mut egui::Ui, state: &AppState) {
-    if state.exported_files().is_empty() {
+    if state.exported_files().is_empty()
+        && !state.is_exporting()
+        && state.export_errors().is_empty()
+    {
         return;
     }
+    let dark_mode = ui.visuals().dark_mode;
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Files").strong());
-    for path in state.exported_files() {
+    if state.is_exporting() {
         ui.horizontal(|ui| {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| path.display().to_string());
-            ui.label(&name).on_hover_text(path.display().to_string());
-            if ui
-                .small_button("Copy path")
-                .on_hover_text("copy the full path to the clipboard")
-                .clicked()
-            {
-                ui.output_mut(|o| o.copied_text = path.display().to_string());
-            }
-            if ui
-                .small_button("Open folder")
-                .on_hover_text("open the containing folder in the system file manager")
-                .clicked()
-            {
-                open_containing_folder(path);
-            }
+            ui.spinner();
+            ui.colored_label(
+                palette::status_color(dark_mode, StatusKind::Info),
+                "Exporting CSV / JSON / overlay video…",
+            );
+        });
+    }
+    for err in state.export_errors() {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("Export error: {err}"))
+                    .color(palette::status_color(dark_mode, StatusKind::Error)),
+            )
+            .wrap(),
+        );
+    }
+    for path in state.exported_files() {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Open folder")
+                    .on_hover_text("open the containing folder in the system file manager")
+                    .clicked()
+                {
+                    open_containing_folder(path);
+                }
+                if ui
+                    .small_button("Copy path")
+                    .on_hover_text("copy the full path to the clipboard")
+                    .clicked()
+                {
+                    ui.output_mut(|o| o.copied_text = path.display().to_string());
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(&name).truncate())
+                        .on_hover_text(path.display().to_string());
+                });
+            });
         });
     }
 }
@@ -687,24 +732,24 @@ fn events_section_body(ui: &mut egui::Ui, state: &AppState) {
             EventLevel::Warn => palette::status_color(dark_mode, StatusKind::Warn),
             EventLevel::Info => ui.visuals().text_color(),
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.weak(format!("+{:>6.1}s", event.elapsed_secs));
-            ui.colored_label(color, &event.message);
+            ui.add(egui::Label::new(egui::RichText::new(&event.message).color(color)).wrap());
         });
     }
 }
 
 fn kv_row(ui: &mut egui::Ui, key: &str, value: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.weak(format!("{key}:"));
-        ui.label(value);
+        ui.add(egui::Label::new(value).wrap());
     });
 }
 
 fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color32) {
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.weak(format!("{key}:"));
-        ui.colored_label(color, value);
+        ui.add(egui::Label::new(egui::RichText::new(value).color(color)).wrap());
     });
 }
 

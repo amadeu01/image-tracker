@@ -149,6 +149,11 @@ pub struct TrackingSettings {
     /// `save_burn_overlay_in_rep_clips`), not a one-off prompt, per the
     /// task's "remember the choice" requirement.
     pub burn_overlay_in_rep_clips: bool,
+    /// Whether to automatically resume from the last tracked position when
+    /// tracking hits `NeedsReseed` after a brief blur/occlusion, mirroring
+    /// the CLI's recovery loop. Defaults to `true` so a GUI run finishes the
+    /// whole video end-to-end; turn off to pause and reseed manually.
+    pub auto_resume_on_loss: bool,
 }
 
 /// Default stop-set velocity-loss threshold (%, task 13.5's design spec).
@@ -185,6 +190,7 @@ impl Default for TrackingSettings {
             reacquire_min_score: tracking::DEFAULT_REACQUIRE_MIN_SCORE,
             stop_threshold_pct: DEFAULT_STOP_THRESHOLD_PCT,
             burn_overlay_in_rep_clips: false,
+            auto_resume_on_loss: true,
         }
     }
 }
@@ -343,6 +349,10 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
+    /// Export errors encountered during the current run's export job, surfaced
+    /// directly in the Results card and banner rather than only in the
+    /// collapsed Events feed.
+    export_errors: Vec<String>,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and
@@ -401,6 +411,7 @@ impl AppState {
             settings: TrackingSettings::default(),
             benchmark_rows: None,
             exported_files: Vec::new(),
+            export_errors: Vec::new(),
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
@@ -481,6 +492,13 @@ impl AppState {
             }
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
             Phase::Review => {
+                if self.is_exporting() {
+                    return "Done — results in the panel. Exporting CSV/JSON & overlay video…"
+                        .to_string();
+                }
+                if let Some(first_err) = self.export_errors.first() {
+                    return format!("Done — results in the panel. Export failed: {first_err}");
+                }
                 return "Done — results in the panel. Exports written next to your video."
                     .to_string();
             }
@@ -530,11 +548,14 @@ impl AppState {
             rotation = metadata.rotation,
             "video opened"
         );
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
         self.push_event(
             EventLevel::Info,
             format!(
-                "opened {} ({}x{} @ {}/{} fps, rotation {})",
-                path.display(),
+                "opened {name} ({}x{} @ {}/{} fps, rotation {})",
                 metadata.display_width(),
                 metadata.display_height(),
                 metadata.fps_num,
@@ -634,9 +655,11 @@ impl AppState {
         self.selected_rep = None;
         self.rep_clip = None;
         self.mode = Mode::ViewOnly;
+        self.display_mode = DisplayMode::Results;
         self.status.clear();
         self.events.clear();
         self.exported_files.clear();
+        self.export_errors.clear();
         tracing::info!("new session started");
         self.push_event(EventLevel::Info, "new session started".to_string());
     }
@@ -659,6 +682,7 @@ impl AppState {
         self.job = Job::Idle;
         self.selected_rep = None;
         self.rep_clip = None;
+        self.export_errors.clear();
         self.tracking_run = TrackingRunState::default();
         tracing::info!("re-track started");
         self.push_event(EventLevel::Info, "re-track started".to_string());
@@ -782,6 +806,7 @@ mod tests {
         assert!(state.results.is_none());
         assert!(!state.is_tracking());
         assert_eq!(state.mode, Mode::ViewOnly);
+        assert_eq!(state.display_mode(), DisplayMode::Results);
         assert_eq!(state.current_step(), WorkflowStep::PlaceSeed);
         // Same video: `video_path`/`metadata` untouched (no app restart).
         assert_eq!(state.video_path, PathBuf::from("x.mp4"));
