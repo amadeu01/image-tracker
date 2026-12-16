@@ -85,11 +85,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                                     .on_hover_text(format!("jump to frame {frame_index}"));
                                 if response.clicked() {
                                     if let Some(state) = app.state.as_mut() {
-                                        let actively_tracking = state.is_tracking()
-                                            && !state.is_paused()
-                                            && state.tracking_run.session_state
-                                                != Some(tracker_core::SessionState::NeedsReseed);
-                                        if !actively_tracking {
+                                        if state.can_scrub() {
                                             state.scrub_frame(frame_index as i64);
                                         }
                                     }

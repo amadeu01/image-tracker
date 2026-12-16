@@ -30,7 +30,7 @@ mod test_support;
 // level before this split — re-exported here for path stability even though
 // that makes them currently-unused imports from this binary crate's PoV.
 #[allow(unused_imports)]
-pub use jobs::Job;
+pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
 pub use review::{
     clip_loop_next_frame, format_clip_time, DisplayMode, ResultsQuality, SessionResults,
@@ -492,9 +492,15 @@ impl AppState {
             }
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
             Phase::Review => {
-                if self.is_exporting() {
-                    return "Done — results in the panel. Exporting CSV/JSON & overlay video…"
-                        .to_string();
+                if let Some(kind) = self.exporting_kind() {
+                    let what = match kind {
+                        ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
+                        ExportKind::RepClips => "Exporting rep clips…",
+                    };
+                    if let Some(first_err) = self.export_errors.first() {
+                        return format!("Done — {what} (error: {first_err})");
+                    }
+                    return format!("Done — results in the panel. {what}");
                 }
                 if let Some(first_err) = self.export_errors.first() {
                     return format!("Done — results in the panel. Export failed: {first_err}");

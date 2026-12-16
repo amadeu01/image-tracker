@@ -76,9 +76,9 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     return;
                 };
 
-                let paused = state.tracking_run.session_state
-                    == Some(tracker_core::SessionState::NeedsReseed);
-                let tracking_active = state.is_tracking() && !paused;
+                let paused = state.is_awaiting_reseed();
+                let can_edit_seed = state.can_edit_seed();
+                let can_edit_cal = state.can_edit_calibration();
 
                 let label = if state.mode() == Mode::PlacingSeed {
                     "Placing Seed"
@@ -87,7 +87,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 };
                 if ui
                     .add_enabled(
-                        !tracking_active,
+                        can_edit_seed,
                         egui::SelectableLabel::new(state.mode() == Mode::PlacingSeed, label),
                     )
                     .on_hover_text(
@@ -100,7 +100,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // Key toggle, e.g. 's' for seed placement — guarded against
                 // text fields, modified combos, and active tracking runs.
                 let wants_kb = ui.ctx().wants_keyboard_input();
-                if !tracking_active
+                if can_edit_seed
                     && !wants_kb
                     && ui
                         .ctx()
@@ -119,7 +119,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 };
                 if ui
                     .add_enabled(
-                        !state.is_tracking(),
+                        can_edit_cal,
                         egui::SelectableLabel::new(calibrating, cal_label),
                     )
                     .on_hover_text(
@@ -132,7 +132,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 }
                 // Key toggle, 'c' for calibration — guarded against text
                 // fields, modified combos, and active tracking runs.
-                if !state.is_tracking()
+                if can_edit_cal
                     && !wants_kb
                     && ui
                         .ctx()
@@ -167,11 +167,6 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 ui.separator();
 
                 if paused {
-                    // Nudge the user straight into placing a new seed on the
-                    // paused frame.
-                    if state.mode() != Mode::PlacingSeed {
-                        state.set_mode(Mode::PlacingSeed);
-                    }
                     let ready = state
                         .seed
                         .map(|s| Some(s.frame_index) == state.tracking_run.last_frame_index)
@@ -268,7 +263,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // right-to-left layout claims all remaining row width. Only
                 // right-align when enough space remains so it can never
                 // backtrack over earlier toolbar controls on narrow windows.
-                if ui.available_width() >= 115.0 {
+                if ui.available_width() >= 130.0 {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         display_mode_pill(ui, state, true);
                     });

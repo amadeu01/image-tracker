@@ -51,24 +51,32 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
             // Place errors and live tracking status on the right first so they
             // are never clipped off-screen, while the left-hand file/mode
             // summary truncates gracefully inside the remaining space.
+            let export_err = state
+                .export_errors()
+                .first()
+                .map(|e| format!("export failed: {e}"));
+            let error_line = if !state.status().is_empty() {
+                Some(state.status().to_string())
+            } else {
+                export_err
+            };
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !state.status().is_empty() {
+                    if let Some(err) = &error_line {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(state.status())
+                                egui::RichText::new(err)
                                     .monospace()
                                     .color(palette::status_color(dark_mode, StatusKind::Error)),
                             )
                             .truncate(),
                         )
-                        .on_hover_text(state.status());
+                        .on_hover_text(err);
                         ui.separator();
                     }
                     if tracking_active {
                         let is_error = state.tracking_run.error.is_some();
-                        let is_paused = state.tracking_run.session_state
-                            == Some(tracker_core::SessionState::NeedsReseed);
+                        let is_paused = state.is_awaiting_reseed();
                         let color = if is_error {
                             palette::status_color(dark_mode, StatusKind::Error)
                         } else if is_paused {
@@ -86,11 +94,15 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         if let Some(probing) = probing_label {
-                            ui.label(
-                                egui::RichText::new(probing)
-                                    .monospace()
-                                    .color(palette::status_color(dark_mode, StatusKind::Info)),
-                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(probing)
+                                        .monospace()
+                                        .color(palette::status_color(dark_mode, StatusKind::Info)),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(probing);
                             ui.separator();
                         }
                         ui.add(
@@ -141,9 +153,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             return;
         };
         show_rep_segments(ui, state);
-        let actively_tracking = state.is_tracking()
-            && !state.is_paused()
-            && state.tracking_run.session_state != Some(tracker_core::SessionState::NeedsReseed);
+        let can_scrub = state.can_scrub();
         let has_reps = state.results.as_ref().is_some_and(|r| !r.reps.is_empty());
         let max = state.metadata.frame_count.unwrap_or(1).saturating_sub(1);
         let timecode = format_clip_time(
@@ -181,7 +191,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                 + spacing * 6.0;
             let target_slider_w = (ui.available_width() - fixed_w).max(100.0);
 
-            ui.add_enabled_ui(!actively_tracking, |ui| {
+            ui.add_enabled_ui(can_scrub, |ui| {
                 if ui
                     .add_sized(button_size, egui::Button::new("<< prev"))
                     .on_hover_text("previous frame (←)")
@@ -217,8 +227,12 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                 } else {
                     "play selected rep as a loop (Space)"
                 };
-                if icons::icon_label_button(ui, play_icon, None, playing)
-                    .on_hover_text(play_tip)
+                if ui
+                    .add_enabled_ui(can_scrub, |ui| {
+                        icons::icon_label_button(ui, play_icon, None, playing)
+                            .on_hover_text(play_tip)
+                    })
+                    .inner
                     .clicked()
                 {
                     let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
@@ -348,7 +362,7 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
             response.clone().on_hover_text(format!("Rep {}", i + 1));
         }
     }
-    if response.clicked() {
+    if response.clicked() && state.can_scrub() {
         if let Some(pos) = response.interact_pointer_pos() {
             let frac = pointer_frac(pos);
             match segment_at(&bounds, total, frac) {

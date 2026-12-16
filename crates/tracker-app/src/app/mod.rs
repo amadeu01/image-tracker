@@ -187,16 +187,17 @@ impl TrackerApp {
         self.thumbnail_textures = vec![None; thumb_handle.frame_indices.len()];
         self.thumbnails = Some(thumb_handle);
         let mut state = AppState::new(video_path, metadata);
-        if let Some(pct) = theme::load_stop_threshold() {
+        let prefs = theme::load_preferences();
+        if let Some(pct) = prefs.stop_threshold_pct {
             state.settings_mut().stop_threshold_pct = pct;
         }
-        if let Some(show) = theme::load_show_path() {
+        if let Some(show) = prefs.show_path {
             state.set_show_path(show);
         }
-        if let Some(burn) = theme::load_burn_overlay_in_rep_clips() {
+        if let Some(burn) = prefs.burn_overlay_in_rep_clips {
             state.settings_mut().burn_overlay_in_rep_clips = burn;
         }
-        if let Some(auto_resume) = theme::load_auto_resume_on_loss() {
+        if let Some(auto_resume) = prefs.auto_resume_on_loss {
             state.settings_mut().auto_resume_on_loss = auto_resume;
         }
         self.state = Some(state);
@@ -525,13 +526,17 @@ impl eframe::App for TrackerApp {
                 ctx.request_repaint();
             }
             if state.rep_clip().is_some() {
-                if state.advance_rep_clip(self.texture_frame) {
+                if self.failed_decode_frame == Some(state.current_frame) {
+                    // Stop the clip loop on a failed frame rather than spinning
+                    // `request_repaint()` indefinitely.
+                    state.scrub_frame(state.current_frame as i64);
+                } else if state.advance_rep_clip(self.texture_frame) {
                     let (num, den) = (state.metadata.fps_num.max(1), state.metadata.fps_den.max(1));
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(
                         den as f64 / num as f64,
                     ));
                 } else {
-                    ctx.request_repaint();
+                    ctx.request_repaint_after(Duration::from_millis(16));
                 }
             }
         }
@@ -542,7 +547,7 @@ impl eframe::App for TrackerApp {
             ctx.request_repaint();
         }
         self.request_current_frame(ctx);
-        if self.requested_decode_frame.is_some() {
+        if self.requested_decode_frame.is_some() || self.pending_seed_suggestion.is_some() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         handle_shortcuts(
@@ -589,11 +594,8 @@ fn handle_shortcuts(
             i.key_pressed(egui::Key::Num0) && !i.modifiers.any(),
         )
     });
-    let actively_tracking = state.is_tracking()
-        && !state.is_paused()
-        && state.tracking_run.session_state != Some(tracker_core::SessionState::NeedsReseed);
     let step: i64 = if shift { 10 } else { 1 };
-    if !actively_tracking {
+    if state.can_scrub() {
         if left {
             state.scrub_frame(state.current_frame as i64 - step);
         }
@@ -604,7 +606,7 @@ fn handle_shortcuts(
     if space_released {
         if *space_pan_used {
             *space_pan_used = false;
-        } else if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+        } else if state.can_scrub() && state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
             let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
             state.toggle_rep_clip(target);
         }
@@ -676,7 +678,7 @@ fn app_icon() -> egui::IconData {
 }
 
 #[cfg(test)]
-mod ui_regression_tests {
+mod tests {
     use super::*;
     use crate::ffprobe::VideoMetadata;
     use crate::tracking::{TrackingMessage, TrackingRunState};
@@ -901,7 +903,7 @@ mod ui_regression_tests {
             let st2 = app2.state.as_mut().unwrap();
             st2.toggle_placing_seed();
             st2.place_seed(tracker_core::Point::new(200.0, 300.0));
-            st2.tracking_run = TrackingRunState::started();
+            st2.start_tracking();
             st2.tracking_run.apply(TrackingMessage::Progress {
                 video_frame_index: 5,
                 position: tracker_core::Point::new(200.0, 300.0),

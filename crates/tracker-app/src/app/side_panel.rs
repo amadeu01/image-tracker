@@ -339,21 +339,21 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Tracking").strong());
     let run = &state.tracking_run;
     let is_error = run.error.is_some();
-    let is_paused = run.session_state == Some(tracker_core::SessionState::NeedsReseed);
+    let is_paused = state.is_awaiting_reseed();
     let is_searching = run.is_searching();
     let is_done = !run.running && run.bar_path.is_some();
     let dark_mode = ui.visuals().dark_mode;
     let (state_label, color) = if is_error {
         ("error", palette::status_color(dark_mode, StatusKind::Error))
-    } else if is_paused {
-        (
-            "paused — reseed needed",
-            palette::status_color(dark_mode, StatusKind::Warn),
-        )
     } else if is_done {
         (
             "complete",
             palette::status_color(dark_mode, StatusKind::Success),
+        )
+    } else if is_paused {
+        (
+            "paused — reseed needed",
+            palette::status_color(dark_mode, StatusKind::Warn),
         )
     } else if is_searching {
         (
@@ -593,13 +593,14 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
     let dark_mode = ui.visuals().dark_mode;
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Files").strong());
-    if state.is_exporting() {
+    if let Some(kind) = state.exporting_kind() {
+        let label = match kind {
+            super::state::ExportKind::Auto => "Exporting CSV / JSON / overlay video…",
+            super::state::ExportKind::RepClips => "Exporting rep clips…",
+        };
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.colored_label(
-                palette::status_color(dark_mode, StatusKind::Info),
-                "Exporting CSV / JSON / overlay video…",
-            );
+            ui.colored_label(palette::status_color(dark_mode, StatusKind::Info), label);
         });
     }
     for err in state.export_errors() {

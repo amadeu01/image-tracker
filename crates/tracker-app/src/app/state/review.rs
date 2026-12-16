@@ -395,6 +395,7 @@ impl AppState {
                 bounds,
                 overlay,
             }),
+            kind: super::ExportKind::RepClips,
         };
     }
 

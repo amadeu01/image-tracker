@@ -41,11 +41,26 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             }
             let Some(texture) = app.texture.clone() else {
+                let failed = app
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| app.failed_decode_frame == Some(s.current_frame));
+                let msg = if failed {
+                    app.state
+                        .as_ref()
+                        .map(|s| s.status())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Failed to decode frame")
+                } else {
+                    "Decoding first frame…"
+                };
+                let color = if failed {
+                    palette::status_color(dark_mode, StatusKind::Error)
+                } else {
+                    ui.visuals().weak_text_color()
+                };
                 ui.centered_and_justified(|ui| {
-                    ui.label(
-                        egui::RichText::new("Decoding first frame…")
-                            .color(ui.visuals().weak_text_color()),
-                    );
+                    ui.label(egui::RichText::new(msg).color(color));
                 });
                 if hovering_files {
                     paint_drop_overlay(ui.painter(), ui.max_rect(), &chrome);
@@ -53,10 +68,10 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             };
 
-            let decoding_current = app
-                .state
-                .as_ref()
-                .is_some_and(|state| app.texture_frame != Some(state.current_frame));
+            let decoding_current = app.state.as_ref().is_some_and(|state| {
+                app.texture_frame != Some(state.current_frame)
+                    && app.failed_decode_frame != Some(state.current_frame)
+            });
             let tex_size = texture.size_vec2();
             let canvas_rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(canvas_rect, egui::Sense::click_and_drag());
@@ -77,17 +92,12 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // While tracking is actively running (outside a NeedsReseed pause),
             // suppress seed/calibration interaction so hovering/clicking/scrolling
             // cannot overwrite the seed or mutate locked tuning mid-run.
-            let tracking_blocks_edit = app.state.as_ref().is_some_and(|s| {
-                s.is_tracking()
-                    && s.tracking_run.session_state != Some(tracker_core::SessionState::NeedsReseed)
-            });
-            let mode = if tracking_blocks_edit {
-                Mode::ViewOnly
-            } else {
-                app.state
-                    .as_ref()
-                    .map(|s| s.mode())
-                    .unwrap_or(Mode::ViewOnly)
+            let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_edit_seed());
+            let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
+            let mode = match app.state.as_ref().map(|s| s.mode()) {
+                Some(Mode::PlacingSeed) if can_edit_seed => Mode::PlacingSeed,
+                Some(m @ Mode::Calibrating { .. }) if can_edit_cal => m,
+                _ => Mode::ViewOnly,
             };
             let space_held = !ctx.wants_keyboard_input()
                 && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.any());
@@ -165,9 +175,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             let Some(state) = &mut app.state else {
                 return;
             };
-            let calibrating =
-                !tracking_blocks_edit && matches!(state.mode(), Mode::Calibrating { .. });
-            let placing_seed = !tracking_blocks_edit && state.mode() == Mode::PlacingSeed;
+            let calibrating = can_edit_cal && matches!(state.mode(), Mode::Calibrating { .. });
+            let placing_seed = can_edit_seed && state.mode() == Mode::PlacingSeed;
             let zoom_chip_rect = app.viewport.is_zoomed().then(|| {
                 let chip_size = egui::vec2(126.0, 24.0);
                 egui::Rect::from_min_size(
