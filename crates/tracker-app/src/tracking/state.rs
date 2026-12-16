@@ -176,7 +176,7 @@ impl TrackingRunState {
                 }
                 self.session_state = Some(state);
                 self.frames_processed += 1;
-                self.samples.push(tracker_core::Sample {
+                let new_sample = tracker_core::Sample {
                     frame_index: video_frame_index,
                     position,
                     source,
@@ -184,7 +184,20 @@ impl TrackingRunState {
                     // the exported path is the session's own BarPath (Done),
                     // which carries the real per-frame confidence.
                     confidence: None,
-                });
+                };
+                // Reseed emits a Progress at the same paused `video_frame_index`
+                // as the NeedsReseed message before it; overwrite instead of
+                // pushing a duplicate so `velocity_series` stays strictly
+                // monotonic and the Live HUD never breaks after recovery.
+                if let Some(last) = self.samples.last_mut() {
+                    if video_frame_index <= last.frame_index {
+                        *last = new_sample;
+                    } else {
+                        self.samples.push(new_sample);
+                    }
+                } else {
+                    self.samples.push(new_sample);
+                }
                 false
             }
             TrackingMessage::Done(bar_path) => {
@@ -679,5 +692,39 @@ mod tests {
         }
         let rest = state.live_summary(tb, None).unwrap();
         assert_eq!(rest.current_phase, LivePhase::Idle);
+    }
+
+    #[test]
+    fn reseed_at_same_frame_index_overwrites_sample_so_live_summary_stays_valid() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        for i in 0..=10u64 {
+            state.apply(progress(i, i as f64 * 12.0));
+        }
+        // Pause at frame 11, then reseed at the same frame 11.
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 11,
+            position: Point::new(0.0, 120.0),
+            source: SampleSource::Interpolated,
+            state: SessionState::NeedsReseed,
+        });
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 11,
+            position: Point::new(0.0, 125.0),
+            source: SampleSource::Tracked,
+            state: SessionState::Tracking,
+        });
+        state.apply(progress(12, 130.0));
+        assert!(
+            state
+                .samples
+                .windows(2)
+                .all(|w| w[1].frame_index > w[0].frame_index),
+            "sample frame indices must stay strictly increasing after reseed"
+        );
+        assert!(
+            state.live_summary(tb, None).is_some(),
+            "live_summary must keep working after reseed instead of failing NonMonotonicTime"
+        );
     }
 }

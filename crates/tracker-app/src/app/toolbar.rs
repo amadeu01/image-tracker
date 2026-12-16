@@ -76,13 +76,20 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     return;
                 };
 
-                let label = match state.mode() {
-                    Mode::ViewOnly => "Place Seed",
-                    Mode::PlacingSeed => "Placing Seed... (click frame)",
-                    Mode::Calibrating { .. } => "Place Seed",
+                let paused = state.is_awaiting_reseed();
+                let can_edit_seed = state.can_edit_seed();
+                let can_edit_cal = state.can_edit_calibration();
+
+                let label = if state.mode() == Mode::PlacingSeed {
+                    "Placing Seed"
+                } else {
+                    "Place Seed"
                 };
                 if ui
-                    .selectable_label(state.mode() == Mode::PlacingSeed, label)
+                    .add_enabled(
+                        can_edit_seed,
+                        egui::SelectableLabel::new(state.mode() == Mode::PlacingSeed, label),
+                    )
                     .on_hover_text(
                         "click a frame to mark the object to track (S toggles this mode)",
                     )
@@ -91,9 +98,10 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     state.toggle_placing_seed();
                 }
                 // Key toggle, e.g. 's' for seed placement — guarded against
-                // text fields and modified combos (Cmd+S / Ctrl+S).
+                // text fields, modified combos, and active tracking runs.
                 let wants_kb = ui.ctx().wants_keyboard_input();
-                if !wants_kb
+                if can_edit_seed
+                    && !wants_kb
                     && ui
                         .ctx()
                         .input(|i| i.key_pressed(egui::Key::S) && !i.modifiers.any())
@@ -105,12 +113,15 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
 
                 let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
                 let cal_label = if calibrating {
-                    "Calibrating... (click 2 points)"
+                    "Calibrating"
                 } else {
                     "Calibrate"
                 };
                 if ui
-                    .selectable_label(calibrating, cal_label)
+                    .add_enabled(
+                        can_edit_cal,
+                        egui::SelectableLabel::new(calibrating, cal_label),
+                    )
                     .on_hover_text(
                         "click two points a known real-world distance apart, \
                      to convert pixels to meters (C toggles this mode)",
@@ -120,8 +131,9 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     state.toggle_calibrating();
                 }
                 // Key toggle, 'c' for calibration — guarded against text
-                // fields and modified combos (Cmd+C / Ctrl+C).
-                if !wants_kb
+                // fields, modified combos, and active tracking runs.
+                if can_edit_cal
+                    && !wants_kb
                     && ui
                         .ctx()
                         .input(|i| i.key_pressed(egui::Key::C) && !i.modifiers.any())
@@ -134,7 +146,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     ..
                 } = state.mode()
                 {
-                    ui.label("known length (m):");
+                    ui.label("length (m):");
                     let mut meters = known_length_meters;
                     if ui
                         .add(
@@ -154,22 +166,16 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
 
                 ui.separator();
 
-                let paused = state.tracking_run.session_state
-                    == Some(tracker_core::SessionState::NeedsReseed);
                 if paused {
-                    // Nudge the user straight into placing a new seed on the
-                    // paused frame.
-                    if state.mode() != Mode::PlacingSeed {
-                        state.set_mode(Mode::PlacingSeed);
-                    }
                     let ready = state
                         .seed
                         .map(|s| Some(s.frame_index) == state.tracking_run.last_frame_index)
                         .unwrap_or(false);
                     ui.colored_label(
                         palette::status_color(dark_mode, StatusKind::Warn),
-                        "tracking paused: click a new seed",
-                    );
+                        "Reseed:",
+                    )
+                    .on_hover_text("tracking paused: click a new seed on the frame, then Resume");
                     if ui
                         .add_enabled(ready, egui::Button::new("Resume"))
                         .on_hover_text(
@@ -178,6 +184,18 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         .clicked()
                     {
                         state.resume_tracking();
+                    }
+                    if ui
+                        .add_enabled(
+                            state.can_continue_from_last_position(),
+                            egui::Button::new("Continue"),
+                        )
+                        .on_hover_text(
+                            "continue tracking from the last known position without placing a new seed",
+                        )
+                        .clicked()
+                    {
+                        state.continue_tracking_from_last_position();
                     }
                     // Task 15.4: the user must be able to end the run from
                     // the reseed pause too — this is exactly where a real
@@ -242,14 +260,17 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
 
                 // Live/Results pill toggle (task 13.1, design's toolbar-right
                 // element). Must be the LAST child of the row: a nested
-                // right-to-left layout claims all remaining row width, so
-                // drawing it first starves every later widget of space and
-                // makes the whole left toolbar vanish (found by fable-5 visual
-                // review of f897584 — clippy/tests/smoke all passed with the
-                // bug present).
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    display_mode_pill(ui, state);
-                });
+                // right-to-left layout claims all remaining row width. Only
+                // right-align when enough space remains so it can never
+                // backtrack over earlier toolbar controls on narrow windows.
+                if ui.available_width() >= 130.0 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        display_mode_pill(ui, state, true);
+                    });
+                } else {
+                    ui.separator();
+                    display_mode_pill(ui, state, false);
+                }
             });
         });
 }
@@ -284,32 +305,48 @@ fn finish_discard_buttons(ui: &mut egui::Ui, state: &mut super::state::AppState)
 /// alpha) while `Live` is selected — the design's "recording" affordance.
 /// Pure UI selection; task 13.6 owns building out the dedicated Live panel
 /// content this switches to.
-fn display_mode_pill(ui: &mut egui::Ui, state: &mut super::state::AppState) {
+fn display_mode_pill(ui: &mut egui::Ui, state: &mut super::state::AppState, rtl: bool) {
     let dark_mode = ui.visuals().dark_mode;
     let accent = palette::chrome_palette(dark_mode).accent;
-
-    if ui
-        .selectable_label(state.display_mode() == DisplayMode::Results, "Results")
-        .on_hover_text("show the finished set's rep table, chart, and headline cards")
-        .clicked()
-    {
-        state.set_display_mode(DisplayMode::Results);
-    }
     let live_selected = state.display_mode() == DisplayMode::Live;
-    if ui
-        .selectable_label(live_selected, "Live")
-        .on_hover_text("show the in-progress run: live rep count and phase")
-        .clicked()
-    {
-        state.set_display_mode(DisplayMode::Live);
-    }
-    if live_selected {
-        // Pulsing dot using shared `palette::pulse_alpha`, keeping frames
-        // flowing while Live is selected.
-        let t = ui.input(|i| i.time);
-        let dot_color = accent.gamma_multiply(palette::pulse_alpha(t));
-        let (rect, _response) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 4.0, dot_color);
-        ui.ctx().request_repaint();
+
+    let draw_results = |ui: &mut egui::Ui, state: &mut super::state::AppState| {
+        if ui
+            .selectable_label(state.display_mode() == DisplayMode::Results, "Results")
+            .on_hover_text("show the finished set's rep table, chart, and headline cards")
+            .clicked()
+        {
+            state.set_display_mode(DisplayMode::Results);
+        }
+    };
+    let draw_live = |ui: &mut egui::Ui, state: &mut super::state::AppState| {
+        if ui
+            .selectable_label(live_selected, "Live")
+            .on_hover_text("show the in-progress run: live rep count and phase")
+            .clicked()
+        {
+            state.set_display_mode(DisplayMode::Live);
+        }
+    };
+    let draw_dot = |ui: &mut egui::Ui| {
+        if live_selected {
+            let t = ui.input(|i| i.time);
+            let dot_color = accent.gamma_multiply(palette::pulse_alpha(t));
+            let (rect, _response) =
+                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 4.0, dot_color);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+    };
+
+    if rtl {
+        draw_results(ui, state);
+        draw_live(ui, state);
+        draw_dot(ui);
+    } else {
+        draw_dot(ui);
+        draw_live(ui, state);
+        draw_results(ui, state);
     }
 }

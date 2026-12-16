@@ -16,23 +16,49 @@ const REP_ROW_HEIGHT: f32 = 25.0;
 /// ▶ button width, right-aligned in each row.
 const REP_PLAY_WIDTH: f32 = 24.0;
 
+/// Minimum row width required to render the `TIME` range column without
+/// colliding with the right-aligned `▶` play button. Below this width, the
+/// time range is omitted from the row and surfaced in the row hover tooltip.
+const REP_TIME_MIN_ROW_WIDTH: f32 = 360.0;
+/// Reserved horizontal width for the `M:SS.s–M:SS.s` time range column.
+const REP_TIME_WIDTH: f32 = 96.0;
+
+fn show_time_column(row_width: f32) -> bool {
+    row_width >= REP_TIME_MIN_ROW_WIDTH
+}
+
 /// Computes responsive column anchor x-offsets inside a row (U1.5):
 /// - `#` (left-aligned at `col[0]`)
 /// - `DEPTH`, `PEAK V`, `MEAN V`, `LOSS` (right-aligned at `col[1..=4]` so
 ///   decimal places and digits align cleanly across rows)
-/// - `TIME` (left-aligned at `col[5]`)
+/// - `TIME` (left-aligned at `col[5]`, when [`show_time_column`] is true)
 fn rep_col_offsets(row_width: f32) -> [f32; 6] {
-    let usable = (row_width - REP_PLAY_WIDTH - 14.0).max(220.0);
     let x0 = 10.0;
-    let span = usable - x0;
-    [
-        x0,
-        x0 + span * 0.21,
-        x0 + span * 0.39,
-        x0 + span * 0.57,
-        x0 + span * 0.74,
-        x0 + span * 0.78,
-    ]
+    let play_left = (row_width - REP_PLAY_WIDTH - 4.0).max(180.0);
+    if show_time_column(row_width) {
+        let x5 = (play_left - 6.0 - REP_TIME_WIDTH).max(x0 + 170.0);
+        let num_end = (x5 - 10.0).max(x0 + 160.0);
+        let span = num_end - x0;
+        [
+            x0,
+            x0 + span * 0.23,
+            x0 + span * 0.49,
+            x0 + span * 0.74,
+            num_end,
+            x5,
+        ]
+    } else {
+        let num_end = (play_left - 10.0).max(x0 + 140.0);
+        let span = num_end - x0;
+        [
+            x0,
+            x0 + span * 0.23,
+            x0 + span * 0.49,
+            x0 + span * 0.74,
+            num_end,
+            play_left - 4.0,
+        ]
+    }
 }
 
 /// What a click inside the rep table asked for, resolved after the render
@@ -124,6 +150,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
     let (header_rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
     let col_x = rep_col_offsets(header_rect.width());
+    let has_time = show_time_column(header_rect.width());
     let header_painter = ui.painter_at(header_rect);
     let col_align = [
         egui::Align2::LEFT_CENTER,
@@ -134,6 +161,9 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         egui::Align2::LEFT_CENTER,
     ];
     for (i, ((label, tooltip), x)) in headers.iter().zip(col_x).enumerate() {
+        if i == 5 && !has_time {
+            continue;
+        }
         header_painter.text(
             egui::pos2(header_rect.left() + x, header_rect.center().y),
             col_align[i],
@@ -178,6 +208,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             continue;
         }
         let col_x = rep_col_offsets(rect.width());
+        let row_has_time = show_time_column(rect.width());
         let painter = ui.painter_at(rect);
         if row.selected {
             painter.rect_filled(rect, 0.0, chrome.accent.gamma_multiply(0.18));
@@ -219,14 +250,25 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             Some(loss) => col(4, &format!("-{:.1}%", loss.max(0.0)), loss_color),
             None => col(4, "—", weak_color),
         }
-        col(5, &row.range, weak_color);
-
         // ▶ (or ■ while looping) button, right-aligned; its response is
         // checked before the row's so a ▶ click never also row-selects.
         let button_rect = egui::Rect::from_min_size(
             egui::pos2(rect.right() - REP_PLAY_WIDTH - 4.0, rect.top() + 2.0),
             egui::vec2(REP_PLAY_WIDTH, REP_ROW_HEIGHT - 4.0),
         );
+        if row_has_time {
+            let time_clip = egui::Rect::from_min_max(
+                rect.min,
+                egui::pos2((button_rect.left() - 4.0).max(rect.left()), rect.bottom()),
+            );
+            ui.painter_at(time_clip).text(
+                egui::pos2(rect.left() + col_x[5], cy),
+                col_align[5],
+                &row.range,
+                font.clone(),
+                weak_color,
+            );
+        }
         let glyph = if row.clip_armed { "■" } else { "▶" };
         let play = ui
             .put(
@@ -243,7 +285,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         } else if response.clicked() {
             action = Some(RepTableAction::Select(i));
         } else if response.hovered() {
-            response.on_hover_text(format!("Rep {}: click to jump", i + 1));
+            response.on_hover_text(format!("Rep {} ({}): click to jump", i + 1, row.range));
         }
     }
     match action {

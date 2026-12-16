@@ -372,11 +372,12 @@ impl AppState {
         // `push_event` needs `&mut self` and `results` still borrows
         // `self.results` immutably.
         let overlay = burn_overlay.then(|| export_job::RepClipOverlayInput {
-            width: self.metadata.width,
-            height: self.metadata.height,
+            width: self.metadata.display_width(),
+            height: self.metadata.display_height(),
             bar_path: results.bar_path.clone(),
             reps: results.reps.clone(),
         });
+        self.export_errors.clear();
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
         self.push_event(
             EventLevel::Info,
@@ -394,6 +395,7 @@ impl AppState {
                 bounds,
                 overlay,
             }),
+            kind: super::ExportKind::RepClips,
         };
     }
 

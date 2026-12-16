@@ -12,7 +12,7 @@
 use eframe::egui;
 
 use super::palette::{self, LossSeverity, StatusKind};
-use super::side_panel::{section_card, section_label};
+use super::side_panel::{section_card, section_label, section_label_inline};
 use super::state::AppState;
 use crate::tracking::{LivePhase, LiveSummary};
 
@@ -37,22 +37,35 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     let searching = state.tracking_run.is_searching();
 
     // -- 2-column headline row: REPS + PHASE ------------------------------
-    let gap = 10.0;
-    let col_w = ((ui.available_width() - gap) * 0.5).max(120.0);
-    ui.horizontal(|ui| {
+    // `ui.columns` splits the *current* width exactly, so the row can never
+    // report more width than it was given. The previous hand-rolled
+    // `col_w - 28` math ignored the frame stroke and `item_spacing`, so the
+    // row overflowed by ~20px; the resizable `SidePanel` adopted that as its
+    // new width every frame, growing until the central video panel collapsed
+    // to zero as soon as tracking switched the side panel into Live mode.
+    const LIVE_CARD_VALUE_HEIGHT: f32 = 38.0;
+    ui.columns(2, |cols| {
+        let (left, right) = cols.split_at_mut(1);
+        let (ui, right) = (&mut left[0], &mut right[0]);
         // REPS card
         card_frame(&chrome).show(ui, |ui| {
-            ui.set_width(col_w - 28.0);
+            ui.set_width(ui.available_width());
             card_kicker(ui, "REPS", weak);
             let reps = summary
                 .map(|s| s.completed_reps)
                 .or_else(|| state.live_reps())
                 .unwrap_or(0);
-            ui.label(
-                egui::RichText::new(reps.to_string())
-                    .monospace()
-                    .size(32.0)
-                    .strong(),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), LIVE_CARD_VALUE_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(reps.to_string())
+                            .monospace()
+                            .size(30.0)
+                            .strong(),
+                    );
+                },
             );
             let sub = if running {
                 format!("rep {} in progress", reps + 1)
@@ -61,14 +74,13 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
             } else {
                 "ready to track".to_string()
             };
-            ui.label(egui::RichText::new(sub).size(11.5).color(weak));
+            ui.add(egui::Label::new(egui::RichText::new(sub).size(11.5).color(weak)).truncate());
         });
 
-        ui.add_space(gap);
-
         // PHASE card
+        let ui = right;
         card_frame(&chrome).show(ui, |ui| {
-            ui.set_width(col_w - 28.0);
+            ui.set_width(ui.available_width());
             card_kicker(ui, "PHASE", weak);
             let phase = summary.map(|s| s.current_phase).unwrap_or(LivePhase::Idle);
             let (label, color, pulse) = if searching {
@@ -87,23 +99,44 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
                 phase_style(phase, dark_mode, chrome.accent)
             };
 
-            ui.horizontal(|ui| {
-                let alpha = if pulse {
-                    ui.ctx().request_repaint();
-                    palette::pulse_alpha(ui.input(|i| i.time))
-                } else {
-                    0.5
-                };
-                let (dot_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(10.0, 28.0), egui::Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.5, color.gamma_multiply(alpha));
-                ui.label(egui::RichText::new(label).size(18.0).strong().color(color));
-            });
-            ui.label(
-                egui::RichText::new("ecc → bottom → con")
-                    .size(11.5)
-                    .color(weak),
+            let phase_font = if ui.available_width() < 145.0 {
+                14.5
+            } else {
+                18.0
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), LIVE_CARD_VALUE_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let alpha = if pulse {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(33));
+                        palette::pulse_alpha(ui.input(|i| i.time))
+                    } else {
+                        0.5
+                    };
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 20.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot_rect.center(), 4.5, color.gamma_multiply(alpha));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .size(phase_font)
+                                .strong()
+                                .color(color),
+                        )
+                        .truncate(),
+                    );
+                },
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("ecc → bottom → con")
+                        .size(11.5)
+                        .color(weak),
+                )
+                .truncate(),
             );
         });
     });
@@ -116,10 +149,8 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
         .map(|l| l.max(0.0));
     section_card(ui, |ui| {
         ui.horizontal(|ui| {
-            section_label(ui, "Velocity loss vs rep 1");
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| match latest_loss {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                match latest_loss {
                     Some(loss) => {
                         let sev = palette::loss_severity(loss, threshold);
                         let col = palette::loss_severity_color(dark_mode, sev);
@@ -134,8 +165,11 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
                     None => {
                         ui.label(egui::RichText::new("—").monospace().size(15.0).color(weak));
                     }
-                },
-            );
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    section_label_inline(ui, "Velocity loss vs rep 1");
+                });
+            });
         });
         ui.add_space(6.0);
         paint_loss_bar(
@@ -230,14 +264,17 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(8.0);
     let fps = state.metadata.fps_num as f64 / state.metadata.fps_den.max(1) as f64;
-    ui.label(
-        egui::RichText::new(format!(
-            "frames processed: {} · gaps: {} · {:.1} fps",
-            state.tracking_run.frames_processed, state.tracking_run.gap_count, fps
-        ))
-        .monospace()
-        .size(11.5)
-        .color(weak),
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!(
+                "frames processed: {} · gaps: {} · {:.1} fps",
+                state.tracking_run.frames_processed, state.tracking_run.gap_count, fps
+            ))
+            .monospace()
+            .size(11.5)
+            .color(weak),
+        )
+        .wrap(),
     );
 }
 

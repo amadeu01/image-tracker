@@ -32,10 +32,25 @@
 //! `settings.json` (the old file is left alone, never deleted).
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
 use crate::telemetry;
+
+/// Serializes read-modify-write updates to `settings.json` across the UI and
+/// background save threads so concurrent toggles/resizes cannot clobber each
+/// other.
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+/// Snapshot of user preferences read in a single file load when opening a video.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LoadedPreferences {
+    pub stop_threshold_pct: Option<f64>,
+    pub show_path: Option<bool>,
+    pub burn_overlay_in_rep_clips: Option<bool>,
+    pub auto_resume_on_loss: Option<bool>,
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct AppConfig {
@@ -61,6 +76,10 @@ struct AppConfig {
     /// Last-saved window inner size `[width, height]` in logical points (U1.3).
     #[serde(default)]
     window_size: Option<[f32; 2]>,
+    /// Whether GUI tracking auto-resumes from the last tracked position on
+    /// brief `NeedsReseed` pauses (CLI parity). `None` defaults to `true`.
+    #[serde(default)]
+    auto_resume_on_loss: Option<bool>,
 }
 
 fn config_path() -> PathBuf {
@@ -116,6 +135,7 @@ fn load() -> AppConfig {
             show_path: None,
             burn_overlay_in_rep_clips: None,
             window_size: None,
+            auto_resume_on_loss: None,
         },
         Err(_) => AppConfig::default(),
     }
@@ -136,37 +156,67 @@ fn write(cfg: &AppConfig) {
             return;
         }
     }
-    if let Err(e) = std::fs::write(&path, contents) {
-        tracing::warn!(path = %path.display(), error = %e, "failed to write settings config");
+    let tmp_path = path.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp_path, &contents) {
+        tracing::warn!(path = %tmp_path.display(), error = %e, "failed to write temp settings config");
+        return;
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &path) {
+        // Best-effort fallback if rename fails across filesystems.
+        if let Err(e2) = std::fs::write(&path, contents) {
+            tracing::warn!(path = %path.display(), rename_error = %e, write_error = %e2, "failed to write settings config");
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+}
+
+/// Applies a mutation to `settings.json` off the UI thread, serialized by
+/// `CONFIG_LOCK` so concurrent preference saves never race.
+fn update_config_async(mutate: impl FnOnce(&mut AppConfig) + Send + 'static) {
+    std::thread::spawn(move || {
+        let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = load();
+        mutate(&mut cfg);
+        write(&cfg);
+    });
+}
+
+/// Reads all video-session preferences in a single file read.
+pub fn load_preferences() -> LoadedPreferences {
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = load();
+    LoadedPreferences {
+        stop_threshold_pct: cfg.stop_threshold_pct,
+        show_path: cfg.show_path,
+        burn_overlay_in_rep_clips: cfg.burn_overlay_in_rep_clips,
+        auto_resume_on_loss: cfg.auto_resume_on_loss,
     }
 }
 
 /// Loads the persisted theme override, if any. `None` means "no override
 /// yet — follow the system theme egui/winit already applied at startup."
 pub fn load_override() -> Option<bool> {
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     load().dark_mode
 }
 
-/// Persists an explicit theme override. Best-effort: a failure to write is
-/// logged, never propagated (a theme toggle must never crash the app).
-/// Preserves whatever `stop_threshold_pct` was already on disk.
+/// Persists an explicit theme override off-thread. Best-effort: a failure to
+/// write is logged, never propagated (a theme toggle must never crash the app).
+/// Preserves whatever other preferences were already on disk.
 pub fn save_override(dark_mode: bool) {
-    let mut cfg = load();
-    cfg.dark_mode = Some(dark_mode);
-    write(&cfg);
+    update_config_async(move |cfg| cfg.dark_mode = Some(dark_mode));
 }
 
 /// Clears the explicit theme override so the app returns to following the OS
 /// system appearance (U1.1). Preserves all other persisted settings.
 pub fn clear_override() {
-    let mut cfg = load();
-    cfg.dark_mode = None;
-    write(&cfg);
+    update_config_async(|cfg| cfg.dark_mode = None);
 }
 
 /// Loads the persisted window size `[width, height]` in logical points (U1.3),
 /// rejecting implausible/degenerate sizes.
 pub fn load_window_size() -> Option<[f32; 2]> {
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     load().window_size.filter(|&[w, h]| {
         w.is_finite()
             && h.is_finite()
@@ -180,53 +230,30 @@ pub fn save_window_size(width: f32, height: f32) {
     if !width.is_finite() || !height.is_finite() || width < 640.0 || height < 480.0 {
         return;
     }
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = load();
     cfg.window_size = Some([width.round(), height.round()]);
     write(&cfg);
 }
 
-/// Loads the persisted stop-set threshold (%), if the user has ever changed
-/// it. `None` means "use `TrackingSettings::default`'s 20%."
-pub fn load_stop_threshold() -> Option<f64> {
-    load().stop_threshold_pct
-}
-
-/// Persists the stop-set threshold (%). Best-effort, same stance as
-/// `save_override`. Preserves whatever `dark_mode` was already on disk.
+/// Persists the stop-set threshold (%) off-thread.
 pub fn save_stop_threshold(pct: f64) {
-    let mut cfg = load();
-    cfg.stop_threshold_pct = Some(pct);
-    write(&cfg);
+    update_config_async(move |cfg| cfg.stop_threshold_pct = Some(pct));
 }
 
-/// Loads the persisted bar-path overlay visibility (task 15.2), if the user
-/// has ever toggled it. `None` means "use `AppState::new`'s default: shown."
-pub fn load_show_path() -> Option<bool> {
-    load().show_path
-}
-
-/// Persists the bar-path overlay visibility. Best-effort, same stance as
-/// `save_override`. Preserves the other persisted fields already on disk.
+/// Persists the bar-path overlay visibility off-thread.
 pub fn save_show_path(show: bool) {
-    let mut cfg = load();
-    cfg.show_path = Some(show);
-    write(&cfg);
+    update_config_async(move |cfg| cfg.show_path = Some(show));
 }
 
-/// Loads the persisted "burn overlay into rep clips" choice (task 19.3), if
-/// the user has ever toggled it. `None` means "use
-/// `TrackingSettings::default`'s off."
-pub fn load_burn_overlay_in_rep_clips() -> Option<bool> {
-    load().burn_overlay_in_rep_clips
-}
-
-/// Persists the "burn overlay into rep clips" choice. Best-effort, same
-/// stance as `save_override`. Preserves the other persisted fields already
-/// on disk.
+/// Persists the "burn overlay into rep clips" choice off-thread.
 pub fn save_burn_overlay_in_rep_clips(burn: bool) {
-    let mut cfg = load();
-    cfg.burn_overlay_in_rep_clips = Some(burn);
-    write(&cfg);
+    update_config_async(move |cfg| cfg.burn_overlay_in_rep_clips = Some(burn));
+}
+
+/// Persists the "auto-resume on brief loss" choice off-thread.
+pub fn save_auto_resume_on_loss(auto_resume: bool) {
+    update_config_async(move |cfg| cfg.auto_resume_on_loss = Some(auto_resume));
 }
 
 #[cfg(test)]
@@ -266,6 +293,7 @@ mod tests {
             show_path: Some(false),
             burn_overlay_in_rep_clips: Some(true),
             window_size: Some([1280.0, 820.0]),
+            auto_resume_on_loss: Some(false),
         };
         let json = serde_json::to_string(&cfg).unwrap();
         let back: AppConfig = serde_json::from_str(&json).unwrap();
@@ -274,6 +302,7 @@ mod tests {
         assert_eq!(back.show_path, Some(false));
         assert_eq!(back.burn_overlay_in_rep_clips, Some(true));
         assert_eq!(back.window_size, Some([1280.0, 820.0]));
+        assert_eq!(back.auto_resume_on_loss, Some(false));
     }
 
     #[test]

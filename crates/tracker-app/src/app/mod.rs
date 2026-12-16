@@ -66,6 +66,12 @@ pub struct TrackerApp {
     pending_seed_suggestion: Option<(u64, tracker_core::Point)>,
     texture: Option<egui::TextureHandle>,
     texture_frame: Option<u64>,
+    /// Last frame index sent to `decode_worker` so we don't re-send `want()`
+    /// on every UI repaint while waiting for the same frame.
+    requested_decode_frame: Option<u64>,
+    /// Frame index whose decode most recently failed, preventing an infinite
+    /// ffmpeg retry loop when `texture_frame` stays stuck behind `current_frame`.
+    failed_decode_frame: Option<u64>,
     pub open_error: Option<String>,
     thumbnails: Option<ThumbnailHandle>,
     thumbnail_textures: Vec<Option<egui::TextureHandle>>,
@@ -108,6 +114,8 @@ impl TrackerApp {
             pending_seed_suggestion: None,
             texture: None,
             texture_frame: None,
+            requested_decode_frame: None,
+            failed_decode_frame: None,
             open_error: None,
             thumbnails: None,
             thumbnail_textures: Vec::new(),
@@ -179,14 +187,18 @@ impl TrackerApp {
         self.thumbnail_textures = vec![None; thumb_handle.frame_indices.len()];
         self.thumbnails = Some(thumb_handle);
         let mut state = AppState::new(video_path, metadata);
-        if let Some(pct) = theme::load_stop_threshold() {
+        let prefs = theme::load_preferences();
+        if let Some(pct) = prefs.stop_threshold_pct {
             state.settings_mut().stop_threshold_pct = pct;
         }
-        if let Some(show) = theme::load_show_path() {
+        if let Some(show) = prefs.show_path {
             state.set_show_path(show);
         }
-        if let Some(burn) = theme::load_burn_overlay_in_rep_clips() {
+        if let Some(burn) = prefs.burn_overlay_in_rep_clips {
             state.settings_mut().burn_overlay_in_rep_clips = burn;
+        }
+        if let Some(auto_resume) = prefs.auto_resume_on_loss {
+            state.settings_mut().auto_resume_on_loss = auto_resume;
         }
         self.state = Some(state);
         self.decode = Some(decode_worker::spawn_decode_worker(decoder, 16));
@@ -195,6 +207,8 @@ impl TrackerApp {
         self.pending_seed_suggestion = None;
         self.texture = None;
         self.texture_frame = None;
+        self.requested_decode_frame = None;
+        self.failed_decode_frame = None;
         self.viewport.reset();
     }
 
@@ -220,9 +234,19 @@ impl TrackerApp {
             any = true;
             match msg {
                 DecodeMessage::Decoded { frame_index, frame } => {
+                    if self.requested_decode_frame == Some(frame_index) {
+                        self.requested_decode_frame = None;
+                    }
+                    if self.failed_decode_frame == Some(frame_index) {
+                        self.failed_decode_frame = None;
+                    }
                     self.remember_frame(frame_index, frame.clone());
                     if let Some(state) = &mut self.state {
-                        if frame_index == state.current_frame {
+                        if should_display_decoded_frame(
+                            frame_index,
+                            state.current_frame,
+                            self.texture_frame,
+                        ) {
                             let size = [frame.width() as usize, frame.height() as usize];
                             let image = egui::ColorImage::from_rgb(size, frame.rgb());
                             let handle = ctx.load_texture(
@@ -232,7 +256,9 @@ impl TrackerApp {
                             );
                             self.texture = Some(handle);
                             self.texture_frame = Some(frame_index);
-                            state.clear_status();
+                            if frame_index == state.current_frame {
+                                state.clear_status();
+                            }
                         }
                         if let Some((pending_frame, position)) = self.pending_seed_suggestion {
                             if pending_frame == frame_index {
@@ -251,9 +277,13 @@ impl TrackerApp {
                     frame_index,
                     message,
                 } => {
+                    if self.requested_decode_frame == Some(frame_index) {
+                        self.requested_decode_frame = None;
+                    }
                     tracing::error!(frame = frame_index, error = %message, "failed to decode frame");
                     if let Some(state) = &mut self.state {
                         if frame_index == state.current_frame {
+                            self.failed_decode_frame = Some(frame_index);
                             state.set_status(format!(
                                 "failed to decode frame {frame_index}: {message}"
                             ));
@@ -383,20 +413,31 @@ impl TrackerApp {
         let Some(state) = &mut self.state else {
             return;
         };
-        if self.texture_frame == Some(state.current_frame) {
+        let target = state.current_frame;
+        if self.texture_frame == Some(target) {
+            self.requested_decode_frame = None;
+            self.failed_decode_frame = None;
             return;
         }
-        if let Some(frame) = self.frames.get(&state.current_frame).cloned() {
+        if self.failed_decode_frame == Some(target) {
+            return;
+        }
+        self.failed_decode_frame = None;
+        if let Some(frame) = self.frames.get(&target).cloned() {
             let size = [frame.width() as usize, frame.height() as usize];
             let image = egui::ColorImage::from_rgb(size, frame.rgb());
             let handle = ctx.load_texture("current-frame", image, egui::TextureOptions::LINEAR);
             self.texture = Some(handle);
-            self.texture_frame = Some(state.current_frame);
+            self.texture_frame = Some(target);
+            self.requested_decode_frame = None;
             state.clear_status();
             return;
         }
-        if let Some(decode) = &self.decode {
-            decode.want(state.current_frame);
+        if self.requested_decode_frame != Some(target) {
+            if let Some(decode) = &self.decode {
+                decode.want(target);
+                self.requested_decode_frame = Some(target);
+            }
         }
     }
 
@@ -485,13 +526,17 @@ impl eframe::App for TrackerApp {
                 ctx.request_repaint();
             }
             if state.rep_clip().is_some() {
-                if state.advance_rep_clip(self.texture_frame) {
+                if self.failed_decode_frame == Some(state.current_frame) {
+                    // Stop the clip loop on a failed frame rather than spinning
+                    // `request_repaint()` indefinitely.
+                    state.scrub_frame(state.current_frame as i64);
+                } else if state.advance_rep_clip(self.texture_frame) {
                     let (num, den) = (state.metadata.fps_num.max(1), state.metadata.fps_den.max(1));
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(
                         den as f64 / num as f64,
                     ));
                 } else {
-                    ctx.request_repaint();
+                    ctx.request_repaint_after(Duration::from_millis(16));
                 }
             }
         }
@@ -502,10 +547,8 @@ impl eframe::App for TrackerApp {
             ctx.request_repaint();
         }
         self.request_current_frame(ctx);
-        if let Some(state) = &self.state {
-            if self.texture_frame != Some(state.current_frame) {
-                ctx.request_repaint();
-            }
+        if self.requested_decode_frame.is_some() || self.pending_seed_suggestion.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
         handle_shortcuts(
             ctx,
@@ -552,22 +595,39 @@ fn handle_shortcuts(
         )
     });
     let step: i64 = if shift { 10 } else { 1 };
-    if left {
-        state.set_frame(state.current_frame as i64 - step);
-    }
-    if right {
-        state.set_frame(state.current_frame as i64 + step);
+    if state.can_scrub() {
+        if left {
+            state.scrub_frame(state.current_frame as i64 - step);
+        }
+        if right {
+            state.scrub_frame(state.current_frame as i64 + step);
+        }
     }
     if space_released {
         if *space_pan_used {
             *space_pan_used = false;
-        } else if state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
+        } else if state.can_scrub() && state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
             let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
             state.toggle_rep_clip(target);
         }
     }
     if reset_zoom {
         viewport.reset();
+    }
+}
+
+/// Whether a decoded frame reply should replace the currently displayed video
+/// texture. Always accepts exact matches or the very first frame; otherwise
+/// accepts any reply closer to `target` than the currently displayed frame so
+/// live tracking and fast scrubbing stream updated frames instead of freezing
+/// on the starting frame while `decode_worker` lags behind.
+fn should_display_decoded_frame(decoded: u64, target: u64, displayed: Option<u64>) -> bool {
+    if decoded == target {
+        return true;
+    }
+    match displayed {
+        None => true,
+        Some(cur) => decoded.abs_diff(target) < cur.abs_diff(target),
     }
 }
 
@@ -614,5 +674,451 @@ fn app_icon() -> egui::IconData {
                 height: 1,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffprobe::VideoMetadata;
+    use crate::tracking::{TrackingMessage, TrackingRunState};
+
+    fn make_app_with_video(ctx: &egui::Context, path: &str, w: u32, h: u32) -> TrackerApp {
+        let mut app = TrackerApp::empty();
+        let meta = VideoMetadata {
+            width: w,
+            height: h,
+            fps_num: 30,
+            fps_den: 1,
+            frame_count: Some(300),
+            rotation: None,
+        };
+        let mut state = AppState::new(PathBuf::from(path), meta);
+        state.note_video_opened(&PathBuf::from(path), &meta);
+        app.state = Some(state);
+        let img = egui::ColorImage::new([w as usize, h as usize], egui::Color32::DARK_GRAY);
+        app.texture = Some(ctx.load_texture("current-frame", img, egui::TextureOptions::LINEAR));
+        app.texture_frame = Some(0);
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.thumbnails = Some(thumbnail_worker::ThumbnailHandle {
+            frame_indices: (0..20).map(|i| i * 15).collect(),
+            messages: rx,
+        });
+        app.thumbnail_textures = vec![None; 20];
+        app
+    }
+
+    fn raw_input(w: f32, h: f32) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, h),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn run_shell_frame(
+        ctx: &egui::Context,
+        app: &mut TrackerApp,
+        screen: [f32; 2],
+    ) -> (egui::Rect, egui::Rect) {
+        let raw = raw_input(screen[0], screen[1]);
+        let mut before_side = egui::Rect::NOTHING;
+        let mut central = egui::Rect::NOTHING;
+        let _ = ctx.run(raw, |ctx| {
+            palette::apply_chrome(ctx, true);
+            toolbar::show(ctx, app);
+            banner::show(ctx, app.state.as_ref());
+            bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
+            bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
+            thumbnail_panel::show(ctx, app);
+            before_side = ctx.available_rect();
+            side_panel::show(ctx, app.state.as_mut());
+            central = ctx.available_rect();
+            video_panel::show(app, ctx);
+        });
+        (before_side, central)
+    }
+
+    fn multi_rep_bar_path(reps: u64) -> tracker_core::BarPath {
+        let tb = tracker_core::Timebase::new(30, 1).unwrap();
+        let mut samples = Vec::new();
+        let mut frame = 180u64;
+        for rep in 0..reps {
+            let speed = (12.0 - rep as f64 * 1.5).max(3.0);
+            for i in 0..=10u64 {
+                samples.push(tracker_core::Sample {
+                    frame_index: frame,
+                    position: tracker_core::Point::new(200.0, i as f64 * speed),
+                    source: tracker_core::Source::Tracked,
+                    confidence: None,
+                });
+                frame += 1;
+            }
+            for i in 11..=20u64 {
+                samples.push(tracker_core::Sample {
+                    frame_index: frame,
+                    position: tracker_core::Point::new(200.0, (20 - i) as f64 * speed),
+                    source: tracker_core::Source::Tracked,
+                    confidence: None,
+                });
+                frame += 1;
+            }
+            for _ in 0..10u64 {
+                samples.push(tracker_core::Sample {
+                    frame_index: frame,
+                    position: tracker_core::Point::new(200.0, 0.0),
+                    source: tracker_core::Source::Tracked,
+                    confidence: None,
+                });
+                frame += 1;
+            }
+        }
+        tracker_core::BarPath::new(&samples, &[], tb, 0)
+    }
+
+    #[test]
+    fn side_panel_stays_stable_and_never_collapses_video_across_all_modes() {
+        let long_path =
+            "/Users/amcavalcante/Videos/2026-12-08-squat-working-set-140kg-camera-side-profile.mp4";
+        for screen in [[900.0, 600.0], [1280.0, 820.0], [1920.0, 1080.0]] {
+            let ctx = egui::Context::default();
+            let mut app = make_app_with_video(&ctx, long_path, 576, 1024);
+
+            // Idle
+            for _ in 0..10 {
+                let (before, central) = run_shell_frame(&ctx, &mut app, screen);
+                let side_w = before.width() - central.width();
+                assert!(
+                    side_w <= 462.0,
+                    "idle side_w ballooned to {side_w} on {screen:?}"
+                );
+                assert!(
+                    central.width() >= screen[0] * 0.45,
+                    "idle video collapsed to {} on {screen:?}",
+                    central.width()
+                );
+            }
+
+            // Live tracking
+            {
+                let st = app.state.as_mut().unwrap();
+                st.toggle_placing_seed();
+                st.place_seed(tracker_core::Point::new(200.0, 300.0));
+                st.set_display_mode(DisplayMode::Live);
+                st.tracking_run = TrackingRunState::started();
+                for i in 0..=10u64 {
+                    st.tracking_run.apply(TrackingMessage::Progress {
+                        video_frame_index: i,
+                        position: tracker_core::Point::new(200.0, i as f64 * 12.0),
+                        source: tracker_core::Source::Tracked,
+                        state: tracker_core::SessionState::Tracking,
+                    });
+                }
+                for i in 11..=26u64 {
+                    st.tracking_run.apply(TrackingMessage::Progress {
+                        video_frame_index: i,
+                        position: tracker_core::Point::new(200.0, (26 - i) as f64 * 12.0),
+                        source: tracker_core::Source::Tracked,
+                        state: tracker_core::SessionState::Tracking,
+                    });
+                }
+            }
+            for _ in 0..15 {
+                let (before, central) = run_shell_frame(&ctx, &mut app, screen);
+                let side_w = before.width() - central.width();
+                assert!(
+                    side_w <= 462.0,
+                    "live side_w ballooned to {side_w} on {screen:?}"
+                );
+                assert!(
+                    central.width() >= screen[0] * 0.45,
+                    "live video collapsed to {} on {screen:?}",
+                    central.width()
+                );
+            }
+
+            // Results with 5 reps + stop-set banner
+            {
+                let st = app.state.as_mut().unwrap();
+                st.set_display_mode(DisplayMode::Results);
+                let bp = multi_rep_bar_path(5);
+                st.bar_path = Some(bp.clone());
+                st.results = Some(state::SessionResults::build(bp, None, 0));
+            }
+            for _ in 0..10 {
+                let (before, central) = run_shell_frame(&ctx, &mut app, screen);
+                let side_w = before.width() - central.width();
+                assert!(
+                    side_w <= 462.0,
+                    "results side_w ballooned to {side_w} on {screen:?}"
+                );
+                assert!(
+                    central.width() >= screen[0] * 0.45,
+                    "results video collapsed to {} on {screen:?}",
+                    central.width()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toolbar_never_overlaps_live_results_pill_at_min_window_width() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "squat.mp4", 576, 1024);
+        let st = app.state.as_mut().unwrap();
+        st.toggle_placing_seed();
+        st.place_seed(tracker_core::Point::new(200.0, 300.0));
+        st.toggle_calibrating();
+        let tb = tracker_core::Timebase::new(30, 1).unwrap();
+        st.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
+
+        let raw = raw_input(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]);
+        let out = ctx.run(raw, |ctx| {
+            palette::apply_chrome(ctx, true);
+            toolbar::show(ctx, &mut app);
+        });
+        let mut new_session_right = 0.0f32;
+        let mut live_left = f32::INFINITY;
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                let r = s.shape.visual_bounding_rect();
+                if t.galley.text() == "New session" {
+                    new_session_right = r.right();
+                } else if t.galley.text() == "Live" {
+                    live_left = r.left();
+                }
+            }
+        }
+        assert!(new_session_right > 0.0 && live_left.is_finite());
+        assert!(
+            new_session_right + 4.0 < live_left,
+            "New session (right={new_session_right}) overlapped Live pill (left={live_left})"
+        );
+
+        // Also check NeedsReseed toolbar (Resume + Continue + Finish + Discard) at 900px.
+        let mut app2 = make_app_with_video(&ctx, "squat.mp4", 576, 1024);
+        {
+            let st2 = app2.state.as_mut().unwrap();
+            st2.toggle_placing_seed();
+            st2.place_seed(tracker_core::Point::new(200.0, 300.0));
+            st2.start_tracking();
+            st2.tracking_run.apply(TrackingMessage::Progress {
+                video_frame_index: 5,
+                position: tracker_core::Point::new(200.0, 300.0),
+                source: tracker_core::Source::Tracked,
+                state: tracker_core::SessionState::Tracking,
+            });
+            st2.tracking_run.apply(TrackingMessage::Progress {
+                video_frame_index: 12,
+                position: tracker_core::Point::new(200.0, 300.0),
+                source: tracker_core::Source::Interpolated,
+                state: tracker_core::SessionState::NeedsReseed,
+            });
+        }
+        let out2 = ctx.run(raw_input(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]), |ctx| {
+            palette::apply_chrome(ctx, true);
+            toolbar::show(ctx, &mut app2);
+        });
+        let mut discard_right = 0.0f32;
+        let mut live_left2 = f32::INFINITY;
+        for s in &out2.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                let r = s.shape.visual_bounding_rect();
+                if t.galley.text() == "Discard" {
+                    discard_right = r.right();
+                } else if t.galley.text() == "Live" {
+                    live_left2 = r.left();
+                }
+            }
+        }
+        assert!(discard_right > 0.0 && live_left2.is_finite());
+        assert!(
+            discard_right + 4.0 < live_left2,
+            "NeedsReseed Discard (right={discard_right}) overlapped Live pill (left={live_left2})"
+        );
+    }
+
+    #[test]
+    fn status_bar_never_overflows_window_width() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(
+            &ctx,
+            "/Users/amcavalcante/Videos/2026-12-08-squat-working-set-140kg-camera-side-profile.mp4",
+            576,
+            1024,
+        );
+        let st = app.state.as_mut().unwrap();
+        st.toggle_placing_seed();
+        st.place_seed(tracker_core::Point::new(200.0, 300.0));
+        st.tracking_run = TrackingRunState::started();
+        st.tracking_run.apply(TrackingMessage::Progress {
+            video_frame_index: 120,
+            position: tracker_core::Point::new(200.0, 300.0),
+            source: tracker_core::Source::Interpolated,
+            state: tracker_core::SessionState::NeedsReseed,
+        });
+        st.set_status("failed to decode frame 120: ffmpeg exited with code 1");
+
+        for w in [900.0f32, 1280.0] {
+            let raw = raw_input(w, 600.0);
+            let out = ctx.run(raw, |ctx| {
+                palette::apply_chrome(ctx, true);
+                bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
+            });
+            let max_x = out
+                .shapes
+                .iter()
+                .map(|s| s.shape.visual_bounding_rect().right())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_x <= w + 2.0,
+                "status_bar overflowed screen_w={w}: max_x={max_x}"
+            );
+        }
+    }
+
+    #[test]
+    fn rep_table_time_column_never_overlaps_play_button() {
+        for panel_w in [320.0f32, 340.0, 460.0] {
+            let ctx = egui::Context::default();
+            let mut app = make_app_with_video(&ctx, "squat.mp4", 576, 1024);
+            let st = app.state.as_mut().unwrap();
+            let bp = multi_rep_bar_path(2);
+            st.bar_path = Some(bp.clone());
+            st.results = Some(state::SessionResults::build(bp, None, 0));
+
+            let raw = raw_input(1280.0, 820.0);
+            let out = ctx.run(raw, |ctx| {
+                palette::apply_chrome(ctx, true);
+                egui::SidePanel::right("rep_test")
+                    .exact_width(panel_w)
+                    .frame(egui::Frame::default().inner_margin(egui::Margin::same(14.0)))
+                    .show(ctx, |ui| {
+                        side_panel::section_card(ui, |ui| {
+                            results::rep_table(ui, app.state.as_mut().unwrap());
+                        });
+                    });
+            });
+            let mut play_left = f32::INFINITY;
+            let mut time_right = 0.0f32;
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let r = s.shape.visual_bounding_rect();
+                    if t.galley.text() == "▶" {
+                        // Play button rect extends ~9px left of the centered glyph.
+                        play_left = play_left.min(r.left() - 9.0);
+                    } else if t.galley.text().contains('–') {
+                        time_right = time_right.max(r.right());
+                    }
+                }
+            }
+            assert!(play_left.is_finite());
+            if time_right > 0.0 {
+                assert!(
+                    time_right + 2.0 < play_left,
+                    "panel_w={panel_w}: TIME text right ({time_right}) overlapped play button ({play_left})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scrub_bar_expands_across_wide_window() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "squat.mp4", 576, 1024);
+        let raw = raw_input(1280.0, 820.0);
+        let out = ctx.run(raw, |ctx| {
+            palette::apply_chrome(ctx, true);
+            bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
+        });
+        let max_text_x = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(_) => Some(s.shape.visual_bounding_rect().right()),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_text_x >= 1150.0,
+            "scrub bar should stretch across 1280px window, ended at {max_text_x}"
+        );
+    }
+
+    #[test]
+    fn should_display_decoded_frame_streams_progressively_without_regressing() {
+        assert!(should_display_decoded_frame(10, 10, Some(9)));
+        assert!(should_display_decoded_frame(5, 20, None));
+        assert!(
+            should_display_decoded_frame(15, 30, Some(0)),
+            "closer frame during live tracking should display immediately"
+        );
+        assert!(
+            !should_display_decoded_frame(5, 30, Some(15)),
+            "older stale frame farther from target must not overwrite newer frame"
+        );
+        assert!(
+            should_display_decoded_frame(12, 10, Some(25)),
+            "backward scrub should also display closer frames progressively"
+        );
+    }
+
+    #[test]
+    fn decode_error_does_not_re_request_failed_frame_until_frame_changes() {
+        struct CountingFailDecoder {
+            calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl crate::frame_cache::FrameDecoder for CountingFailDecoder {
+            type Frame = tracker_core::Frame;
+            type Error = &'static str;
+            fn decode_frame(&mut self, _index: u64) -> Result<Self::Frame, Self::Error> {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err("synthetic decode failure")
+            }
+        }
+
+        let ctx = egui::Context::default();
+        let mut app = TrackerApp::empty();
+        let meta = VideoMetadata {
+            width: 4,
+            height: 4,
+            fps_num: 30,
+            fps_den: 1,
+            frame_count: Some(10),
+            rotation: None,
+        };
+        app.state = Some(AppState::new(PathBuf::from("x.mp4"), meta));
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        app.decode = Some(decode_worker::spawn_decode_worker(
+            CountingFailDecoder {
+                calls: calls.clone(),
+            },
+            4,
+        ));
+
+        // Request frame 0 across multiple UI frames; should only dispatch once.
+        for _ in 0..5 {
+            app.request_current_frame(&ctx);
+        }
+        // Wait briefly for the worker's error reply to arrive.
+        for _ in 0..50 {
+            if app.poll_decode(&ctx) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.failed_decode_frame, Some(0));
+        // Subsequent frames must NOT retry the failed frame.
+        for _ in 0..5 {
+            app.request_current_frame(&ctx);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "failed frame must not trigger an infinite retry loop"
+        );
     }
 }

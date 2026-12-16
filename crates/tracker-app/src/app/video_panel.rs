@@ -41,11 +41,26 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             }
             let Some(texture) = app.texture.clone() else {
+                let failed = app
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| app.failed_decode_frame == Some(s.current_frame));
+                let msg = if failed {
+                    app.state
+                        .as_ref()
+                        .map(|s| s.status())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Failed to decode frame")
+                } else {
+                    "Decoding first frame…"
+                };
+                let color = if failed {
+                    palette::status_color(dark_mode, StatusKind::Error)
+                } else {
+                    ui.visuals().weak_text_color()
+                };
                 ui.centered_and_justified(|ui| {
-                    ui.label(
-                        egui::RichText::new("Decoding first frame…")
-                            .color(ui.visuals().weak_text_color()),
-                    );
+                    ui.label(egui::RichText::new(msg).color(color));
                 });
                 if hovering_files {
                     paint_drop_overlay(ui.painter(), ui.max_rect(), &chrome);
@@ -53,10 +68,10 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             };
 
-            let decoding_current = app
-                .state
-                .as_ref()
-                .is_some_and(|state| app.texture_frame != Some(state.current_frame));
+            let decoding_current = app.state.as_ref().is_some_and(|state| {
+                app.texture_frame != Some(state.current_frame)
+                    && app.failed_decode_frame != Some(state.current_frame)
+            });
             let tex_size = texture.size_vec2();
             let canvas_rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(canvas_rect, egui::Sense::click_and_drag());
@@ -74,11 +89,16 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             app.viewport.clamp_pan(canvas_rect, tex_size);
 
             // Handle zoom (trackpad pinch or Cmd/Ctrl+scroll) and pan (U3.1).
-            let mode = app
-                .state
-                .as_ref()
-                .map(|s| s.mode())
-                .unwrap_or(Mode::ViewOnly);
+            // While tracking is actively running (outside a NeedsReseed pause),
+            // suppress seed/calibration interaction so hovering/clicking/scrolling
+            // cannot overwrite the seed or mutate locked tuning mid-run.
+            let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_edit_seed());
+            let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
+            let mode = match app.state.as_ref().map(|s| s.mode()) {
+                Some(Mode::PlacingSeed) if can_edit_seed => Mode::PlacingSeed,
+                Some(m @ Mode::Calibrating { .. }) if can_edit_cal => m,
+                _ => Mode::ViewOnly,
+            };
             let space_held = !ctx.wants_keyboard_input()
                 && ctx.input(|i| i.key_down(egui::Key::Space) && !i.modifiers.any());
             if response.hovered() {
@@ -155,36 +175,50 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             let Some(state) = &mut app.state else {
                 return;
             };
-            let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
+            let calibrating = can_edit_cal && matches!(state.mode(), Mode::Calibrating { .. });
+            let placing_seed = can_edit_seed && state.mode() == Mode::PlacingSeed;
+            let zoom_chip_rect = app.viewport.is_zoomed().then(|| {
+                let chip_size = egui::vec2(126.0, 24.0);
+                egui::Rect::from_min_size(
+                    egui::pos2(
+                        canvas_rect.right() - chip_size.x - 10.0,
+                        canvas_rect.bottom() - chip_size.y - 10.0,
+                    ),
+                    chip_size,
+                )
+            });
 
             if response.clicked() {
                 if let Some(click_pos) = response.interact_pointer_pos() {
-                    if let Some(image_px) = app.viewport.screen_to_image_px(
-                        click_pos,
-                        canvas_rect,
-                        state.metadata.display_width(),
-                        state.metadata.display_height(),
-                    ) {
-                        if state.mode() == Mode::PlacingSeed {
-                            state.place_seed(image_px);
-                            if let Some(seed) = state.seed {
-                                if let Some(frame) = app.frames.get(&seed.frame_index) {
-                                    let kind = tracker_core::suggest_tracker(
-                                        frame,
-                                        seed.position,
-                                        tracker_core::TrackerSuggestionConfig::default(),
-                                    );
-                                    state.note_seed_suggestion(kind);
-                                } else {
-                                    app.pending_seed_suggestion =
-                                        Some((seed.frame_index, seed.position));
-                                    if let Some(decode) = &app.decode {
-                                        decode.want(seed.frame_index);
+                    let hit_zoom_chip = zoom_chip_rect.is_some_and(|r| r.contains(click_pos));
+                    if !hit_zoom_chip {
+                        if let Some(image_px) = app.viewport.screen_to_image_px(
+                            click_pos,
+                            canvas_rect,
+                            state.metadata.display_width(),
+                            state.metadata.display_height(),
+                        ) {
+                            if placing_seed {
+                                state.place_seed(image_px);
+                                if let Some(seed) = state.seed {
+                                    if let Some(frame) = app.frames.get(&seed.frame_index) {
+                                        let kind = tracker_core::suggest_tracker(
+                                            frame,
+                                            seed.position,
+                                            tracker_core::TrackerSuggestionConfig::default(),
+                                        );
+                                        state.note_seed_suggestion(kind);
+                                    } else {
+                                        app.pending_seed_suggestion =
+                                            Some((seed.frame_index, seed.position));
+                                        if let Some(decode) = &app.decode {
+                                            decode.want(seed.frame_index);
+                                        }
                                     }
                                 }
+                            } else if calibrating {
+                                state.place_calibration_point(image_px);
                             }
-                        } else if calibrating {
-                            state.place_calibration_point(image_px);
                         }
                     }
                 }
@@ -194,7 +228,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             let accent = chrome.accent;
 
             // Hover preview (patch box + precision loupe in Seed/Calibrate modes).
-            if matches!(state.mode(), Mode::PlacingSeed | Mode::Calibrating { .. }) {
+            if placing_seed || calibrating {
                 if let Some(hover_pos) = response.hover_pos() {
                     if let Some(image_px) = app.viewport.screen_to_image_px(
                         hover_pos,
@@ -202,7 +236,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         state.metadata.display_width(),
                         state.metadata.display_height(),
                     ) {
-                        if state.mode() == Mode::PlacingSeed {
+                        if placing_seed {
                             draw_patch_region(
                                 &painter,
                                 image_rect,
@@ -211,7 +245,14 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 patch_radius,
                                 accent,
                             );
-                            draw_patch_hint(&painter, image_rect, tex_size, image_px, patch_radius);
+                            draw_patch_hint(
+                                &painter,
+                                canvas_rect,
+                                image_rect,
+                                tex_size,
+                                image_px,
+                                patch_radius,
+                            );
                         }
                         paint_precision_loupe(
                             &painter,
@@ -236,9 +277,10 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         patch_radius,
                         accent,
                     );
-                    if state.mode() == Mode::PlacingSeed {
+                    if placing_seed {
                         draw_patch_hint(
                             &painter,
+                            canvas_rect,
                             image_rect,
                             tex_size,
                             seed.position,
@@ -279,17 +321,21 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             }
 
             // Live tracking crosshair (frozen & gray when searching/lost, 10.2).
-            if let (Some(idx), Some(pos)) = (
-                state.tracking_run.last_frame_index,
-                state.tracking_run.last_tracked_position,
-            ) {
-                if idx == state.current_frame {
-                    let color = if state.tracking_run.is_searching() {
-                        egui::Color32::from_rgb(150, 150, 150)
-                    } else {
-                        egui::Color32::from_rgb(60, 255, 120)
-                    };
-                    draw_crosshair(&painter, image_rect, tex_size, pos, color);
+            // Only shown before final Review results exist so it never doubles
+            // up on top of the Review crosshair on the final frame.
+            if state.results.is_none() {
+                if let (Some(idx), Some(pos)) = (
+                    state.tracking_run.last_frame_index,
+                    state.tracking_run.last_tracked_position,
+                ) {
+                    if idx == state.current_frame {
+                        let color = if state.tracking_run.is_searching() {
+                            egui::Color32::from_rgb(150, 150, 150)
+                        } else {
+                            egui::Color32::from_rgb(60, 255, 120)
+                        };
+                        draw_crosshair(&painter, image_rect, tex_size, pos, color);
+                    }
                 }
             }
 
@@ -361,15 +407,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             }
 
             // Zoom reset chip bottom-right when zoomed (U3.1).
-            if app.viewport.is_zoomed() {
-                let chip_size = egui::vec2(126.0, 24.0);
-                let chip_rect = egui::Rect::from_min_size(
-                    egui::pos2(
-                        canvas_rect.right() - chip_size.x - 10.0,
-                        canvas_rect.bottom() - chip_size.y - 10.0,
-                    ),
-                    chip_size,
-                );
+            if let Some(chip_rect) = zoom_chip_rect {
                 let label = format!("{:.1}× · Reset (0)", app.viewport.zoom);
                 if ui
                     .put(
@@ -445,6 +483,10 @@ fn paint_precision_loupe(
     if min.y < canvas_rect.top() + 8.0 {
         min.y = cursor.y + 22.0;
     }
+    let max_x = (canvas_rect.right() - loupe_size - 8.0).max(canvas_rect.left() + 8.0);
+    let max_y = (canvas_rect.bottom() - loupe_size - 8.0).max(canvas_rect.top() + 8.0);
+    min.x = min.x.clamp(canvas_rect.left() + 8.0, max_x);
+    min.y = min.y.clamp(canvas_rect.top() + 8.0, max_y);
     let loupe_rect = egui::Rect::from_min_size(min, egui::Vec2::splat(loupe_size));
 
     let sample_half_px = 16.0_f32; // 32x32 image px magnified into 96x96 -> 3×
@@ -558,6 +600,7 @@ fn draw_patch_region(
 
 fn draw_patch_hint(
     painter: &egui::Painter,
+    canvas_rect: egui::Rect,
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
     center_px: tracker_core::Point,
@@ -569,10 +612,34 @@ fn draw_patch_hint(
     let scale_x = image_rect.width() / image_native_size.x.max(1.0);
     let side = 2 * radius + 1;
     let text = format!("patch {side}\u{d7}{side} px \u{2014} scroll to resize");
-    let anchor = egui::pos2(center.x + (radius as f32 + 0.5) * scale_x + 8.0, center.y);
     let galley =
         painter.layout_no_wrap(text, egui::FontId::proportional(12.0), egui::Color32::WHITE);
-    let text_rect = egui::Align2::LEFT_CENTER.anchor_size(anchor, galley.size());
+    let half_w = (radius as f32 + 0.5) * scale_x;
+    let right_x = center.x + half_w + 8.0;
+    let (anchor, align) = if right_x + galley.size().x + 6.0 <= canvas_rect.right() {
+        (egui::pos2(right_x, center.y), egui::Align2::LEFT_CENTER)
+    } else {
+        (
+            egui::pos2(
+                (center.x - half_w - 8.0).max(canvas_rect.left() + 6.0),
+                center.y,
+            ),
+            egui::Align2::RIGHT_CENTER,
+        )
+    };
+    let mut text_rect = align.anchor_size(anchor, galley.size());
+    if text_rect.left() < canvas_rect.left() + 6.0 {
+        text_rect =
+            text_rect.translate(egui::vec2(canvas_rect.left() + 6.0 - text_rect.left(), 0.0));
+    }
+    if text_rect.top() < canvas_rect.top() + 6.0 {
+        text_rect = text_rect.translate(egui::vec2(0.0, canvas_rect.top() + 6.0 - text_rect.top()));
+    } else if text_rect.bottom() > canvas_rect.bottom() - 6.0 {
+        text_rect = text_rect.translate(egui::vec2(
+            0.0,
+            canvas_rect.bottom() - 6.0 - text_rect.bottom(),
+        ));
+    }
     painter.rect_filled(
         text_rect.expand(3.0),
         3.0,
