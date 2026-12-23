@@ -259,8 +259,9 @@ job at a time is therefore a rule kept at run time:
 - An export cannot be cancelled. Opening another video drops its handle, and it
   writes its files to the end, unreported. The new session starts idle, so
   reopening the same video meanwhile can run a second export to the same
-  paths: each is written to its own temporary file and renamed, so the files
-  stay whole, but whichever finishes last wins.
+  paths, and whichever finishes last wins. The MP4s stay whole, because each is
+  written to its own temporary file and renamed. The CSV, JSON and both reps
+  files are written in place and have no such protection.
 
 `TrackingRunState` (the tracking reducer's accumulated
 state — last frame, error, gap count) deliberately stays a top-level
