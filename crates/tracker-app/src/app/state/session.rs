@@ -232,27 +232,39 @@ mod tests {
 
     #[test]
     fn starts_at_frame_zero() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn next_frame_advances_by_one() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.next_frame();
         assert_eq!(state.current_frame, 1);
     }
 
     #[test]
     fn prev_frame_at_zero_stays_at_zero() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.prev_frame();
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn next_frame_at_last_index_stays_put() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.set_frame(9);
         state.next_frame();
         assert_eq!(state.current_frame, 9);
@@ -260,7 +272,10 @@ mod tests {
 
     #[test]
     fn set_frame_clamps_out_of_range_requests() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.set_frame(1000);
         assert_eq!(state.current_frame, 9);
         state.set_frame(-5);
@@ -269,14 +284,17 @@ mod tests {
 
     #[test]
     fn missing_frame_count_treated_as_single_frame_video() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(None));
+        let mut state = AppState::new(PathBuf::from("/nonexistent-tracker-test/x.mp4"), meta(None));
         state.next_frame();
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn toggle_placing_seed_switches_modes() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.mode, Mode::ViewOnly);
         state.toggle_placing_seed();
         assert_eq!(state.mode, Mode::PlacingSeed);
@@ -286,14 +304,20 @@ mod tests {
 
     #[test]
     fn place_seed_is_ignored_outside_placing_mode() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.place_seed(tracker_core::Point::new(1.0, 2.0));
         assert!(state.seed.is_none());
     }
 
     #[test]
     fn place_seed_records_position_and_current_frame() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.set_frame(3);
         state.place_seed(tracker_core::Point::new(12.5, 7.0));
@@ -304,7 +328,10 @@ mod tests {
 
     #[test]
     fn toggle_calibrating_switches_modes_and_seeds_default_length() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         match state.mode {
             Mode::Calibrating {
@@ -322,7 +349,10 @@ mod tests {
 
     #[test]
     fn two_clicks_resolve_calibration_with_default_length() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         assert!(state.calibration.is_none());
@@ -333,7 +363,10 @@ mod tests {
 
     #[test]
     fn third_click_restarts_the_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(200.0, 0.0));
@@ -350,7 +383,10 @@ mod tests {
 
     #[test]
     fn coincident_calibration_points_surface_error_and_restart_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
@@ -364,7 +400,10 @@ mod tests {
 
     #[test]
     fn calibration_clicks_are_ignored_outside_calibrating_mode() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         assert_eq!(state.mode, Mode::ViewOnly);
         assert!(state.calibration.is_none());
@@ -372,7 +411,10 @@ mod tests {
 
     #[test]
     fn set_calibration_length_updates_pending_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.set_calibration_length(1.0);
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
@@ -383,7 +425,10 @@ mod tests {
 
     #[test]
     fn place_seed_pushes_an_info_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 2.0));
         assert_eq!(state.events.len(), 1);
@@ -394,7 +439,10 @@ mod tests {
 
     #[test]
     fn calibration_failure_pushes_an_error_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(5.0, 5.0));
         state.place_calibration_point(tracker_core::Point::new(5.0, 5.0));

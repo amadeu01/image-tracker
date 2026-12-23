@@ -1089,7 +1089,10 @@ mod tests {
             frame_count: Some(10),
             rotation: None,
         };
-        app.state = Some(AppState::new(PathBuf::from("x.mp4"), meta));
+        app.state = Some(AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta,
+        ));
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         app.decode = Some(decode_worker::spawn_decode_worker(
             CountingFailDecoder {

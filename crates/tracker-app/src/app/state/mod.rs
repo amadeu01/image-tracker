@@ -733,7 +733,10 @@ mod tests {
 
     #[test]
     fn status_line_reports_calibration_px_per_meter() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(200.0, 0.0));
@@ -743,7 +746,10 @@ mod tests {
 
     #[test]
     fn status_line_reflects_mode_and_seed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(state.status_line().contains("view"));
         assert!(state.status_line().contains("seed: none"));
 
@@ -757,13 +763,19 @@ mod tests {
 
     #[test]
     fn current_step_starts_at_place_seed() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.current_step(), WorkflowStep::PlaceSeed);
     }
 
     #[test]
     fn current_step_is_calibrate_once_seed_placed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         assert_eq!(state.current_step(), WorkflowStep::Calibrate);
@@ -771,14 +783,20 @@ mod tests {
 
     #[test]
     fn current_step_is_track_while_tracking_run_state_is_running() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.tracking_run = TrackingRunState::started();
         assert_eq!(state.current_step(), WorkflowStep::Track);
     }
 
     #[test]
     fn current_step_is_review_once_bar_path_present() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
         state.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
         assert_eq!(state.current_step(), WorkflowStep::Review);
@@ -786,7 +804,10 @@ mod tests {
 
     #[test]
     fn event_ring_buffer_caps_at_max_events() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         for i in 0..(MAX_EVENTS + 5) {
             state.place_seed(tracker_core::Point::new(i as f64, 0.0));
@@ -815,7 +836,10 @@ mod tests {
         assert_eq!(state.display_mode(), DisplayMode::Results);
         assert_eq!(state.current_step(), WorkflowStep::PlaceSeed);
         // Same video: `video_path`/`metadata` untouched (no app restart).
-        assert_eq!(state.video_path, PathBuf::from("x.mp4"));
+        assert_eq!(
+            state.video_path,
+            PathBuf::from("/nonexistent-tracker-test/x.mp4")
+        );
         // Events were cleared, but the "new session started" event itself
         // was pushed after clearing, so exactly one remains.
         assert_eq!(state.events.len(), 1);
@@ -824,7 +848,10 @@ mod tests {
 
     #[test]
     fn new_session_is_unavailable_outside_review() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_start_new_session());
         state.start_new_session();
         assert!(state.events.is_empty());
@@ -851,7 +878,10 @@ mod tests {
 
     #[test]
     fn retrack_is_unavailable_without_a_seed_or_outside_review() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_retrack());
         state.retrack();
         assert!(!state.is_tracking());
@@ -861,7 +891,10 @@ mod tests {
 
     #[test]
     fn note_video_opened_pushes_an_info_event_naming_the_file() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.note_video_opened(std::path::Path::new("/tmp/new-video.mp4"), &meta(Some(10)));
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Info);
@@ -873,7 +906,10 @@ mod tests {
 
     #[test]
     fn note_error_pushes_an_error_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.note_error("failed to open foo.mp4: not a video file");
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Error);
@@ -907,14 +943,20 @@ mod tests {
 
     #[test]
     fn banner_text_prompts_for_seed_before_one_is_placed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         assert!(state.banner_text().contains("Click the barbell"));
     }
 
     #[test]
     fn banner_text_shows_calibration_progress_across_both_clicks() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         let before = state.banner_text();
         assert!(before.contains("0 of 2 points placed"));
@@ -932,7 +974,10 @@ mod tests {
 
     #[test]
     fn banner_text_shows_tracking_progress_with_frame_and_total() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(120)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(120)),
+        );
         state.tracking_run = TrackingRunState::started();
         state
             .tracking_run
@@ -961,13 +1006,19 @@ mod tests {
 
     #[test]
     fn phase_is_idle_before_a_run_starts() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.phase(), Phase::Idle);
     }
 
     #[test]
     fn phase_is_tracking_path_with_frame_and_total_while_a_run_is_active() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(50)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(50)),
+        );
         state.tracking_run = TrackingRunState::started();
         state
             .tracking_run
@@ -994,7 +1045,10 @@ mod tests {
 
     #[test]
     fn phase_is_computing_metrics_when_bar_path_exists_without_results_yet() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
         state.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
         assert_eq!(state.phase(), Phase::ComputingMetrics);

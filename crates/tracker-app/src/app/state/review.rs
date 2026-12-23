@@ -417,7 +417,10 @@ mod tests {
     fn show_path_defaults_to_false_ie_per_rep_view_by_default() {
         // 19.1: the whole-set polyline is opt-in; default is the per-rep
         // segment view.
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(
             !state.show_path,
             "whole-set path overlay must be opt-in, not on by default"
@@ -426,7 +429,10 @@ mod tests {
 
     #[test]
     fn show_path_toggles_off_and_back_on() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.show_path = !state.show_path;
         assert!(state.show_path);
         state.show_path = !state.show_path;

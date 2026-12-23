@@ -790,7 +790,10 @@ mod tests {
 
     #[test]
     fn poll_tracking_done_populates_results_and_starts_export() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(30)),
+        );
         state.tracking_run = TrackingRunState::started();
         state.tracking_run.gap_count = 1;
         let bar_path = one_rep_bar_path();
@@ -818,7 +821,10 @@ mod tests {
 
     #[test]
     fn pause_tracking_sets_paused_flag_and_is_gated_on_an_active_unpaused_run() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_pause_tracking());
         state.pause_tracking();
         assert!(!state.is_paused(), "no active run: pause must be a no-op");
@@ -853,7 +859,10 @@ mod tests {
 
     #[test]
     fn stop_tracking_is_gated_on_an_active_run_and_pushes_an_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_stop_tracking());
         state.stop_tracking();
         assert!(
@@ -914,7 +923,10 @@ mod tests {
 
     #[test]
     fn start_tracking_disarms_seed_and_calibration_modes() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         assert_eq!(state.mode(), Mode::PlacingSeed);
@@ -1007,7 +1019,10 @@ mod tests {
 
     #[test]
     fn discard_tracking_is_a_noop_without_an_active_run() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_discard_tracking());
         state.discard_tracking();
         assert!(state.events.is_empty());
@@ -1017,7 +1032,10 @@ mod tests {
 
     #[test]
     fn poll_tracking_updates_live_reps_every_30_processed_frames() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(200)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(200)),
+        );
         state.job = Job::Tracking {
             handle: dummy_tracking_handle(),
             paused: false,
@@ -1084,7 +1102,10 @@ mod tests {
 
     #[test]
     fn live_reps_resets_when_a_new_run_starts() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.live_reps = Some(3);
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
@@ -1119,7 +1140,10 @@ mod tests {
 
     #[test]
     fn job_is_idle_by_default_and_exactly_one_variant_active_at_a_time() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(matches!(state.job, Job::Idle));
         assert!(!state.is_tracking());
         assert!(!state.is_exporting());
@@ -1140,7 +1164,10 @@ mod tests {
         // reversed (or skipped), the job would still read as `Tracking`, or
         // `start_export` would silently clobber a live tracking handle. Both
         // are exactly the illegal-overlap states `Job` exists to rule out.
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(30)),
+        );
         state.tracking_run = TrackingRunState::started();
         state.tracking_run.gap_count = 0;
         let bar_path = one_rep_bar_path();

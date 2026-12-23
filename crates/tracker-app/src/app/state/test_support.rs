@@ -105,7 +105,10 @@ pub(super) fn two_rep_bar_path() -> tracker_core::BarPath {
 }
 
 pub(super) fn state_in_review() -> AppState {
-    let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+    let mut state = AppState::new(
+        PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+        meta(Some(30)),
+    );
     state.toggle_placing_seed();
     state.place_seed(tracker_core::Point::new(1.0, 1.0));
     state.calibration = tracker_core::Calibration::new(
@@ -146,7 +149,10 @@ pub(super) fn dummy_tracking_handle() -> TrackingHandle {
 }
 
 pub(super) fn state_with_active_run() -> AppState {
-    let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+    let mut state = AppState::new(
+        PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+        meta(Some(10)),
+    );
     state.toggle_placing_seed();
     state.set_frame(3);
     state.place_seed(tracker_core::Point::new(5.0, 5.0));
