@@ -14,6 +14,7 @@ pub mod overlay_export;
 pub mod probe_worker;
 pub mod screen_map;
 pub mod seek_source;
+mod stderr_tail;
 pub mod telemetry;
 #[cfg(test)]
 mod test_clips;

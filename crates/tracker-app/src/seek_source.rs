@@ -8,13 +8,13 @@
 //! scrub bar over a ~2000 frame video: see `frame_cache.rs` for the memory
 //! math that ruled out full-video caching.
 
-use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use tracker_core::Frame;
 
 use crate::frame_cache::FrameDecoder;
+use crate::stderr_tail;
 use crate::timeline;
 
 /// Everything that can go wrong seeking to and decoding a single frame.
@@ -92,7 +92,9 @@ impl FrameDecoder for SeekingFrameDecoder {
     fn decode_frame(&mut self, index: u64) -> Result<Frame, SeekError> {
         let frame_len = self.width as usize * self.height as usize * 3;
 
-        let mut child = Command::new("ffmpeg")
+        // `output` reads stdout and stderr together, so neither can fill and
+        // stall ffmpeg while the other is being waited on.
+        let output = Command::new("ffmpeg")
             .args(timeline::seek_args(
                 &self.path,
                 self.fps_num,
@@ -100,23 +102,15 @@ impl FrameDecoder for SeekingFrameDecoder {
                 index,
             ))
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .output()
             .map_err(|_| SeekError::FfmpegNotFound)?;
 
-        let mut stdout = child.stdout.take().ok_or(SeekError::NoFrameDecoded)?;
-        let mut buf = Vec::with_capacity(frame_len);
-        stdout.read_to_end(&mut buf)?;
-
-        let mut stderr_buf = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut stderr_buf);
+        if !output.status.success() {
+            return Err(SeekError::ProcessFailed {
+                stderr: stderr_tail::tail(&output.stderr),
+            });
         }
-        let status = child.wait()?;
-        if !status.success() {
-            return Err(SeekError::ProcessFailed { stderr: stderr_buf });
-        }
+        let buf = output.stdout;
 
         if buf.is_empty() {
             return Err(SeekError::NoFrameDecoded);

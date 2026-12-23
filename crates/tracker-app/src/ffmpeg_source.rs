@@ -14,6 +14,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tracker_core::{Frame, FrameSource};
 
+use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
 /// Everything that can go wrong decoding a video via ffmpeg.
@@ -73,6 +74,8 @@ pub struct FfmpegFrameSource<R: Read> {
     /// Held only to keep the child alive and reap/kill it on drop; `None`
     /// when constructed directly from an in-memory reader (tests).
     child: Option<Child>,
+    /// The child's stderr, drained as it runs.
+    log: StderrTail,
 }
 
 impl<R: Read> FfmpegFrameSource<R> {
@@ -86,6 +89,7 @@ impl<R: Read> FfmpegFrameSource<R> {
             height,
             frame_len: width as usize * height as usize * 3,
             child: None,
+            log: StderrTail::drain(None),
         }
     }
 
@@ -130,8 +134,19 @@ impl FfmpegFrameSource<ChildStdout> {
             height,
             "spawning ffmpeg decode process"
         );
-        let mut child = Command::new("ffmpeg")
-            .args(timeline::sequential_decode_args(path, fps_num, fps_den))
+        let mut command = Command::new("ffmpeg");
+        command.args(timeline::sequential_decode_args(path, fps_num, fps_den));
+        Self::from_command(command, width, height)
+    }
+
+    /// Spawns `command`, which must write raw RGB24 frames of
+    /// `width x height` to stdout.
+    fn from_command(
+        mut command: Command,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FfmpegDecodeError> {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -139,6 +154,7 @@ impl FfmpegFrameSource<ChildStdout> {
             .map_err(|_| FfmpegDecodeError::FfmpegNotFound)?;
 
         let stdout = child.stdout.take().ok_or(FfmpegDecodeError::NoStdout)?;
+        let log = StderrTail::drain(child.stderr.take());
 
         Ok(Self {
             reader: stdout,
@@ -146,6 +162,7 @@ impl FfmpegFrameSource<ChildStdout> {
             height,
             frame_len: width as usize * height as usize * 3,
             child: Some(child),
+            log,
         })
     }
 
@@ -164,12 +181,8 @@ impl FfmpegFrameSource<ChildStdout> {
 
     fn reap(&mut self) -> Result<(), FfmpegDecodeError> {
         if let Some(mut child) = self.child.take() {
-            // stdout was already taken/consumed; stderr may still be open.
-            let mut stderr_buf = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut stderr_buf);
-            }
             let status = child.wait()?;
+            let stderr_buf = self.log.join();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg decode process exited with an error");
                 return Err(FfmpegDecodeError::ProcessFailed { stderr: stderr_buf });
@@ -329,5 +342,29 @@ mod tests {
             assert_eq!(frame.width(), 1024);
             assert_eq!(frame.height(), 576);
         }
+    }
+
+    /// A shell standing in for ffmpeg: more on stderr than a pipe holds,
+    /// before anything on stdout.
+    #[cfg(unix)]
+    #[test]
+    fn a_decoder_that_logs_more_than_a_pipe_holds_still_delivers_its_frames() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r"head -c 200000 /dev/zero | tr '\0' x >&2; printf abcdefghijkl",
+        ]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut source = FfmpegFrameSource::from_command(command, 2, 2).expect("spawn");
+            let frames =
+                std::iter::from_fn(|| source.next_frame_checked().expect("decode")).count();
+            let _ = tx.send(frames);
+        });
+
+        let frames = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("decoder hung on its child's stderr");
+        assert_eq!(frames, 1);
     }
 }

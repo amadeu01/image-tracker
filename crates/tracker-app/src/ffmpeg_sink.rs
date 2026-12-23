@@ -10,12 +10,13 @@
 //! without spawning a real process (mirrors `FfmpegFrameSource<R>` in
 //! `ffmpeg_source.rs` on the decode side).
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
 /// Everything that can go wrong encoding a video via ffmpeg.
@@ -81,6 +82,8 @@ pub struct FfmpegVideoSink<W: Write> {
     /// Held only to close stdin and reap/kill the child; `None` when
     /// constructed directly from an in-memory writer (tests).
     child: Option<Child>,
+    /// The child's stderr, drained as it runs.
+    log: StderrTail,
 }
 
 impl<W: Write> FfmpegVideoSink<W> {
@@ -93,6 +96,7 @@ impl<W: Write> FfmpegVideoSink<W> {
             width,
             height,
             child: None,
+            log: StderrTail::drain(None),
         }
     }
 
@@ -140,7 +144,8 @@ impl FfmpegVideoSink<ChildStdin> {
             "spawning ffmpeg encode process"
         );
 
-        let mut child = Command::new("ffmpeg")
+        let mut command = Command::new("ffmpeg");
+        command
             .arg("-v")
             .arg("error")
             .arg("-y")
@@ -160,7 +165,18 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg("yuv420p")
             .arg("-movflags")
             .arg("+faststart")
-            .arg(timeline::file_arg(out_path))
+            .arg(timeline::file_arg(out_path));
+        Self::from_command(command, width, height)
+    }
+
+    /// Spawns `command`, which must read raw RGB24 frames of
+    /// `width x height` from stdin.
+    fn from_command(
+        mut command: Command,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FfmpegEncodeError> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -168,12 +184,14 @@ impl FfmpegVideoSink<ChildStdin> {
             .map_err(|_| FfmpegEncodeError::FfmpegNotFound)?;
 
         let stdin = child.stdin.take().ok_or(FfmpegEncodeError::NoStdin)?;
+        let log = StderrTail::drain(child.stderr.take());
 
         Ok(Self {
             writer: Some(stdin),
             width,
             height,
             child: Some(child),
+            log,
         })
     }
 }
@@ -192,11 +210,8 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
         self.writer.take();
 
         if let Some(mut child) = self.child.take() {
-            let mut stderr_buf = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut stderr_buf);
-            }
             let status = child.wait()?;
+            let stderr_buf = self.log.join();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
                 return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
@@ -327,5 +342,31 @@ mod tests {
         assert_eq!(parts[2], frame_count.to_string());
 
         let _ = std::fs::remove_file(&out_path);
+    }
+
+    /// A shell standing in for ffmpeg: more on stderr than a pipe holds,
+    /// before it reads any of stdin.
+    #[cfg(unix)]
+    #[test]
+    fn an_encoder_that_logs_more_than_a_pipe_holds_still_takes_its_frames() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r"head -c 200000 /dev/zero | tr '\0' x >&2; cat >/dev/null",
+        ]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sink = FfmpegVideoSink::from_command(command, 64, 48).expect("spawn");
+            for _ in 0..40 {
+                sink.write_frame(&synthetic_frame(64, 48, 0))
+                    .expect("write");
+            }
+            let _ = tx.send(sink.finish().is_ok());
+        });
+
+        let finished = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("encoder hung on its child's stderr");
+        assert!(finished);
     }
 }
