@@ -426,6 +426,14 @@ impl TrackingHandle {
     }
 }
 
+/// Dropping the handle ends the run: with no one left to read it, the worker
+/// and its ffmpeg would otherwise decode to the end of the video.
+impl Drop for TrackingHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// All the inputs `spawn_tracking`/`run_tracking_worker` need to run one
 /// tracking pass: the video to decode, its dimensions/framerate, where to
 /// seed, and the tuning to track with. Grouped into one struct (task 3.7)
