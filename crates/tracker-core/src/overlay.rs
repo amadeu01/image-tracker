@@ -527,6 +527,7 @@ mod tests {
         let reps = vec![Rep {
             eccentric_start: 0,
             bottom: 1,
+            concentric_start: 1,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();
@@ -547,6 +548,7 @@ mod tests {
         let reps = vec![Rep {
             eccentric_start: 0,
             bottom: 1,
+            concentric_start: 1,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();

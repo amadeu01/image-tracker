@@ -18,8 +18,10 @@
 //! figures would disagree on unit system.
 //!
 //! ## Concentric phase
-//! The concentric (ascent) phase of a `Rep` spans `bottom..=concentric_end`
-//! (see `rep.rs`). Per the documented axis convention (image y grows
+//! The concentric (ascent) phase of a `Rep` spans
+//! `concentric_start..=concentric_end` (see `rep.rs`), not from `bottom`:
+//! `bottom` is mid-pause when the lifter pauses there, and pause time is not
+//! ascent time. Per the documented axis convention (image y grows
 //! downward), ascent has negative `vy`, so "upward speed" is `vy.abs()`.
 //!
 //! ## Peak vs. mean concentric velocity
@@ -30,8 +32,9 @@
 //!   (velocity-based training) industry-standard definition of "mean
 //!   concentric velocity" — not the arithmetic mean of instantaneous
 //!   samples, which would be biased by however densely frames were
-//!   sampled. Computed directly from the `bottom` and `concentric_end`
-//!   `PathPoint` positions/timestamps, independent of sampling density.
+//!   sampled. Computed directly from the `concentric_start` and
+//!   `concentric_end` `PathPoint` positions/timestamps, independent of
+//!   sampling density.
 //!
 //! ## Honest numbers (per CONTEXT.md's "Gap" term)
 //! Samples with `from_interpolated: true` (a velocity sample derived across
@@ -98,7 +101,7 @@ pub fn rep_metrics(
         None => depth_px,
     };
 
-    let concentric = &velocity[rep.bottom..=rep.concentric_end];
+    let concentric = &velocity[rep.concentric_start..=rep.concentric_end];
     let excluded_interpolated_samples = concentric.iter().filter(|s| s.from_interpolated).count();
     let peak_concentric_speed = concentric
         .iter()
@@ -106,14 +109,14 @@ pub fn rep_metrics(
         .map(|s| s.vy.abs())
         .fold(0.0_f64, f64::max);
 
-    let bottom_point = &points[rep.bottom];
+    let start_point = &points[rep.concentric_start];
     let end_point = &points[rep.concentric_end];
-    let concentric_displacement_px = (bottom_point.position.y - end_point.position.y).abs();
+    let concentric_displacement_px = (start_point.position.y - end_point.position.y).abs();
     let concentric_displacement = match cal {
         Some(c) => c.px_to_meters(concentric_displacement_px),
         None => concentric_displacement_px,
     };
-    let concentric_duration = end_point.t_seconds - bottom_point.t_seconds;
+    let concentric_duration = end_point.t_seconds - start_point.t_seconds;
     let mean_concentric_velocity = if concentric_duration > 0.0 {
         concentric_displacement / concentric_duration
     } else {
@@ -128,7 +131,7 @@ pub fn rep_metrics(
 
     RepMetrics {
         start_t: points[rep.eccentric_start].t_seconds,
-        bottom_t: bottom_point.t_seconds,
+        bottom_t: points[rep.bottom].t_seconds,
         end_t: end_point.t_seconds,
         depth,
         peak_concentric_speed,
@@ -279,6 +282,7 @@ mod tests {
         let rep = Rep {
             eccentric_start: 0,
             bottom: 10,
+            concentric_start: 10,
             concentric_end: points.len() - 1,
         };
         (points, velocity, rep)
@@ -337,6 +341,57 @@ mod tests {
         assert!((metrics.depth - cal.px_to_meters(10.0)).abs() < 1e-9);
         let expected_px = 10.0 / (10.0 / 30.0);
         assert!((metrics.mean_concentric_velocity - cal.px_to_meters(expected_px)).abs() < 1e-6);
+    }
+
+    /// Mean concentric velocity of the one rep in: rest, a 1 s descent, a
+    /// pause of `pause_frames` at the bottom, the same 1 s ascent, rest.
+    fn mean_after_bottom_pause(pause_frames: usize) -> f64 {
+        // Half-cosine stroke of 180 px over 30 frames: 0 -> 180.
+        let stroke: Vec<f64> = (1..=30)
+            .map(|i| 90.0 * (1.0 - (std::f64::consts::PI * i as f64 / 30.0).cos()))
+            .collect();
+        let mut ys = vec![0.0; 30];
+        ys.extend(&stroke);
+        ys.extend(std::iter::repeat_n(180.0, pause_frames));
+        ys.extend(stroke.iter().map(|y| 180.0 - y));
+        ys.extend(std::iter::repeat_n(0.0, 30));
+
+        let points: Vec<PathPoint> = ys
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| PathPoint {
+                frame_index: i as u64,
+                t_seconds: i as f64 / 30.0,
+                position: Point::new(0.0, y),
+                source: Source::Tracked,
+                confidence: None,
+            })
+            .collect();
+        let velocity = crate::velocity::velocity_series(&points, 5, None).unwrap();
+        let reps = crate::rep::segment_reps(&velocity, Default::default());
+        assert_eq!(reps.len(), 1, "pause of {pause_frames} frames");
+        rep_metrics(&reps[0], &velocity, &points, None).mean_concentric_velocity
+    }
+
+    #[test]
+    fn a_pause_at_the_bottom_does_not_count_as_concentric_time() {
+        // However long the pause (0.5, 1, 2 s), the same ascent reads the same.
+        let half_second = mean_after_bottom_pause(15);
+        for pause_frames in [30, 60] {
+            let paused = mean_after_bottom_pause(pause_frames);
+            assert!(
+                (paused - half_second).abs() <= 0.02 * half_second,
+                "{paused} px/s after {pause_frames} paused frames, {half_second} after 15"
+            );
+        }
+        // Against touch-and-go the margin is wider: smoothing spreads the
+        // start of the ascent into the last still frames of a pause, so the
+        // ascending run begins up to two frames early (2 in 30 frames here).
+        let touch_and_go = mean_after_bottom_pause(0);
+        assert!(
+            (half_second - touch_and_go).abs() <= 0.07 * touch_and_go,
+            "{half_second} px/s after a pause, {touch_and_go} without"
+        );
     }
 
     #[test]

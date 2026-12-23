@@ -139,7 +139,13 @@ pub struct Rep {
     /// Index of the turnaround: the last descending sample if the descent
     /// runs straight into the ascent, or the midpoint of an `Idle` pause
     /// between them if there's a plateau at the bottom.
+    /// This is where the rep turned around, not where the ascent began
+    /// moving: after a pause it sits mid-pause.
     pub bottom: usize,
+    /// Index of the first sample of the concentric (ascent) phase. Any
+    /// pause at the bottom comes before it, so concentric velocity is
+    /// measured from here.
+    pub concentric_start: usize,
     /// Index of the last sample of the concentric (ascent) phase.
     pub concentric_end: usize,
 }
@@ -236,6 +242,7 @@ pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) 
                 reps.push(Rep {
                     eccentric_start,
                     bottom,
+                    concentric_start: runs[j].start,
                     concentric_end: runs[j].end,
                 });
             }

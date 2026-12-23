@@ -702,9 +702,12 @@ sensitive to exactly where the instantaneous sample lands and to
 measurement noise, while the mean over the whole concentric phase is a
 stable, load-comparable number lifters use to autoregulate training
 intensity. `rep.rs`'s `segment_reps` produces the `eccentric_start` /
-`bottom` / `concentric_end` indices into the velocity series specifically
-so that per-rep metrics (mean and peak concentric velocity, depth) can be
-computed over the correctly bounded concentric phase — matching the metric
+`bottom` / `concentric_start` / `concentric_end` indices into the velocity
+series specifically so that per-rep metrics (mean and peak concentric
+velocity, depth) can be computed over the correctly bounded concentric
+phase. That phase starts at `concentric_start`, the first ascending sample,
+and not at the `bottom` turnaround, which sits mid-pause after a paused
+descent and would count the pause as ascent time — matching the metric
 definition this domain's target users (lifters, per the README) already
 expect from commercial VBT devices.
 
