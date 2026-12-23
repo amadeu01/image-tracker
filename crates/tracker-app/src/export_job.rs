@@ -8,10 +8,12 @@
 //! reuses the exact same overlay render loop (`overlay_export`) so the two
 //! paths can't silently diverge.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
+use crate::timeline;
 use tracker_core::{
     export_csv, export_json, export_reps_csv, export_reps_json, BarPath, Calibration, Rep,
     RepMetrics, VelocitySample,
@@ -237,18 +239,18 @@ fn rep_clip_output_path(video_path: &Path, rep_number: usize) -> PathBuf {
 /// `-y -ss <start> -to <end> -i <input> -c copy <output>` — `-ss`/`-to`
 /// before `-i` (input seeking, fast) and `-c copy` (no re-encode; cuts land
 /// on keyframes, accepted for v1 per the task brief).
-fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -> Vec<String> {
+fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -> Vec<OsString> {
     vec![
-        "-y".to_string(),
-        "-ss".to_string(),
-        format!("{start_s:.3}"),
-        "-to".to_string(),
-        format!("{end_s:.3}"),
-        "-i".to_string(),
-        input.display().to_string(),
-        "-c".to_string(),
-        "copy".to_string(),
-        output.display().to_string(),
+        "-y".into(),
+        "-ss".into(),
+        format!("{start_s:.3}").into(),
+        "-to".into(),
+        format!("{end_s:.3}").into(),
+        "-i".into(),
+        timeline::file_arg(input),
+        "-c".into(),
+        "copy".into(),
+        timeline::file_arg(output),
     ]
 }
 
@@ -404,10 +406,10 @@ mod tests {
                 "-to",
                 "3.500",
                 "-i",
-                "/v/in.mp4",
+                "file:/v/in.mp4",
                 "-c",
                 "copy",
-                "/v/in.rep01.mp4",
+                "file:/v/in.rep01.mp4",
             ]
         );
     }

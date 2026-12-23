@@ -188,6 +188,13 @@ ultimately gets — the overlay, the CSV/JSON export, reps, velocities, the
 accuracy grade — is derived from a `BarPath`. It owns its invariants
 (monotonic frame indices, rational fps rather than a lossy float).
 
+A frame index is a time, not a stored picture: **index N means the picture on
+screen at time N / fps**. `tracker-app`'s `timeline.rs` owns that rule and
+builds the decode arguments, so the sequential decoder (tracking, overlay) and
+the seek decoder (scrubbing, thumbnails) resample the first video stream the
+same way. Where a variable-rate clip holds a picture for more than 30 frames,
+the seek decoder shows the later picture instead of the held one.
+
 ### The state machine
 
 `TrackingSession` (`session.rs`) is the domain's behavioural core, not an
@@ -311,7 +318,9 @@ reintroduce — by humans and by LLMs alike.
 - TDD is mandatory for new work: one failing test, minimal code to green,
   refactor.
 - No `unwrap()` outside tests.
-- Tests needing real ffmpeg are `#[ignore]`d and run manually.
+- Tests needing real ffmpeg run with the rest (CI installs it). They use the
+  tracked `test_videos/` clips or generate their own with ffmpeg in a temp dir,
+  with the built-in `mpeg4` encoder unless the point is the H.264 output.
 
 ### Correctness is graded, not self-reported
 

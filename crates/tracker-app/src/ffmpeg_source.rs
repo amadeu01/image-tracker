@@ -14,6 +14,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tracker_core::{Frame, FrameSource};
 
+use crate::timeline;
+
 /// Everything that can go wrong decoding a video via ffmpeg.
 #[derive(Debug)]
 pub enum FfmpegDecodeError {
@@ -110,11 +112,18 @@ impl<R: Read> FfmpegFrameSource<R> {
 }
 
 impl FfmpegFrameSource<ChildStdout> {
-    /// Spawns `ffmpeg -v error -i <path> -f rawvideo -pix_fmt rgb24 -` and
-    /// streams frames from its stdout. `width`/`height` come from the
-    /// ffprobe adapter (task 2.1) — rawvideo has no dimension header, so the
-    /// caller must supply them.
-    pub fn spawn(path: &Path, width: u32, height: u32) -> Result<Self, FfmpegDecodeError> {
+    /// Spawns ffmpeg with `timeline::sequential_decode_args` and streams
+    /// frames from its stdout: the Nth frame yielded is frame index N.
+    /// `width`/`height`/`fps_num`/`fps_den` come from the ffprobe adapter
+    /// (task 2.1) — rawvideo has no dimension header, so the caller must
+    /// supply them.
+    pub fn spawn(
+        path: &Path,
+        width: u32,
+        height: u32,
+        fps_num: u64,
+        fps_den: u64,
+    ) -> Result<Self, FfmpegDecodeError> {
         tracing::debug!(
             video = %path.display(),
             width,
@@ -122,15 +131,7 @@ impl FfmpegFrameSource<ChildStdout> {
             "spawning ffmpeg decode process"
         );
         let mut child = Command::new("ffmpeg")
-            .arg("-v")
-            .arg("error")
-            .arg("-i")
-            .arg(path)
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgb24")
-            .arg("-")
+            .args(timeline::sequential_decode_args(path, fps_num, fps_den))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -314,11 +315,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
     fn decodes_first_ten_frames_of_real_test_video() {
         let path = Path::new("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
         // Dimensions from the 2.1 ffprobe integration test on this file.
-        let mut source = FfmpegFrameSource::spawn(path, 1024, 576).expect("ffmpeg should spawn");
+        let mut source =
+            FfmpegFrameSource::spawn(path, 1024, 576, 600, 19).expect("ffmpeg should spawn");
 
         for i in 0..10 {
             let frame = source

@@ -15,6 +15,9 @@ pub mod probe_worker;
 pub mod screen_map;
 pub mod seek_source;
 pub mod telemetry;
+#[cfg(test)]
+mod test_clips;
 pub mod thumbnail_strip;
 pub mod thumbnail_worker;
+pub mod timeline;
 pub mod tracking;

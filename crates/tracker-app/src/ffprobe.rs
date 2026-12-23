@@ -8,7 +8,13 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::timeline::{self, VideoLength};
+
 /// Width/height/fps/frame-count read from a video file via ffprobe.
+///
+/// fps is the rate frame indices are counted at (`timeline::chosen_rate`):
+/// usually the stream's `r_frame_rate`, or its average rate when the former
+/// is only the container clock.
 ///
 /// fps is kept as a rational (`fps_num`/`fps_den`) rather than an `f64`
 /// because real footage reports odd rates like `600/19`; callers build a
@@ -19,8 +25,9 @@ pub struct VideoMetadata {
     pub height: u32,
     pub fps_num: u64,
     pub fps_den: u64,
-    /// `nb_frames` as reported by ffprobe. Absent for some containers/streams
-    /// (ffprobe omits the field rather than reporting zero).
+    /// Number of frame indices (`timeline::frame_count`): derived from the
+    /// duration and fps, not ffprobe's `nb_frames`, which counts stored
+    /// pictures. `None` when ffprobe reports neither.
     pub frame_count: Option<u64>,
     /// Display Matrix rotation in degrees, as reported in
     /// `side_data_list[].rotation` (e.g. `-90`, `90`, `180`). `None` when no
@@ -105,6 +112,15 @@ impl std::error::Error for ProbeError {}
 struct FfprobeOutput {
     #[serde(default)]
     streams: Vec<FfprobeStream>,
+    #[serde(default)]
+    format: FfprobeFormat,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct FfprobeFormat {
+    format_name: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -112,7 +128,10 @@ struct FfprobeStream {
     width: Option<u32>,
     height: Option<u32>,
     r_frame_rate: Option<String>,
+    avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
     #[serde(default)]
     side_data_list: Vec<FfprobeSideData>,
 }
@@ -137,12 +156,26 @@ pub fn parse_ffprobe_json(json: &str) -> Result<VideoMetadata, ProbeError> {
         .r_frame_rate
         .as_deref()
         .ok_or(ProbeError::NoVideoStream)?;
-    let (fps_num, fps_den) = parse_rational_rate(rate_raw)?;
-
-    let frame_count = stream
-        .nb_frames
+    // An average that is absent or "0/0" is simply not used; only the base
+    // rate has to parse.
+    let average = stream
+        .avg_frame_rate
         .as_deref()
-        .and_then(|s| s.parse::<u64>().ok());
+        .and_then(|raw| parse_rational_rate(raw).ok());
+    let (fps_num, fps_den) = timeline::chosen_rate(parse_rational_rate(rate_raw)?, average);
+
+    let frame_count = timeline::frame_count(
+        VideoLength {
+            stream_start: stream.start_time.as_deref(),
+            stream_duration: stream.duration.as_deref(),
+            format_name: output.format.format_name.as_deref(),
+            format_start: output.format.start_time.as_deref(),
+            format_duration: output.format.duration.as_deref(),
+            nb_frames: stream.nb_frames.as_deref(),
+        },
+        fps_num,
+        fps_den,
+    );
 
     let rotation = stream.side_data_list.iter().find_map(|sd| sd.rotation);
 
@@ -184,10 +217,10 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .arg("-select_streams")
         .arg("v:0")
         .arg("-show_entries")
-        .arg("stream=width,height,r_frame_rate,nb_frames:stream_side_data=rotation")
+        .arg("stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,start_time,duration:format=format_name,start_time,duration:stream_side_data=rotation")
         .arg("-of")
         .arg("json")
-        .arg(path)
+        .arg(timeline::file_arg(path))
         .output()
         .map_err(|_| ProbeError::FfprobeNotFound)?;
 
@@ -223,6 +256,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
     fn parses_odd_rational_fps_with_side_data() {
@@ -326,6 +360,176 @@ mod tests {
     }
 
     #[test]
+    fn a_container_clock_base_rate_gives_way_to_the_average_rate() {
+        // A variable-rate phone clip: 180 frames in 6 s, `r_frame_rate` 90000/1.
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"90000/1","avg_frame_rate":"810000/27073"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (810000, 27073));
+    }
+
+    #[test]
+    fn a_real_high_frame_rate_is_kept() {
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"240/1","avg_frame_rate":"240/1"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (240, 1));
+    }
+
+    #[test]
+    fn high_speed_footage_keeps_its_rate_when_most_of_the_clip_is_slower() {
+        // 2 s at 240 fps then 8 s at 30 fps averages 72; taking that would
+        // skip most of the high-speed pictures. NTSC 240 likewise.
+        for (rate, num, den) in [("240/1", 240, 1), ("240000/1001", 240000, 1001)] {
+            let json = format!(
+                r#"{{"streams":[{{"width":160,"height":120,
+                "r_frame_rate":"{rate}","avg_frame_rate":"72/1"}}]}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!((meta.fps_num, meta.fps_den), (num, den), "{rate}");
+        }
+    }
+
+    #[test]
+    fn a_450_clock_rate_gives_way_to_the_average_rate() {
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"450/1","avg_frame_rate":"30/1"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (30, 1));
+    }
+
+    #[test]
+    fn without_a_usable_average_rate_the_base_rate_is_kept() {
+        for average in ["", r#","avg_frame_rate":"0/0""#] {
+            let json = format!(
+                r#"{{"streams":[{{"width":160,"height":120,"r_frame_rate":"90000/1"{average}}}]}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!((meta.fps_num, meta.fps_den), (90000, 1));
+        }
+    }
+
+    #[test]
+    fn frame_count_is_the_streams_duration_in_frame_indices_not_its_stored_frames() {
+        // test_videos/ v1: 1910 stored pictures, 2011 frame indices.
+        let json = r#"{"streams":[{"width":1024,"height":576,
+            "r_frame_rate":"600/19","start_time":"0.000000",
+            "duration":"63.681667","nb_frames":"1910"}],
+            "format":{"start_time":"0.000000","duration":"63.681667"}}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!(meta.frame_count, Some(2011));
+    }
+
+    #[test]
+    fn frame_count_includes_the_wait_before_a_late_video_stream_starts() {
+        let json = r#"{"streams":[{"width":160,"height":120,"r_frame_rate":"30/1",
+            "start_time":"1.900000","duration":"2.000000","nb_frames":"60"}],
+            "format":{"start_time":"1.400000","duration":"2.500000"}}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!(meta.frame_count, Some(75));
+    }
+
+    #[test]
+    fn without_a_stream_duration_the_frame_count_comes_from_the_container_duration() {
+        // MKV and WebM report neither a stream duration nor `nb_frames`.
+        let json = r#"{"streams":[{"width":160,"height":120,"r_frame_rate":"30/1"}],
+            "format":{"start_time":"0.000000","duration":"3.010000"}}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!(meta.frame_count, Some(90));
+    }
+
+    #[test]
+    fn a_container_duration_cut_to_whole_milliseconds_does_not_lose_the_last_frame() {
+        // Matroska clips of 91, 94 and 241 frames at 30 fps.
+        for (duration, frames) in [("3.033000", 91), ("3.133000", 94), ("8.033000", 241)] {
+            let json = format!(
+                r#"{{"streams":[{{"width":64,"height":48,"r_frame_rate":"30/1"}}],
+                "format":{{"format_name":"matroska,webm","start_time":"0.000000",
+                "duration":"{duration}"}}}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!(meta.frame_count, Some(frames), "{duration}");
+        }
+    }
+
+    #[test]
+    fn a_matroska_duration_includes_the_start_offset_and_an_flv_one_does_not() {
+        // The same 120 frames, both starting at 5 s.
+        for (format, duration) in [("matroska,webm", "9.000000"), ("flv", "4.000000")] {
+            let json = format!(
+                r#"{{"streams":[{{"width":64,"height":48,"r_frame_rate":"30/1",
+                "start_time":"5.000000"}}],"format":{{"format_name":"{format}",
+                "start_time":"5.000000","duration":"{duration}"}}}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!(meta.frame_count, Some(120), "{format}");
+        }
+    }
+
+    #[test]
+    fn a_late_starting_matroska_clip_has_as_many_frame_indices_as_it_has_frames() {
+        let dir = TempDir::new("mkv-offset");
+        let clip = dir.path().join("clip.mkv");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=4",
+                "-frames:v",
+                "91",
+                "-c:v",
+                "mpeg4",
+                "-output_ts_offset",
+                "5",
+            ],
+            &clip,
+        );
+
+        let meta = probe(&clip).expect("probe");
+        assert_eq!(meta.frame_count, Some(91));
+    }
+
+    #[test]
+    fn without_any_duration_the_stored_frame_count_is_used() {
+        let json = r#"{"streams":[{"width":160,"height":120,"r_frame_rate":"30/1",
+            "duration":"N/A","nb_frames":"77"}],"format":{}}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!(meta.frame_count, Some(77));
+    }
+
+    #[test]
+    fn a_matroska_clip_has_as_many_frame_indices_as_it_decodes() {
+        let dir = TempDir::new("mkv-count");
+        let clip = dir.path().join("clip.mkv");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=2",
+                "-c:v",
+                "mpeg4",
+            ],
+            &clip,
+        );
+
+        let meta = probe(&clip).expect("probe");
+        assert_eq!(meta.frame_count, Some(60));
+    }
+
+    #[test]
     fn frame_count_absent_becomes_none() {
         let json = r#"{"streams":[{"width":464,"height":832,"r_frame_rate":"60/1"}]}"#;
 
@@ -378,17 +582,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: exercises real ffprobe against test_videos/ (path contains spaces)"]
     fn probe_real_test_video() {
-        let path = Path::new("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
-        let meta = probe(path).expect("ffprobe should succeed on a real test video");
+        let probe_clip = |name: &str| {
+            let path = format!("../../test_videos/WhatsApp Video 2026-07-{name}.mp4");
+            probe(Path::new(&path)).expect("ffprobe should succeed on a real test video")
+        };
+        let meta = probe_clip("05 at 14.03.30");
         assert_eq!(meta.width, 1024);
         assert_eq!(meta.height, 576);
         assert_eq!(meta.fps_num, 600);
         assert_eq!(meta.fps_den, 19);
-        assert_eq!(meta.frame_count, Some(1910));
+        assert_eq!(meta.frame_count, Some(2011));
         assert_eq!(meta.rotation, Some(-90));
         assert_eq!(meta.display_width(), 576);
         assert_eq!(meta.display_height(), 1024);
+
+        assert_eq!(probe_clip("05 at 14.11.05").frame_count, Some(2112));
+        assert_eq!(probe_clip("08 at 22.55.51").frame_count, Some(3187));
+        assert_eq!(probe_clip("08 at 22.56.32").frame_count, Some(3777));
     }
 }

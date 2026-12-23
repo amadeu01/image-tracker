@@ -16,6 +16,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::timeline;
+
 /// Everything that can go wrong encoding a video via ffmpeg.
 #[derive(Debug)]
 pub enum FfmpegEncodeError {
@@ -158,7 +160,7 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg("yuv420p")
             .arg("-movflags")
             .arg("+faststart")
-            .arg(out_path)
+            .arg(timeline::file_arg(out_path))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -271,7 +273,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg + ffprobe, encodes a synthetic MP4"]
     fn encodes_synthetic_frames_to_real_mp4_and_ffprobe_confirms_dims_and_count() {
         let width = 64u32;
         let height = 48u32;

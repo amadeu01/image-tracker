@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use tracker_core::Frame;
 
 use crate::frame_cache::FrameDecoder;
+use crate::timeline;
 
 /// Everything that can go wrong seeking to and decoding a single frame.
 #[derive(Debug)]
@@ -82,14 +83,6 @@ impl SeekingFrameDecoder {
             fps_den,
         }
     }
-
-    /// Seconds-since-start timestamp for the start of `frame_index`.
-    fn seek_seconds(&self, frame_index: u64) -> f64 {
-        if self.fps_num == 0 {
-            return 0.0;
-        }
-        frame_index as f64 * self.fps_den as f64 / self.fps_num as f64
-    }
 }
 
 impl FrameDecoder for SeekingFrameDecoder {
@@ -97,23 +90,15 @@ impl FrameDecoder for SeekingFrameDecoder {
     type Frame = Frame;
 
     fn decode_frame(&mut self, index: u64) -> Result<Frame, SeekError> {
-        let ts = self.seek_seconds(index);
         let frame_len = self.width as usize * self.height as usize * 3;
 
         let mut child = Command::new("ffmpeg")
-            .arg("-v")
-            .arg("error")
-            .arg("-ss")
-            .arg(format!("{ts:.6}"))
-            .arg("-i")
-            .arg(&self.path)
-            .arg("-frames:v")
-            .arg("1")
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgb24")
-            .arg("-")
+            .args(timeline::seek_args(
+                &self.path,
+                self.fps_num,
+                self.fps_den,
+                index,
+            ))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -151,28 +136,99 @@ impl FrameDecoder for SeekingFrameDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffmpeg_source::FfmpegFrameSource;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
-    fn seek_seconds_converts_frame_index_via_fps() {
-        let dec = SeekingFrameDecoder::new(PathBuf::from("x.mp4"), 10, 10, 600, 19);
-        // frame 19 at 600/19 fps -> 19 * 19/600 seconds
-        let expected = 19.0 * 19.0 / 600.0;
-        assert!((dec.seek_seconds(19) - expected).abs() < 1e-9);
-    }
-
-    #[test]
-    fn seek_seconds_zero_fps_num_is_zero_not_panic() {
-        let dec = SeekingFrameDecoder::new(PathBuf::from("x.mp4"), 10, 10, 0, 1);
-        assert_eq!(dec.seek_seconds(5), 0.0);
-    }
-
-    #[test]
-    #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
     fn decodes_a_real_frame_by_seek() {
         let path = PathBuf::from("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
         let mut dec = SeekingFrameDecoder::new(path, 1024, 576, 600, 19);
         let frame = dec.decode_frame(100).expect("should decode frame 100");
         assert_eq!(frame.width(), 1024);
         assert_eq!(frame.height(), 576);
+    }
+
+    /// Every picture the sequential decoder yields, in order.
+    fn decode_all(path: &std::path::Path, width: u32, height: u32) -> Vec<Frame> {
+        let mut source =
+            FfmpegFrameSource::spawn(path, width, height, 30, 1).expect("ffmpeg should spawn");
+        std::iter::from_fn(|| source.next_frame_checked().expect("decode")).collect()
+    }
+
+    /// Indices whose seeked picture differs from the sequential one.
+    fn disagreements(dec: &mut SeekingFrameDecoder, sequential: &[Frame]) -> Vec<usize> {
+        (0..sequential.len())
+            .filter(|&i| match dec.decode_frame(i as u64) {
+                Ok(frame) => frame.rgb() != sequential[i].rgb(),
+                Err(_) => true,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_frame_index_names_the_same_picture_to_both_decoders_on_a_variable_rate_clip() {
+        let dir = TempDir::new("vfr");
+        let clip = dir.path().join("vfr.mp4");
+        // 3 s at 30 fps with every picture from the 10th on arriving early
+        // and twelve pictures dropped.
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x120:rate=30:duration=3",
+                "-vf",
+                r"settb=1/600,setpts=N*20-if(gte(N\,10)\,6\,0),select=not(between(n\,40\,51))",
+                "-fps_mode",
+                "vfr",
+                "-enc_time_base",
+                "1/600",
+                "-video_track_timescale",
+                "600",
+                "-c:v",
+                "mpeg4",
+            ],
+            &clip,
+        );
+
+        let sequential = decode_all(&clip, 160, 120);
+        assert_eq!(sequential.len(), 90);
+        let mut dec = SeekingFrameDecoder::new(clip, 160, 120, 30, 1);
+        assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn both_decoders_read_the_first_video_stream() {
+        let dir = TempDir::new("two-streams");
+        let clip = dir.path().join("two.mkv");
+        // The second stream is larger, so ffmpeg's own choice would be it.
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=128x96:rate=30:duration=4",
+                "-map",
+                "0",
+                "-map",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-disposition:v:0",
+                "0",
+                "-disposition:v:1",
+                "0",
+            ],
+            &clip,
+        );
+
+        let sequential = decode_all(&clip, 64, 48);
+        assert_eq!(sequential.len(), 30);
+        let mut dec = SeekingFrameDecoder::new(clip, 64, 48, 30, 1);
+        assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
     }
 }

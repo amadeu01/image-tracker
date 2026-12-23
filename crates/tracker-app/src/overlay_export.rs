@@ -41,7 +41,7 @@ pub fn render_overlay_video(
     // line up with `Rep::bottom` the same way the velocity slice's would.
     let frame_indices: Vec<u64> = bar_path.points().iter().map(|p| p.frame_index).collect();
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
@@ -128,7 +128,7 @@ pub fn render_rep_clip_overlay(
     let scoped_path = BarPath::from_points(scoped_points, timebase, bar_path.start_frame());
     let reps = std::slice::from_ref(rep);
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
