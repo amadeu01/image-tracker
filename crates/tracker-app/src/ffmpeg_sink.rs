@@ -16,6 +16,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::partial_file::PartialFile;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
@@ -84,6 +85,9 @@ pub struct FfmpegVideoSink<W: Write> {
     child: Option<Child>,
     /// The child's stderr, drained as it runs.
     log: StderrTail,
+    /// The file the child writes until `finish` gives it the real name;
+    /// `None` when not writing to a file (tests).
+    output: Option<PartialFile>,
 }
 
 impl<W: Write> FfmpegVideoSink<W> {
@@ -97,6 +101,7 @@ impl<W: Write> FfmpegVideoSink<W> {
             height,
             child: None,
             log: StderrTail::drain(None),
+            output: None,
         }
     }
 
@@ -139,7 +144,8 @@ impl FfmpegVideoSink<ChildStdin> {
     /// Spawns `ffmpeg -v error -f rawvideo -pix_fmt rgb24 -s WxH -r <fps>
     /// -i - -vf pad=... -c:v libx264 -pix_fmt yuv420p -movflags +faststart
     /// <out>` and streams frames to its stdin. An odd width or height comes
-    /// out one pixel larger.
+    /// out one pixel larger. `out_path` is only replaced once `finish`
+    /// succeeds.
     ///
     /// `fps_num`/`fps_den` are passed through as a rational (`"num/den"`)
     /// rather than collapsed to a float, since source videos can have odd
@@ -162,6 +168,7 @@ impl FfmpegVideoSink<ChildStdin> {
             "spawning ffmpeg encode process"
         );
 
+        let output = PartialFile::new(out_path);
         let mut command = Command::new("ffmpeg");
         command
             .arg("-v")
@@ -187,8 +194,10 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg("yuv420p")
             .arg("-movflags")
             .arg("+faststart")
-            .arg(timeline::file_arg(out_path));
-        Self::from_command(command, width, height)
+            .arg(timeline::file_arg(output.path()));
+        let mut sink = Self::from_command(command, width, height)?;
+        sink.output = Some(output);
+        Ok(sink)
     }
 
     /// Spawns `command`, which must read raw RGB24 frames of
@@ -214,6 +223,7 @@ impl FfmpegVideoSink<ChildStdin> {
             height,
             child: Some(child),
             log,
+            output: None,
         })
     }
 }
@@ -242,6 +252,9 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
                 return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
             }
         }
+        if let Some(output) = self.output.take() {
+            output.commit()?;
+        }
         Ok(())
     }
 }
@@ -249,7 +262,8 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
 impl<W: Write> Drop for FfmpegVideoSink<W> {
     /// If `finish` was never called (e.g. an error path unwound early),
     /// kill the child rather than leave a dangling ffmpeg process waiting
-    /// on stdin that will never come.
+    /// on stdin that will never come. The unfinished output is deleted after
+    /// this, when the fields drop, so the child is gone by then.
     fn drop(&mut self) {
         self.writer.take();
         if let Some(mut child) = self.child.take() {
@@ -432,5 +446,53 @@ mod tests {
         // The sink is spent: neither another frame nor `finish` can succeed.
         assert!(sink.write_frame(&synthetic_frame(64, 48, 0)).is_err());
         assert!(sink.finish().is_err());
+    }
+
+    #[test]
+    fn an_abandoned_encode_leaves_the_previous_export_untouched() {
+        let dir = TempDir::new("abandoned-encode");
+        let out = dir.path().join("clip.overlay.mp4");
+        std::fs::write(&out, b"the last good export").expect("write");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        // Far more than the pipe holds, so ffmpeg is well under way.
+        for i in 0..100 {
+            sink.write_frame(&synthetic_frame(64, 48, i))
+                .expect("write");
+        }
+        drop(sink);
+
+        assert_eq!(std::fs::read(&out).expect("read"), b"the last good export");
+        assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+    }
+
+    #[test]
+    fn a_finished_encode_replaces_the_previous_export() {
+        let dir = TempDir::new("finished-encode");
+        let out = dir.path().join("clip.overlay.mp4");
+        std::fs::write(&out, b"the last good export").expect("write");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        sink.write_frame(&synthetic_frame(64, 48, 7))
+            .expect("write");
+        sink.finish().expect("encode");
+
+        assert_eq!(crate::ffprobe::probe(&out).expect("probe").width, 64);
+        assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
     }
 }
