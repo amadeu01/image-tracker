@@ -210,14 +210,9 @@ impl AppState {
             handle,
             paused: false,
         };
+        self.clear_run_outputs();
         self.tracking_run = TrackingRunState::started();
-        self.bar_path = None;
-        self.results = None;
-        self.export_errors.clear();
-        self.live_reps = None;
-        self.live_summary = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
+        self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
         self.mode = Mode::ViewOnly;
@@ -311,6 +306,7 @@ impl AppState {
         if finished {
             self.bar_path = self.tracking_run.bar_path.clone();
             self.job = Job::Idle;
+            self.restore_run_seed();
             if let Some(e) = &self.tracking_run.error {
                 self.push_event(EventLevel::Error, format!("tracking error: {e}"));
             } else {
@@ -325,7 +321,7 @@ impl AppState {
                     let results = SessionResults::build(
                         bar_path,
                         self.calibration,
-                        self.tracking_run.gap_count,
+                        self.tracking_run.reseed_count,
                     );
                     match &results.velocity {
                         Ok(v) => {
@@ -343,14 +339,7 @@ impl AppState {
                         }
                     }
                     self.start_export(&results);
-                    self.live_reps = Some(results.reps.len());
-                    if let Ok(timebase) =
-                        tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
-                    {
-                        self.live_summary =
-                            self.tracking_run.live_summary(timebase, self.calibration);
-                    }
-                    self.results = Some(results);
+                    self.set_results(results);
                     // Results just became available — flip the pill back
                     // (task 13.1) so the toolbar reflects the state a
                     // finished run naturally lands in.
@@ -528,6 +517,7 @@ impl AppState {
         };
         self.exported_files.clear();
         self.export_errors.clear();
+        self.exported_calibration = self.calibration;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_export(job),
@@ -761,14 +751,8 @@ impl AppState {
             handle.stop();
         }
         self.job = Job::Idle;
-        self.tracking_run = TrackingRunState::default();
-        self.bar_path = None;
-        self.results = None;
-        self.live_reps = None;
-        self.live_summary = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
-        self.export_errors.clear();
+        self.clear_run_outputs();
+        self.restore_run_seed();
         self.mode = Mode::PlacingSeed;
         self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
@@ -788,9 +772,12 @@ mod tests {
 
     #[test]
     fn poll_tracking_done_populates_results_and_starts_export() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(30)),
+        );
         state.tracking_run = TrackingRunState::started();
-        state.tracking_run.gap_count = 1;
+        state.tracking_run.reseed_count = 1;
         let bar_path = one_rep_bar_path();
         state.tracking_run.bar_path = Some(bar_path);
         let finished = state.tracking_run.apply(tracking::TrackingMessage::Done(
@@ -803,9 +790,10 @@ mod tests {
         state.bar_path = state.tracking_run.bar_path.clone();
         if let Some(bp) = state.bar_path.clone() {
             let results =
-                SessionResults::build(bp, state.calibration, state.tracking_run.gap_count);
+                SessionResults::build(bp, state.calibration, state.tracking_run.reseed_count);
             assert_eq!(results.reps.len(), 1);
-            assert_eq!(results.quality.gap_count, 1);
+            assert_eq!(results.quality.reseed_count, 1);
+            assert_eq!(results.quality.gap_count, 0, "the path has no gap");
             state.results = Some(results);
         }
         assert!(state.results.is_some());
@@ -814,9 +802,77 @@ mod tests {
 
     // -- Task 10.4: session lifecycle controls ------------------------------
 
+    /// A run started from a Seed on frame 3, paused and manually reseeded on
+    /// frame 6. The worker never gets a video, so it only ever errors.
+    fn reseeded_run() -> AppState {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.settings.auto_resume_on_loss = false;
+        state.toggle_placing_seed();
+        state.set_frame(3);
+        state.place_seed(tracker_core::Point::new(5.0, 5.0));
+        state.note_seed_suggestion(tracker_core::TrackerKind::Color);
+        state.start_tracking();
+        state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+        reseed_at(&mut state, 6);
+        state.note_seed_suggestion(tracker_core::TrackerKind::Template);
+        state.resume_tracking();
+        assert_eq!(state.seed.unwrap().frame_index, 6, "marker on the click");
+        state
+    }
+
+    fn reseed_at(state: &mut AppState, frame: i64) {
+        state.set_frame(frame);
+        state.set_mode(Mode::PlacingSeed);
+        state.place_seed(tracker_core::Point::new(2.0, 2.0));
+    }
+
+    fn poll_until_the_run_ends(state: &mut AppState) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while state.is_tracking() {
+            assert!(std::time::Instant::now() < deadline, "worker never ended");
+            state.poll_tracking();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn assert_run_seed_restored(state: &AppState) {
+        let seed = state.seed.unwrap();
+        assert_eq!(seed.frame_index, 3);
+        assert_eq!(seed.position, tracker_core::Point::new(5.0, 5.0));
+        assert_eq!(
+            state.suggested_tracker(),
+            Some(tracker_core::TrackerKind::Color)
+        );
+    }
+
+    #[test]
+    fn discard_after_a_reseed_restores_the_seed_the_run_started_from() {
+        let mut state = reseeded_run();
+        state.discard_tracking();
+        assert_run_seed_restored(&state);
+    }
+
+    #[test]
+    fn end_of_run_restores_the_starting_seed_and_a_later_seed_wins() {
+        let mut state = reseeded_run();
+        poll_until_the_run_ends(&mut state);
+        assert_run_seed_restored(&state);
+
+        reseed_at(&mut state, 8);
+        state.start_tracking();
+        poll_until_the_run_ends(&mut state);
+        assert_eq!(state.seed.unwrap().frame_index, 8);
+    }
+
     #[test]
     fn pause_tracking_sets_paused_flag_and_is_gated_on_an_active_unpaused_run() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_pause_tracking());
         state.pause_tracking();
         assert!(!state.is_paused(), "no active run: pause must be a no-op");
@@ -851,7 +907,10 @@ mod tests {
 
     #[test]
     fn stop_tracking_is_gated_on_an_active_run_and_pushes_an_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_stop_tracking());
         state.stop_tracking();
         assert!(
@@ -912,7 +971,10 @@ mod tests {
 
     #[test]
     fn start_tracking_disarms_seed_and_calibration_modes() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         assert_eq!(state.mode(), Mode::PlacingSeed);
@@ -1005,7 +1067,10 @@ mod tests {
 
     #[test]
     fn discard_tracking_is_a_noop_without_an_active_run() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_discard_tracking());
         state.discard_tracking();
         assert!(state.events.is_empty());
@@ -1015,7 +1080,10 @@ mod tests {
 
     #[test]
     fn poll_tracking_updates_live_reps_every_30_processed_frames() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(200)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(200)),
+        );
         state.job = Job::Tracking {
             handle: dummy_tracking_handle(),
             paused: false,
@@ -1082,7 +1150,10 @@ mod tests {
 
     #[test]
     fn live_reps_resets_when_a_new_run_starts() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.live_reps = Some(3);
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
@@ -1117,7 +1188,10 @@ mod tests {
 
     #[test]
     fn job_is_idle_by_default_and_exactly_one_variant_active_at_a_time() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(matches!(state.job, Job::Idle));
         assert!(!state.is_tracking());
         assert!(!state.is_exporting());
@@ -1138,7 +1212,10 @@ mod tests {
         // reversed (or skipped), the job would still read as `Tracking`, or
         // `start_export` would silently clobber a live tracking handle. Both
         // are exactly the illegal-overlap states `Job` exists to rule out.
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(30)),
+        );
         state.tracking_run = TrackingRunState::started();
         state.tracking_run.gap_count = 0;
         let bar_path = one_rep_bar_path();
@@ -1160,5 +1237,22 @@ mod tests {
             !state.is_tracking(),
             "tracking and exporting are mutually exclusive"
         );
+    }
+
+    #[test]
+    fn auto_export_remembers_the_calibration_it_wrote() {
+        let mut state = super::super::test_support::state_in_review();
+        let results = state.results.clone().unwrap();
+        state.start_export(&results);
+        assert!(!state.exports_predate_calibration());
+
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        state.set_calibration_length(0.5);
+        assert!(state.exports_predate_calibration());
+        // Back to the exported calibration: nothing is out of date.
+        state.set_calibration_length(1.0);
+        assert!(!state.exports_predate_calibration());
     }
 }

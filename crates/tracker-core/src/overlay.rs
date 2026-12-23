@@ -112,7 +112,7 @@ impl OverlayStyleBuilder {
         self
     }
 
-    /// Color of polyline segments that cross an interpolated/gap point.
+    /// Color of polyline segments that cross a Gap (see `segment_crosses_gap`).
     pub fn gap_color(mut self, color: Color) -> Self {
         self.gap_color = color;
         self
@@ -219,10 +219,18 @@ fn draw_filled_rect(frame: &mut Frame, x: i64, y: i64, w: i64, h: i64, color: Co
     }
 }
 
+/// Whether the path segment from `from` to `to` (each a video frame index and
+/// its `Source`) is part of a Gap and must be drawn in the gap colour: either
+/// end is interpolated, or the two points are not adjacent frames (a reseed
+/// leaves a hole with no points in it at all).
+pub fn segment_crosses_gap(from: (u64, Source), to: (u64, Source)) -> bool {
+    from.1 == Source::Interpolated || to.1 == Source::Interpolated || to.0 != from.0 + 1
+}
+
 /// Renders the Bar Path onto `frame` up to and including
 /// `current_frame_index`: a polyline through path points (green for
-/// tracked-to-tracked segments, orange wherever a segment touches an
-/// interpolated/gap point), a marker at the point recorded at
+/// tracked-to-tracked segments, orange wherever `segment_crosses_gap`), a
+/// marker at the point recorded at
 /// `current_frame_index` (if any), and — if `style.show_legend()` — a
 /// small legend box of color swatches in the top-left corner.
 ///
@@ -244,7 +252,7 @@ pub fn render_overlay(
     for pair in points.windows(2) {
         let a = pair[0];
         let b = pair[1];
-        let color = if a.source == Source::Interpolated || b.source == Source::Interpolated {
+        let color = if segment_crosses_gap((a.frame_index, a.source), (b.frame_index, b.source)) {
             style.gap_color
         } else {
             style.path_color
@@ -260,7 +268,7 @@ pub fn render_overlay(
         );
     }
 
-    if let Some(current) = points.last() {
+    if let Some(current) = path.position_at(current_frame_index) {
         draw_marker(
             frame,
             current.position.x.round() as i64,
@@ -438,6 +446,43 @@ mod tests {
         assert_eq!(frame.pixel(50, 50), Some(style.marker_color()));
     }
 
+    /// A reseed hole: frames 2..=6 have no point at all.
+    fn path_with_a_reseed_hole() -> BarPath {
+        let samples = vec![
+            sample(0, 30.0, 30.0, Source::Tracked),
+            sample(1, 30.0, 40.0, Source::Tracked),
+            sample(7, 50.0, 40.0, Source::Tracked),
+        ];
+        BarPath::new(&samples, &[], tb(), 0)
+    }
+
+    #[test]
+    fn render_overlay_draws_no_marker_and_gap_colour_across_a_reseed_hole() {
+        let style = OverlayStyle::builder()
+            .line_thickness(1)
+            .marker_radius(2)
+            .show_legend(false)
+            .build();
+        let path = path_with_a_reseed_hole();
+
+        let mut inside_hole = blank_frame(60, 60);
+        render_overlay(&mut inside_hole, &path, 4, &style);
+        assert_ne!(inside_hole.pixel(30, 40), Some(style.marker_color()));
+
+        let mut after_hole = blank_frame(60, 60);
+        render_overlay(&mut after_hole, &path, 7, &style);
+        assert_eq!(after_hole.pixel(40, 40), Some(style.gap_color()));
+    }
+
+    #[test]
+    fn segment_crosses_gap_on_interpolated_ends_and_skipped_frames() {
+        let tracked = Source::Tracked;
+        assert!(!segment_crosses_gap((4, tracked), (5, tracked)));
+        assert!(segment_crosses_gap((4, tracked), (6, tracked)));
+        assert!(segment_crosses_gap((4, Source::Interpolated), (5, tracked)));
+        assert!(segment_crosses_gap((4, tracked), (5, Source::Interpolated)));
+    }
+
     #[test]
     fn render_overlay_only_draws_up_to_current_frame_index() {
         let mut frame = blank_frame(60, 60);
@@ -482,6 +527,7 @@ mod tests {
         let reps = vec![Rep {
             eccentric_start: 0,
             bottom: 1,
+            concentric_start: 1,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();
@@ -502,6 +548,7 @@ mod tests {
         let reps = vec![Rep {
             eccentric_start: 0,
             bottom: 1,
+            concentric_start: 1,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();

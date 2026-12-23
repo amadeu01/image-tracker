@@ -247,7 +247,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         col(2, &row.peak, text_color);
         col(3, &row.mean, text_color);
         match row.loss {
-            Some(loss) => col(4, &format!("-{:.1}%", loss.max(0.0)), loss_color),
+            Some(loss) => col(4, &palette::format_velocity_loss(loss), loss_color),
             None => col(4, "—", weak_color),
         }
         // ▶ (or ■ while looping) button, right-aligned; its response is
