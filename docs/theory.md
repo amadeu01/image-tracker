@@ -871,6 +871,11 @@ max-channel case split — see §4), and keep three summary values: the
 **circular mean** of hue (vectors summed, each as long as its pixel's
 saturation, angle of the resultant — wraparound-safe for reds and deaf to
 grey pixels, §4) and the plain **medians** of saturation and value.
+`r` is the radius `suggest_tracker` judged the seed with (5), not the
+Template tracker's `patch_radius`: a patch that wide around a small Marker is
+mostly background. `ColorTracker::at_seed` is the one constructor both the
+tracking run and `compare` use, and it filters the seed patch through the same
+Preprocessor chain as every search window.
 
 *Match + track* (`ColorModel::matches` + `ColorTracker::step`,
 `color_tracker.rs`): a pixel matches iff it passes three independent band

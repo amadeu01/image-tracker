@@ -30,9 +30,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use tracker_core::{
-    BarPath, CircleTracker, ColorModel, ColorModelConfig, ColorTracker, FrameSource, Point,
-    Preprocessor, PreprocessorChain, Sample, Source, StepOutcome, TemplateTracker, Timebase, Track,
-    Tracker, TrackerKind, TrackerSuggestionConfig,
+    BarPath, CircleTracker, ColorTracker, FrameSource, Point, Preprocessor, PreprocessorChain,
+    Sample, Source, StepOutcome, TemplateTracker, Timebase, Track, Tracker, TrackerKind,
+    TrackerSuggestionConfig,
 };
 
 use crate::ffmpeg_source::FfmpegFrameSource;
@@ -447,16 +447,10 @@ pub fn run_strategy(
             TemplateTracker::new(&seed_frame, seed_position, tracker_config)
                 .map_err(|e| format!("seed patch out of bounds: {e:?}"))?,
         ),
-        TrackerSelection::Color => {
-            let model = ColorModel::learn(
-                &seed_frame,
-                seed_position,
-                tracker_config.patch_radius(),
-                ColorModelConfig::default(),
-            )
-            .map_err(|e| format!("seed patch out of bounds for color model: {e:?}"))?;
-            AnyTracker::Color(ColorTracker::new(model, color_tracker_config))
-        }
+        TrackerSelection::Color => AnyTracker::Color(
+            ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config)
+                .map_err(|e| format!("seed patch out of bounds for color model: {e:?}"))?,
+        ),
         TrackerSelection::Circle => AnyTracker::Circle(
             CircleTracker::new(
                 &seed_frame,
