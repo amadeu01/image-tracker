@@ -16,6 +16,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::timeline;
+
 /// Everything that can go wrong encoding a video via ffmpeg.
 #[derive(Debug)]
 pub enum FfmpegEncodeError {
@@ -158,7 +160,7 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg("yuv420p")
             .arg("-movflags")
             .arg("+faststart")
-            .arg(out_path)
+            .arg(timeline::file_arg(out_path))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

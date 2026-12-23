@@ -218,7 +218,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .arg("stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,start_time,duration:format=start_time,duration:stream_side_data=rotation")
         .arg("-of")
         .arg("json")
-        .arg(path)
+        .arg(timeline::file_arg(path))
         .output()
         .map_err(|_| ProbeError::FfprobeNotFound)?;
 

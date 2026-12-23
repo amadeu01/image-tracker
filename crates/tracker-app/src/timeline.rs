@@ -19,7 +19,7 @@ use std::path::Path;
 /// one raw RGB24 frame per frame index on stdout.
 pub fn sequential_decode_args(path: &Path, fps_num: u64, fps_den: u64) -> Vec<OsString> {
     let mut args = to_args(["-v", "error", "-i"]);
-    args.push(input_arg(path));
+    args.push(file_arg(path));
     args.extend(to_args(FIRST_VIDEO_STREAM));
     if let Some(filter) = resample_filter(fps_num, fps_den) {
         args.extend(to_args(["-vf", filter.as_str()]));
@@ -39,7 +39,7 @@ pub fn seek_args(path: &Path, fps_num: u64, fps_den: u64, index: u64) -> Vec<OsS
     let lead = index.min(SEEK_LEAD_FRAMES);
     let start = format!("{:.6}", seek_seconds(index - lead, fps_num, fps_den));
     let mut args = to_args(["-v", "error", "-ss", start.as_str(), "-i"]);
-    args.push(input_arg(path));
+    args.push(file_arg(path));
     args.extend(to_args(FIRST_VIDEO_STREAM));
     if let Some(filter) = resample_filter(fps_num, fps_den) {
         let filter = format!(r"{filter},select=gte(n\,{lead})");
@@ -129,9 +129,13 @@ const FIRST_VIDEO_STREAM: [&str; 2] = ["-map", "0:v:0"];
 
 const RAW_RGB_TO_STDOUT: [&str; 5] = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
 
-/// How `path` is named to ffmpeg as an input.
-fn input_arg(path: &Path) -> OsString {
-    path.as_os_str().to_owned()
+/// How `path` is named to ffmpeg and ffprobe, as an input or an output.
+/// Without the explicit protocol, a relative `a:b.mp4` is read as a URL in a
+/// protocol called `a` and fails with "Protocol not found".
+pub fn file_arg(path: &Path) -> OsString {
+    let mut arg = OsString::from("file:");
+    arg.push(path);
+    arg
 }
 
 /// Seconds-since-start timestamp of `frame_index`.
@@ -159,7 +163,7 @@ mod tests {
                 "-v",
                 "error",
                 "-i",
-                "/v/in.mp4",
+                "file:/v/in.mp4",
                 "-map",
                 "0:v:0",
                 "-vf",
@@ -184,7 +188,7 @@ mod tests {
                 "-ss",
                 "0.601667",
                 "-i",
-                "/v/in.mp4",
+                "file:/v/in.mp4",
                 "-map",
                 "0:v:0",
                 "-vf",
@@ -205,6 +209,12 @@ mod tests {
         let args = seek_args(Path::new("/v/in.mp4"), 30, 1, 7);
         assert!(args.contains(&OsString::from("0.000000")));
         assert!(args.contains(&OsString::from(r"fps=30/1:start_time=0,select=gte(n\,7)")));
+    }
+
+    #[test]
+    fn a_path_is_named_so_a_colon_in_it_is_not_read_as_a_protocol() {
+        assert_eq!(file_arg(Path::new("a:b.mp4")), "file:a:b.mp4");
+        assert_eq!(file_arg(Path::new("/v/in.mp4")), "file:/v/in.mp4");
     }
 
     #[test]
