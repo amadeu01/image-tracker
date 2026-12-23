@@ -20,12 +20,13 @@ pub(crate) struct PartialFile {
 impl PartialFile {
     pub(crate) fn new(destination: &Path) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        // `<stem>.<pid>-<n>.partial.<ext>`: unique to this write, and still
-        // ending in the destination's extension, which is how ffmpeg chooses
-        // the container.
-        let mut name = OsString::from(destination.file_stem().unwrap_or_default());
-        name.push(format!(
-            ".{}-{}.partial",
+        // `tracker-app-<pid>-<n>.partial.<ext>`: unique to this write, ours to
+        // recognise if one is left behind, and still ending in the
+        // destination's extension, which is how ffmpeg chooses the container.
+        // The destination's own name is left out, so that a name already near
+        // the filesystem's limit does not push this one over it.
+        let mut name = OsString::from(format!(
+            "tracker-app-{}-{}.partial",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -56,5 +57,27 @@ impl Drop for PartialFile {
     fn drop(&mut self) {
         // After a successful `commit` there is nothing left under this name.
         let _ = std::fs::remove_file(&self.temp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_clips::TempDir;
+
+    #[test]
+    fn an_export_with_a_name_near_the_filesystem_limit_can_still_be_written() {
+        let dir = TempDir::new("long-name");
+        // A video stem of 235 bytes gives a legal 247-byte overlay name.
+        let name = format!("{}.overlay.mp4", "a".repeat(235));
+        let destination = dir.path().join(&name);
+
+        let partial = PartialFile::new(&destination);
+        std::fs::write(partial.path(), b"export").expect("write the partial file");
+        assert_eq!(partial.path().parent(), destination.parent());
+        assert_eq!(partial.path().extension(), destination.extension());
+        partial.commit().expect("commit");
+
+        assert_eq!(std::fs::read(&destination).expect("read"), b"export");
     }
 }
