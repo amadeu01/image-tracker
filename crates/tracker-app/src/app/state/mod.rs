@@ -541,7 +541,7 @@ impl AppState {
                 let placed = if first_point.is_some() { 1 } else { 0 };
                 format!(
                     "Click one edge of a plate → then the opposite edge → set its real size \
-                     below (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
+                     in the length (m) field above (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
                      {placed} of 2 points placed."
                 )
             }
@@ -987,6 +987,18 @@ mod tests {
         // Third click restarts the pair (see `third_click_restarts_the_pair`).
         let after_second = state.banner_text();
         assert!(after_second.contains("0 of 2 points placed"));
+    }
+
+    #[test]
+    fn calibration_banner_points_at_the_length_field_above_it() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        let text = state.banner_text();
+        assert!(text.contains("length (m) field above"), "{text}");
+        assert!(!text.contains("below"), "{text}");
     }
 
     #[test]
