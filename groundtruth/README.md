@@ -30,9 +30,16 @@ ground truth rather than the tracker's opinion of itself.
   labelling/re-labelling and inspecting frames.
 - **`extract_frames.sh`** — regenerates `frames/` from `test_videos/`.
 
+## Frame indices in v1-v3
+
+The `frame_index` values of `v1`-`v3` are stored-frame numbers: the position
+of the frame in the video file, which is what `extract_frames.sh` selects.
+They differ from the tracker's frame indices for the same pictures.
+
 ## How to use (fresh clone)
 
-1. Extract the sampled frames (needs the clips under `test_videos/`):
+1. Extract the sampled frames (needs the clips under `test_videos/`, and
+   ffmpeg >= 5.1 for `-fps_mode`):
 
    ```bash
    ./groundtruth/extract_frames.sh
