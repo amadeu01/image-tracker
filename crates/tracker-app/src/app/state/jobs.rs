@@ -212,6 +212,7 @@ impl AppState {
         };
         self.clear_run_outputs();
         self.tracking_run = TrackingRunState::started();
+        self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
         self.mode = Mode::ViewOnly;
@@ -309,6 +310,7 @@ impl AppState {
         if finished {
             self.bar_path = self.tracking_run.bar_path.clone();
             self.job = Job::Idle;
+            self.restore_run_seed();
             if let Some(e) = &self.tracking_run.error {
                 self.push_event(EventLevel::Error, format!("tracking error: {e}"));
             } else {
@@ -758,6 +760,7 @@ impl AppState {
         }
         self.job = Job::Idle;
         self.clear_run_outputs();
+        self.restore_run_seed();
         self.mode = Mode::PlacingSeed;
         self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
@@ -806,6 +809,71 @@ mod tests {
     }
 
     // -- Task 10.4: session lifecycle controls ------------------------------
+
+    /// A run started from a Seed on frame 3, paused and manually reseeded on
+    /// frame 6. The worker never gets a video, so it only ever errors.
+    fn reseeded_run() -> AppState {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.settings.auto_resume_on_loss = false;
+        state.toggle_placing_seed();
+        state.set_frame(3);
+        state.place_seed(tracker_core::Point::new(5.0, 5.0));
+        state.note_seed_suggestion(tracker_core::TrackerKind::Color);
+        state.start_tracking();
+        state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+        reseed_at(&mut state, 6);
+        state.note_seed_suggestion(tracker_core::TrackerKind::Template);
+        state.resume_tracking();
+        assert_eq!(state.seed.unwrap().frame_index, 6, "marker on the click");
+        state
+    }
+
+    fn reseed_at(state: &mut AppState, frame: i64) {
+        state.set_frame(frame);
+        state.set_mode(Mode::PlacingSeed);
+        state.place_seed(tracker_core::Point::new(2.0, 2.0));
+    }
+
+    fn poll_until_the_run_ends(state: &mut AppState) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while state.is_tracking() {
+            assert!(std::time::Instant::now() < deadline, "worker never ended");
+            state.poll_tracking();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn assert_run_seed_restored(state: &AppState) {
+        let seed = state.seed.unwrap();
+        assert_eq!(seed.frame_index, 3);
+        assert_eq!(seed.position, tracker_core::Point::new(5.0, 5.0));
+        assert_eq!(
+            state.suggested_tracker(),
+            Some(tracker_core::TrackerKind::Color)
+        );
+    }
+
+    #[test]
+    fn discard_after_a_reseed_restores_the_seed_the_run_started_from() {
+        let mut state = reseeded_run();
+        state.discard_tracking();
+        assert_run_seed_restored(&state);
+    }
+
+    #[test]
+    fn end_of_run_restores_the_starting_seed_and_a_later_seed_wins() {
+        let mut state = reseeded_run();
+        poll_until_the_run_ends(&mut state);
+        assert_run_seed_restored(&state);
+
+        reseed_at(&mut state, 8);
+        state.start_tracking();
+        poll_until_the_run_ends(&mut state);
+        assert_eq!(state.seed.unwrap().frame_index, 8);
+    }
 
     #[test]
     fn pause_tracking_sets_paused_flag_and_is_gated_on_an_active_unpaused_run() {

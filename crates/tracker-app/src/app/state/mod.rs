@@ -267,6 +267,10 @@ pub struct AppState {
     /// The Seed, once placed (task 2.4). `None` until the user clicks in
     /// `Mode::PlacingSeed`.
     pub seed: Option<Seed>,
+    /// The Seed the active run started from, with its suggested tracker.
+    /// A manual reseed overwrites `seed`, so this is put back when the run
+    /// ends; `None` outside a run.
+    run_seed: Option<(Seed, Option<tracker_core::TrackerKind>)>,
     /// The resolved Calibration (task 2.5), once both points have been
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
@@ -396,6 +400,7 @@ impl AppState {
             mode: Mode::ViewOnly,
             current_frame: 0,
             seed: None,
+            run_seed: None,
             calibration: None,
             last_calibration_segment: None,
             status: String::new(),

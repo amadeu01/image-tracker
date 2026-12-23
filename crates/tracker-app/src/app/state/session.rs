@@ -146,6 +146,16 @@ impl AppState {
         );
     }
 
+    /// Puts back the Seed (and suggested tracker) the run started from, so
+    /// Re-track and Discard do not begin at a reseed frame. A no-op when no
+    /// run is waiting to be undone, so a Seed placed later is left alone.
+    pub(super) fn restore_run_seed(&mut self) {
+        if let Some((seed, suggestion)) = self.run_seed.take() {
+            self.seed = Some(seed);
+            self.suggested_tracker = suggestion;
+        }
+    }
+
     /// Record a calibration click at the given image-pixel position. Only
     /// takes effect in `Mode::Calibrating`.
     ///
