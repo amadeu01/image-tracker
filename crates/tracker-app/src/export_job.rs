@@ -10,7 +10,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use crate::partial_file::PartialFile;
@@ -58,9 +58,23 @@ pub struct ExportHandle {
 }
 
 impl ExportHandle {
-    /// Takes every message the worker has sent so far, without blocking.
-    pub fn drain(&self) -> Vec<ExportMessage> {
-        self.messages.try_iter().collect()
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<ExportMessage>) -> Self {
+        Self { messages }
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. The
+    /// flag is true once the worker has ended and nothing more can arrive.
+    pub fn drain(&self) -> (Vec<ExportMessage>, bool) {
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return (messages, false),
+                Err(TryRecvError::Disconnected) => return (messages, true),
+            }
+        }
     }
 }
 

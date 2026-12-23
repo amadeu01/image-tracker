@@ -421,7 +421,7 @@ impl AppState {
             return false;
         };
         let mut any = false;
-        let messages = handle.drain();
+        let (messages, worker_gone) = handle.drain();
         for msg in messages {
             any = true;
             match msg {
@@ -459,6 +459,15 @@ impl AppState {
                     self.job = Job::Idle;
                 }
             }
+        }
+        // `Done` and `Error` have set the job idle by now.
+        if worker_gone && self.is_benchmarking() {
+            self.push_event(
+                EventLevel::Error,
+                "strategy benchmark error: the strategy test stopped unexpectedly",
+            );
+            self.job = Job::Idle;
+            any = true;
         }
         any
     }
@@ -536,7 +545,7 @@ impl AppState {
         };
         let mut any = false;
         let mut done = false;
-        let messages = handle.drain();
+        let (messages, worker_gone) = handle.drain();
         for msg in messages {
             any = true;
             match msg {
@@ -554,6 +563,12 @@ impl AppState {
                 }
                 ExportMessage::Done => done = true,
             }
+        }
+        if worker_gone && !done {
+            let e = "the export stopped unexpectedly".to_string();
+            self.push_event(EventLevel::Error, format!("export failed: {e}"));
+            self.export_errors.push(e);
+            (any, done) = (true, true);
         }
         if done {
             self.job = Job::Idle;
@@ -1385,5 +1400,112 @@ mod tests {
                 "{button}: {painted:?}"
             );
         }
+    }
+
+    // -- A worker that dies without saying so --------------------------------
+
+    /// The receiving end of a channel whose worker thread sent `messages` and
+    /// then ended.
+    fn from_ended_worker<T: Send + 'static>(messages: Vec<T>) -> std::sync::mpsc::Receiver<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for message in messages {
+                tx.send(message).expect("the receiver is alive");
+            }
+        })
+        .join()
+        .expect("the worker");
+        rx
+    }
+
+    fn state_exporting(messages: Vec<ExportMessage>) -> AppState {
+        let mut state = state_in_review();
+        state.job = Job::Exporting {
+            handle: ExportHandle::from_receiver(from_ended_worker(messages)),
+            kind: ExportKind::Auto,
+        };
+        state
+    }
+
+    fn state_benchmarking(messages: Vec<BenchmarkMessage>) -> AppState {
+        let mut state = state_in_review();
+        state.job = Job::Benchmarking {
+            handle: BenchmarkHandle::from_receiver(from_ended_worker(messages)),
+            progress: Some((0, 6)),
+        };
+        state
+    }
+
+    fn errors(state: &AppState) -> Vec<&str> {
+        state
+            .events
+            .iter()
+            .filter(|e| e.level == EventLevel::Error)
+            .map(|e| e.message.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_export_worker_that_dies_is_reported_and_unlocks_the_session() {
+        let written = PathBuf::from("x.csv");
+        let mut state = state_exporting(vec![ExportMessage::Written(written.clone())]);
+        assert!(state.poll_export(), "the UI must repaint");
+        assert_eq!(state.exported_files(), [written], "queued messages first");
+        assert_eq!(state.export_errors(), ["the export stopped unexpectedly"]);
+        assert_eq!(
+            errors(&state),
+            ["export failed: the export stopped unexpectedly"]
+        );
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn an_export_that_finishes_before_its_worker_ends_is_not_an_error() {
+        let mut state = state_exporting(vec![ExportMessage::Done]);
+        state.poll_export();
+        assert!(state.export_errors().is_empty());
+        assert!(errors(&state).is_empty());
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn a_benchmark_worker_that_dies_is_reported_and_unlocks_the_session() {
+        let mut state = state_benchmarking(vec![BenchmarkMessage::Progress {
+            strategy_index: 2,
+            total: 6,
+        }]);
+        assert!(state.poll_benchmark(), "the UI must repaint");
+        assert_eq!(
+            errors(&state),
+            ["strategy benchmark error: the strategy test stopped unexpectedly"]
+        );
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn a_benchmark_that_finishes_before_its_worker_ends_is_not_an_error() {
+        let mut state = state_benchmarking(vec![BenchmarkMessage::Done(Vec::new())]);
+        state.poll_benchmark();
+        assert!(errors(&state).is_empty());
+        assert!(state.benchmark_rows().is_some());
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn discard_unlocks_a_session_whose_tracking_worker_died() {
+        let mut state = state_with_active_run();
+        state.job = Job::Tracking {
+            handle: TrackingHandle::dead(),
+            paused: false,
+        };
+        assert!(!state.poll_tracking());
+        assert!(state.is_tracking(), "nothing notices the death by itself");
+        state.stop_tracking();
+        state.poll_tracking();
+        assert!(state.is_tracking(), "Finish has nobody to ask");
+
+        assert!(state.can_discard_tracking());
+        state.discard_tracking();
+        assert!(state.is_idle() && state.can_start_tracking());
     }
 }

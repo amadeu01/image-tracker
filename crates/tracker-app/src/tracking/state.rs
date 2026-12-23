@@ -393,6 +393,19 @@ pub struct TrackingHandle {
 }
 
 impl TrackingHandle {
+    /// The handle of a worker that died without `Done` or `Error`.
+    #[cfg(test)]
+    pub(crate) fn dead() -> Self {
+        let (_, messages) = std::sync::mpsc::channel();
+        let (reseed_tx, _) = std::sync::mpsc::channel();
+        let (control_tx, _) = std::sync::mpsc::channel();
+        Self {
+            messages,
+            reseed_tx,
+            control_tx,
+        }
+    }
+
     /// Takes every message the worker has sent so far, without blocking.
     pub fn drain(&self) -> Vec<TrackingMessage> {
         self.messages.try_iter().collect()

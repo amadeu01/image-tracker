@@ -26,7 +26,7 @@
 //! exercised by the manual `compare` runs against `test_videos/` instead.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use tracker_core::{
@@ -708,9 +708,23 @@ pub struct BenchmarkHandle {
 }
 
 impl BenchmarkHandle {
-    /// Takes every message the worker has sent so far, without blocking.
-    pub fn drain(&self) -> Vec<BenchmarkMessage> {
-        self.messages.try_iter().collect()
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<BenchmarkMessage>) -> Self {
+        Self { messages }
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. The
+    /// flag is true once the worker has ended and nothing more can arrive.
+    pub fn drain(&self) -> (Vec<BenchmarkMessage>, bool) {
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return (messages, false),
+                Err(TryRecvError::Disconnected) => return (messages, true),
+            }
+        }
     }
 }
 
