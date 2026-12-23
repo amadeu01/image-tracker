@@ -128,10 +128,16 @@ pub struct TrackingRunState {
     pub last_tracked_position: Option<Point>,
     pub session_state: Option<SessionState>,
     pub frames_processed: u64,
-    /// How many times this run has transitioned into `SessionState::NeedsReseed`
-    /// (i.e. how many gaps the user has had to reseed through), used by the
-    /// side panel's tracking status section (task 7.2).
+    /// Gaps opened so far, whether they closed by themselves or paused the
+    /// run; the side panel's tracking status and the live footer show this.
+    /// Replaced by the `BarPath`'s own count at `Done`.
     pub gap_count: u64,
+    /// Pauses (`SessionState::NeedsReseed`) the run has been reseeded out of.
+    pub reseed_count: u64,
+    /// The worker paused and has not yet answered with a reseeded frame.
+    /// Kept apart from `session_state`, which the UI clears optimistically
+    /// as soon as it sends a reseed.
+    awaiting_reseed: bool,
     pub error: Option<String>,
     pub bar_path: Option<BarPath>,
     /// Every sample reported so far this run (task 10.8), mirroring what the
@@ -163,10 +169,15 @@ impl TrackingRunState {
                 source,
                 state,
             } => {
-                if state == SessionState::NeedsReseed
-                    && self.session_state != Some(SessionState::NeedsReseed)
+                if source == SampleSource::Interpolated
+                    && self.last_source != Some(SampleSource::Interpolated)
                 {
                     self.gap_count += 1;
+                }
+                if state == SessionState::NeedsReseed {
+                    self.awaiting_reseed = true;
+                } else if std::mem::take(&mut self.awaiting_reseed) {
+                    self.reseed_count += 1;
                 }
                 self.last_frame_index = Some(video_frame_index);
                 self.last_position = Some(position);
@@ -205,6 +216,9 @@ impl TrackingRunState {
                 false
             }
             TrackingMessage::Done(bar_path) => {
+                // The path does not record a gap that was still coasting when
+                // the run ended; agree with Results and the exports.
+                self.gap_count = bar_path.gaps().len() as u64;
                 self.bar_path = Some(bar_path);
                 self.running = false;
                 true
@@ -546,6 +560,22 @@ mod tests {
         });
         state.apply(paused(9));
         assert_eq!(state.gap_count, 2);
+    }
+
+    #[test]
+    fn a_finished_run_reports_the_gap_count_of_its_bar_path() {
+        // Ended while still coasting: the path records no gap for it.
+        let mut state = TrackingRunState::started();
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 3,
+            position: Point::new(0.0, 0.0),
+            source: SampleSource::Interpolated,
+            state: SessionState::Tracking,
+        });
+        assert_eq!(state.gap_count, 1);
+        let tb = Timebase::new(30, 1).unwrap();
+        state.apply(TrackingMessage::Done(BarPath::new(&[], &[], tb, 0)));
+        assert_eq!(state.gap_count, 0);
     }
 
     #[test]

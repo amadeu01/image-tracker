@@ -338,6 +338,71 @@ mod tests {
         rx.try_iter().collect()
     }
 
+    /// Misses on two separate stretches of step calls: frames 4..=7 (short
+    /// enough to coast) and frames 10..=15 (long enough to pause).
+    struct TwoGapTracker {
+        calls: u64,
+    }
+
+    impl Tracker for TwoGapTracker {
+        fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            let call = self.calls;
+            self.calls += 1;
+            if (3..=6).contains(&call) || (9..=14).contains(&call) {
+                StepOutcome::Miss
+            } else {
+                StepOutcome::Found {
+                    position: Point::new(1.0, 1.0),
+                    score: 1.0,
+                    identity_confidence: 1.0,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_counts_match_the_path_after_a_coasted_gap_and_a_manual_reseed() {
+        let mut source = frame_source_with(2, 2, 20);
+        let mut session = TrackingSession::new(
+            TwoGapTracker { calls: 0 },
+            0,
+            Point::new(1.0, 1.0),
+            session_config(TrackerTuning::default()),
+        );
+        let (tx, rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        reseed_tx
+            .send(ReseedCommand {
+                video_frame_index: 15,
+                position: Point::new(1.0, 1.0),
+            })
+            .unwrap();
+
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+
+        let mut run = TrackingRunState::started();
+        for message in rx.try_iter() {
+            run.apply(message);
+            // The GUI clears the pause as soon as it sends the reseed, before
+            // the worker's answer arrives. That must not hide the reseed.
+            if run.session_state == Some(SessionState::NeedsReseed) {
+                run.session_state = Some(SessionState::Tracking);
+            }
+        }
+        assert_eq!(session.gaps().len(), 2);
+        assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+    }
+
     #[test]
     fn coasted_frames_are_reported_as_interpolated() {
         // Step calls 3..=6 are frames 4..=7: a gap short enough to coast.

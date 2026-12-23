@@ -323,7 +323,7 @@ impl AppState {
                     let results = SessionResults::build(
                         bar_path,
                         self.calibration,
-                        self.tracking_run.gap_count,
+                        self.tracking_run.reseed_count,
                     );
                     match &results.velocity {
                         Ok(v) => {
@@ -782,7 +782,7 @@ mod tests {
             meta(Some(30)),
         );
         state.tracking_run = TrackingRunState::started();
-        state.tracking_run.gap_count = 1;
+        state.tracking_run.reseed_count = 1;
         let bar_path = one_rep_bar_path();
         state.tracking_run.bar_path = Some(bar_path);
         let finished = state.tracking_run.apply(tracking::TrackingMessage::Done(
@@ -795,9 +795,10 @@ mod tests {
         state.bar_path = state.tracking_run.bar_path.clone();
         if let Some(bp) = state.bar_path.clone() {
             let results =
-                SessionResults::build(bp, state.calibration, state.tracking_run.gap_count);
+                SessionResults::build(bp, state.calibration, state.tracking_run.reseed_count);
             assert_eq!(results.reps.len(), 1);
-            assert_eq!(results.quality.gap_count, 1);
+            assert_eq!(results.quality.reseed_count, 1);
+            assert_eq!(results.quality.gap_count, 0, "the path has no gap");
             state.results = Some(results);
         }
         assert!(state.results.is_some());
