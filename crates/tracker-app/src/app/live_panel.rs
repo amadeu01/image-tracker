@@ -144,9 +144,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     ui.add_space(12.0);
 
     // -- Velocity loss progress bar vs rep 1 ------------------------------
-    let latest_loss = summary
-        .and_then(|s| s.rep_losses.iter().rev().flatten().copied().next())
-        .map(|l| l.max(0.0));
+    let latest_loss = summary.and_then(|s| s.rep_losses.iter().rev().flatten().copied().next());
     section_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -155,7 +153,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
                         let sev = palette::loss_severity(loss, threshold);
                         let col = palette::loss_severity_color(dark_mode, sev);
                         ui.label(
-                            egui::RichText::new(format!("−{loss:.1}%"))
+                            egui::RichText::new(palette::format_velocity_loss(loss))
                                 .monospace()
                                 .size(15.0)
                                 .strong()
@@ -174,7 +172,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
         ui.add_space(6.0);
         paint_loss_bar(
             ui,
-            latest_loss.unwrap_or(0.0),
+            latest_loss.unwrap_or(0.0).max(0.0),
             threshold,
             dark_mode,
             &chrome,
@@ -192,10 +190,13 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
                 );
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new(format!("stop at {threshold:.0}%"))
-                        .monospace()
-                        .size(11.0)
-                        .color(weak),
+                    egui::RichText::new(format!(
+                        "stop at {}",
+                        palette::format_threshold(threshold)
+                    ))
+                    .monospace()
+                    .size(11.0)
+                    .color(weak),
                 );
             });
         });
@@ -232,7 +233,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             match loss {
                                 Some(l) => ui.label(
-                                    egui::RichText::new(format!("−{:.1}%", l.max(0.0)))
+                                    egui::RichText::new(palette::format_velocity_loss(l))
                                         .monospace()
                                         .size(12.5)
                                         .color(loss_color),

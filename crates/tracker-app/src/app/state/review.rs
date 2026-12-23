@@ -874,4 +874,73 @@ mod tests {
         let texts = rendered_text(&mut state);
         assert!(texts.iter().any(|t| t == NOTE), "{texts:?}");
     }
+
+    /// A finished 30 fps run of two 100 px reps whose lifts take `lifts`
+    /// frames each, shown in `mode`.
+    fn two_reps_shown_in(lifts: [u64; 2], mode: DisplayMode) -> AppState {
+        let mut state = state_in_review();
+        let mut ys: Vec<f64> = Vec::new();
+        for lift in lifts {
+            ys.extend((0..=10).map(|i| i as f64 * 10.0));
+            ys.extend((1..=lift).map(|i| 100.0 - i as f64 * 100.0 / lift as f64));
+            ys.extend([0.0; 10]);
+        }
+        for (frame, &y) in ys.iter().enumerate() {
+            state
+                .tracking_run
+                .apply(tracking::TrackingMessage::Progress {
+                    video_frame_index: frame as u64,
+                    position: tracker_core::Point::new(0.0, y),
+                    source: tracker_core::Source::Tracked,
+                    state: tracker_core::SessionState::Tracking,
+                });
+        }
+        let samples: Vec<_> = (0..ys.len())
+            .map(|i| sample(i as u64, 0.0, ys[i], tracker_core::Source::Tracked))
+            .collect();
+        let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+        let bar_path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
+        state.bar_path = Some(bar_path.clone());
+        state.calibration = None;
+        state.set_results(SessionResults::build(bar_path, None, 0));
+        assert_eq!(state.results.as_ref().unwrap().reps.len(), 2);
+        state.set_display_mode(mode);
+        state
+    }
+
+    #[test]
+    fn a_faster_rep_reads_as_a_gain_in_results_and_live() {
+        for mode in [DisplayMode::Results, DisplayMode::Live] {
+            let mut state = two_reps_shown_in([20, 10], mode);
+            let texts = rendered_text(&mut state);
+            let gains: Vec<_> = texts
+                .iter()
+                .filter(|t| t.starts_with('+') && t.ends_with('%'))
+                .collect();
+            // Results: headline card and rep table. Live: bar and rep list.
+            assert_eq!(gains.len(), 2, "{mode:?}: {texts:?}");
+            assert!(
+                !texts
+                    .iter()
+                    .any(|t| t.starts_with("--") || t == "-0.0%" || t == "−0.0%"),
+                "{mode:?}: {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fractional_stop_threshold_is_shown_in_full() {
+        for (mode, expected) in [
+            (DisplayMode::Results, "over your 12.5% threshold"),
+            (DisplayMode::Live, "stop at 12.5%"),
+        ] {
+            let mut state = two_reps_shown_in([10, 20], mode);
+            state.settings_mut().stop_threshold_pct = 12.5;
+            let texts = rendered_text(&mut state);
+            assert!(
+                texts.iter().any(|t| t.contains(expected)),
+                "{mode:?}: {texts:?}"
+            );
+        }
+    }
 }
