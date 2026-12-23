@@ -60,7 +60,8 @@ fn banner_kind(state: &AppState) -> BannerKind {
         Phase::TrackingPath { .. } => BannerKind::Working,
         Phase::ComputingMetrics => BannerKind::Working,
         Phase::Review => {
-            if !state.export_errors().is_empty() {
+            let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
+            if calibrating || !state.export_errors().is_empty() {
                 BannerKind::ActionNeeded
             } else if state.is_exporting() {
                 BannerKind::Working

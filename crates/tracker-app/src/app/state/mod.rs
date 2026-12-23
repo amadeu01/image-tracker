@@ -275,6 +275,8 @@ pub struct AppState {
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     pub calibration: Option<tracker_core::Calibration>,
+    /// The Calibration the last auto-export wrote its files with.
+    exported_calibration: Option<tracker_core::Calibration>,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
@@ -402,6 +404,7 @@ impl AppState {
             seed: None,
             run_seed: None,
             calibration: None,
+            exported_calibration: None,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,
@@ -509,7 +512,8 @@ impl AppState {
                 };
             }
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
-            Phase::Review => {
+            // Calibrating a finished run needs the click instructions below.
+            Phase::Review if !matches!(self.mode, Mode::Calibrating { .. }) => {
                 if let Some(kind) = self.exporting_kind() {
                     let what = match kind {
                         ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
@@ -526,7 +530,7 @@ impl AppState {
                 return "Done — results in the panel. Exports written next to your video."
                     .to_string();
             }
-            Phase::Idle => {}
+            Phase::Review | Phase::Idle => {}
         }
         match self.mode {
             Mode::PlacingSeed => {
@@ -537,7 +541,7 @@ impl AppState {
                 let placed = if first_point.is_some() { 1 } else { 0 };
                 format!(
                     "Click one edge of a plate → then the opposite edge → set its real size \
-                     below (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
+                     in the length (m) field above (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
                      {placed} of 2 points placed."
                 )
             }
@@ -983,6 +987,18 @@ mod tests {
         // Third click restarts the pair (see `third_click_restarts_the_pair`).
         let after_second = state.banner_text();
         assert!(after_second.contains("0 of 2 points placed"));
+    }
+
+    #[test]
+    fn calibration_banner_points_at_the_length_field_above_it() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        let text = state.banner_text();
+        assert!(text.contains("length (m) field above"), "{text}");
+        assert!(!text.contains("below"), "{text}");
     }
 
     #[test]
