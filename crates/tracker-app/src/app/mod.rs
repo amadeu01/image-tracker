@@ -1238,4 +1238,55 @@ mod tests {
             }
         ));
     }
+
+    /// Hovers the picture, scrolls up over it and returns what was painted.
+    fn scroll_over_video(ctx: &egui::Context, app: &mut TrackerApp) -> Vec<String> {
+        let pos = egui::pos2(VIDEO_SCREEN[0] / 2.0, VIDEO_SCREEN[1] / 2.0);
+        run_video_frame(ctx, app, vec![]);
+        run_video_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 200.0),
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_video_frame(ctx, app, vec![wheel]);
+        // Smooth scrolling arrives over several frames.
+        let mut texts = Vec::new();
+        for _ in 0..30 {
+            texts = run_video_frame(ctx, app, vec![]);
+        }
+        texts
+    }
+
+    #[test]
+    fn scrolling_resizes_the_patch_only_before_a_run() {
+        for tracking in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+            let state = app.state.as_mut().unwrap();
+            state.toggle_placing_seed();
+            if tracking {
+                // A run paused for a reseed: seed placement is armed again.
+                state.place_seed(tracker_core::Point::new(200.0, 150.0));
+                state.start_tracking();
+                state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+                state.toggle_placing_seed();
+                assert!(state.is_awaiting_reseed());
+                assert_eq!(state.mode(), Mode::PlacingSeed);
+            }
+            let radius = state.settings().patch_radius;
+
+            let texts = scroll_over_video(&ctx, &mut app);
+            let state = app.state.as_ref().unwrap();
+            let hint = texts.iter().find(|t| t.starts_with("patch "));
+            let hint = hint.unwrap_or_else(|| panic!("no patch hint in {texts:?}"));
+            if tracking {
+                assert_eq!(state.settings().patch_radius, radius);
+                assert!(!hint.contains("scroll to resize"), "{hint}");
+            } else {
+                assert!(state.settings().patch_radius > radius);
+                assert!(hint.contains("scroll to resize"), "{hint}");
+            }
+        }
+    }
 }

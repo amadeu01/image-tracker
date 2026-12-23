@@ -93,6 +93,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // suppress seed/calibration interaction so hovering/clicking/scrolling
             // cannot overwrite the seed or mutate locked tuning mid-run.
             let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_edit_seed());
+            // A run keeps the patch radius it started with.
+            let tracking = app.state.as_ref().is_some_and(|s| s.is_tracking());
             let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
             let mode = match app.state.as_ref().map(|s| s.mode()) {
                 Some(Mode::PlacingSeed) if can_edit_seed => Mode::PlacingSeed,
@@ -116,7 +118,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 } else if cmd_or_ctrl && scroll_y.abs() > 0.0 {
                     let factor = (1.0 + scroll_y * 0.004).clamp(0.5, 2.0);
                     app.viewport.zoom_at(factor, anchor, canvas_rect, tex_size);
-                } else if mode == Mode::PlacingSeed && scroll_y.abs() > 0.0 {
+                } else if mode == Mode::PlacingSeed && !tracking && scroll_y.abs() > 0.0 {
                     // Accumulated smooth-scroll stepping for patch_radius (U3.1).
                     let steps = app.viewport.consume_patch_scroll(scroll_y);
                     if steps != 0 {
@@ -261,6 +263,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 tex_size,
                                 image_px,
                                 patch_radius,
+                                !tracking,
                             );
                         }
                         paint_precision_loupe(
@@ -294,6 +297,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             tex_size,
                             seed.position,
                             patch_radius,
+                            !tracking,
                         );
                     }
                     draw_crosshair(
@@ -614,13 +618,17 @@ fn draw_patch_hint(
     image_native_size: egui::Vec2,
     center_px: tracker_core::Point,
     radius: u32,
+    resizable: bool,
 ) {
     let Some(center) = image_px_to_screen(image_rect, image_native_size, center_px) else {
         return;
     };
     let scale_x = image_rect.width() / image_native_size.x.max(1.0);
     let side = 2 * radius + 1;
-    let text = format!("patch {side}\u{d7}{side} px \u{2014} scroll to resize");
+    let mut text = format!("patch {side}\u{d7}{side} px");
+    if resizable {
+        text.push_str(" \u{2014} scroll to resize");
+    }
     let galley =
         painter.layout_no_wrap(text, egui::FontId::proportional(12.0), egui::Color32::WHITE);
     let half_w = (radius as f32 + 0.5) * scale_x;
