@@ -25,6 +25,29 @@ use tracker_core::{
 
 pub type GradeError = String;
 
+/// A plate diameter must be a positive finite pixel count: it is a divisor
+/// (errors are expressed in plate-diameters) and the tolerance scale.
+fn check_plate_px(v: f64) -> Result<f64, GradeError> {
+    if v.is_finite() && v > 0.0 {
+        Ok(v)
+    } else {
+        Err(format!(
+            "--plate-px must be a positive finite number of pixels, got {v}"
+        ))
+    }
+}
+
+/// A tolerance is a distance, so it cannot be negative; zero means exact.
+fn check_tolerance_dia(v: f64) -> Result<f64, GradeError> {
+    if v.is_finite() && v >= 0.0 {
+        Ok(v)
+    } else {
+        Err(format!(
+            "--tolerance-dia must be a non-negative finite number, got {v}"
+        ))
+    }
+}
+
 /// Apparent plate diameter in pixels, used to express errors in
 /// plate-diameters. Default measured on the v3/v4 rig (464x832 footage):
 /// the circle fit in `docs/design/tracking-audit-2026-07-21.md` put the
@@ -55,11 +78,13 @@ pub fn parse_grade_args(args: &[String]) -> Result<GradeArgs, GradeError> {
             "--plate-px" => {
                 let v = args.get(i + 1).ok_or("--plate-px needs a value")?;
                 plate = v.parse().map_err(|_| format!("bad --plate-px: {v}"))?;
+                check_plate_px(plate)?;
                 i += 2;
             }
             "--tolerance-dia" => {
                 let v = args.get(i + 1).ok_or("--tolerance-dia needs a value")?;
                 tol = v.parse().map_err(|_| format!("bad --tolerance-dia: {v}"))?;
+                check_tolerance_dia(tol)?;
                 i += 2;
             }
             _ => {
@@ -227,4 +252,35 @@ pub fn print_report(r: &AccuracyReport, args: &GradeArgs) {
     );
     println!("  coasted while absent {}", r.coasted_while_absent);
     println!("  correctly absent     {}", r.correctly_absent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(flag: &str, value: &str) -> Result<GradeArgs, GradeError> {
+        let args = ["points.csv", "truth.csv", flag, value].map(String::from);
+        parse_grade_args(&args)
+    }
+
+    #[test]
+    fn plate_px_must_be_positive_and_finite() {
+        for bad in ["0", "-5", "nan", "inf"] {
+            let err = parse("--plate-px", bad).expect_err(bad);
+            assert!(err.contains("--plate-px"), "{err}");
+        }
+        assert_eq!(parse("--plate-px", "96").unwrap().plate_diameter_px, 96.0);
+    }
+
+    #[test]
+    fn tolerance_dia_must_be_non_negative_and_finite() {
+        for bad in ["-0.1", "nan", "inf"] {
+            let err = parse("--tolerance-dia", bad).expect_err(bad);
+            assert!(err.contains("--tolerance-dia"), "{err}");
+        }
+        for good in [0.0, 0.25] {
+            let args = parse("--tolerance-dia", &good.to_string()).unwrap();
+            assert_eq!(args.tolerance_diameters, good);
+        }
+    }
 }
