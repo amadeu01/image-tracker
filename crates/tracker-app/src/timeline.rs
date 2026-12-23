@@ -56,10 +56,43 @@ fn resample_filter(fps_num: u64, fps_den: u64) -> Option<String> {
     (fps_num > 0 && fps_den > 0).then(|| format!("fps={fps_num}/{fps_den}:start_time=0"))
 }
 
-/// Number of frames in the video, from ffprobe's `nb_frames`. `None` when
-/// the container does not say.
-pub fn frame_count(nb_frames: Option<&str>) -> Option<u64> {
-    nb_frames.and_then(|s| s.parse().ok())
+/// What ffprobe says about how long the first video stream lasts, as the
+/// strings it reports. Any of them may be missing or "N/A".
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VideoLength<'a> {
+    pub stream_start: Option<&'a str>,
+    pub stream_duration: Option<&'a str>,
+    pub format_start: Option<&'a str>,
+    pub format_duration: Option<&'a str>,
+    pub nb_frames: Option<&'a str>,
+}
+
+/// Number of frame indices in the video at `fps_num/fps_den`.
+///
+/// `nb_frames` counts stored pictures, which is a different number for a
+/// variable-rate clip and is missing altogether from MKV and WebM, so it is
+/// the last resort. First available of:
+///
+/// 1. the stream's end, measured from the start of the file, rounded;
+/// 2. the whole frames in the container's duration;
+/// 3. `nb_frames`.
+pub fn frame_count(length: VideoLength<'_>, fps_num: u64, fps_den: u64) -> Option<u64> {
+    let seconds = |raw: Option<&str>| raw.and_then(|s| s.parse::<f64>().ok());
+    let fps = fps_num as f64 / fps_den.max(1) as f64;
+    let usable = |frames: f64| (frames.is_finite() && frames >= 1.0).then_some(frames as u64);
+
+    let from_stream = seconds(length.stream_duration).and_then(|duration| {
+        let offset = seconds(length.stream_start).unwrap_or(0.0)
+            - seconds(length.format_start).unwrap_or(0.0);
+        usable(((offset + duration) * fps).round())
+    });
+    // The epsilon keeps a whole number of frames from flooring one short.
+    let from_format = || {
+        seconds(length.format_duration).and_then(|duration| usable((duration * fps + 1e-6).floor()))
+    };
+    from_stream
+        .or_else(from_format)
+        .or_else(|| length.nb_frames.and_then(|s| s.parse().ok()))
 }
 
 /// The rational frame rate that frame indices are counted at, given the
@@ -180,10 +213,14 @@ mod tests {
     }
 
     #[test]
-    fn frame_count_comes_from_the_containers_stored_count() {
-        assert_eq!(frame_count(Some("1910")), Some(1910));
-        assert_eq!(frame_count(Some("N/A")), None);
-        assert_eq!(frame_count(None), None);
+    fn frame_count_is_unknown_when_ffprobe_says_nothing_usable() {
+        let length = VideoLength {
+            stream_duration: Some("N/A"),
+            format_duration: Some("0.000000"),
+            nb_frames: Some("N/A"),
+            ..VideoLength::default()
+        };
+        assert_eq!(frame_count(length, 30, 1), None);
     }
 
     #[test]
