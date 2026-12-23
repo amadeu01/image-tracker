@@ -785,6 +785,7 @@ mod tests {
     };
     use super::*;
     use crate::app::state::WorkflowStep;
+    use crate::tracking::TrackingMessage;
 
     #[test]
     fn poll_tracking_done_populates_results_and_starts_export() {
@@ -1520,22 +1521,52 @@ mod tests {
         assert_everything_can_start(&state);
     }
 
-    #[test]
-    fn discard_unlocks_a_session_whose_tracking_worker_died() {
+    /// A run from the Seed `(5, 5)` on frame 3 whose worker sent `messages`
+    /// and then ended.
+    fn state_tracking(messages: Vec<TrackingMessage>) -> AppState {
         let mut state = state_with_active_run();
         state.job = Job::Tracking {
-            handle: TrackingHandle::dead(),
+            handle: TrackingHandle::from_receiver(from_ended_worker(messages)),
             paused: false,
         };
-        assert!(!state.poll_tracking());
-        assert!(state.is_tracking(), "nothing notices the death by itself");
-        state.stop_tracking();
-        state.poll_tracking();
-        assert!(state.is_tracking(), "Finish has nobody to ask");
+        state
+    }
 
-        assert!(state.can_discard_tracking());
-        state.discard_tracking();
-        assert!(state.is_idle() && state.can_start_tracking());
+    #[test]
+    fn a_tracking_worker_that_dies_is_reported_and_unlocks_the_session() {
+        let mut state = state_tracking(vec![TrackingMessage::Progress {
+            video_frame_index: 4,
+            position: tracker_core::Point::new(6.0, 6.0),
+            source: tracker_core::Source::Tracked,
+            state: tracker_core::SessionState::Tracking,
+        }]);
+
+        assert!(state.poll_tracking(), "the UI must repaint");
+
+        assert_eq!(
+            state.tracking_run.frames_processed, 1,
+            "queued messages first"
+        );
+        assert_eq!(
+            errors(&state),
+            ["tracking error: the tracking run stopped unexpectedly"]
+        );
+        assert_eq!(
+            state.tracking_run.status_line(),
+            "tracking error: the tracking run stopped unexpectedly"
+        );
+        assert!(state.bar_path.is_none(), "as after any tracking error");
+        assert_eq!(state.seed.unwrap().frame_index, 3);
+        assert!(state.is_idle() && state.can_start_tracking() && state.can_test_strategies());
+    }
+
+    #[test]
+    fn a_tracking_run_that_finishes_before_its_worker_ends_is_not_an_error() {
+        let mut state = state_tracking(vec![TrackingMessage::Done(one_rep_bar_path())]);
+        state.poll_tracking();
+        assert!(errors(&state).is_empty());
+        assert!(state.tracking_run.error.is_none());
+        assert!(state.bar_path.is_some());
     }
 
     #[test]
