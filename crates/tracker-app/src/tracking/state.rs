@@ -695,6 +695,27 @@ mod tests {
     }
 
     #[test]
+    fn live_summary_does_not_count_an_ascent_that_is_only_half_done() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        // One full rep and a short rest, then down again and half way up.
+        let mut ys: Vec<f64> = (0..=30).map(|i| i as f64 * 6.0).collect();
+        ys.extend((1..=30).map(|i| 180.0 - i as f64 * 6.0));
+        ys.extend([0.0; 15]);
+        ys.extend((1..=30).map(|i| i as f64 * 6.0));
+        ys.extend((1..=15).map(|i| 180.0 - i as f64 * 6.0));
+        for (frame, &y) in (0u64..).zip(&ys) {
+            state.apply(progress(frame, y));
+        }
+        assert_eq!(state.live_summary(tb, None).unwrap().completed_reps, 1);
+
+        for (frame, i) in (ys.len() as u64..).zip(16..=30) {
+            state.apply(progress(frame, 180.0 - f64::from(i) * 6.0));
+        }
+        assert_eq!(state.live_summary(tb, None).unwrap().completed_reps, 2);
+    }
+
+    #[test]
     fn reseed_at_same_frame_index_overwrites_sample_so_live_summary_stays_valid() {
         let tb = Timebase::new(30, 1).unwrap();
         let mut state = TrackingRunState::started();

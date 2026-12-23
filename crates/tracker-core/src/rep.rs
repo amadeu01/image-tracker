@@ -29,6 +29,13 @@
 //! 5. **Incomplete trailing reps are dropped** — an eccentric phase with no
 //!    following concentric phase (e.g. the clip ends mid-descent) is not
 //!    emitted, since depth/velocity metrics (5.4) for it would be bogus.
+//!    The same goes for an ascent still under way: when the ascending run
+//!    reaches the last sample and has travelled at least `min_displacement`
+//!    less than the descent, the rep is held back until more samples show
+//!    how far it gets. Live counting segments a partial series, so without
+//!    this a half-finished rep was counted, and graded as velocity loss. An
+//!    ascent that has all but recovered the descent is emitted, so a clip
+//!    that stops at lockout keeps its last rep.
 //!
 //! ## Indices
 //! `Rep` fields are indices into the `velocity` slice passed to
@@ -166,8 +173,8 @@ struct Run {
 
 /// Segments `velocity` into `Rep`s by the sign of `vy` (see module docs for
 /// the noise-robustness rules). Returns reps in chronological order;
-/// trailing incomplete reps (descent with no following ascent) are
-/// dropped.
+/// trailing incomplete reps (descent with no following ascent, or with an
+/// ascent still under way) are dropped.
 pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
     if velocity.len() < 2 {
         return Vec::new();
@@ -236,8 +243,13 @@ pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) 
             // never merged into a neighbor.
             let eccentric_travel = run_displacement(velocity, &runs[i]);
             let concentric_travel = run_displacement(velocity, &runs[j]);
+            // Rule 5: still ascending at the last sample, well short of
+            // where the descent started.
+            let unfinished = runs[j].end == velocity.len() - 1
+                && eccentric_travel - concentric_travel >= config.min_displacement;
             if eccentric_travel >= config.min_displacement
                 && concentric_travel >= config.min_displacement
+                && !unfinished
             {
                 reps.push(Rep {
                     eccentric_start,
@@ -484,6 +496,23 @@ mod tests {
         let velocity = series(&vys);
         let reps = segment_reps(&velocity, default_config());
         assert_eq!(reps.len(), 1);
+    }
+
+    #[test]
+    fn an_ascent_still_under_way_at_the_last_sample_is_not_a_rep() {
+        // 1 s down and 1 s up at 180 px/s, rest, then down again and only
+        // half way back up when the series ends.
+        let mut vys = vec![0.0; 15];
+        vys.extend(vec![180.0; 30]);
+        vys.extend(vec![-180.0; 30]);
+        vys.extend(vec![0.0; 15]);
+        vys.extend(vec![180.0; 30]);
+        vys.extend(vec![-180.0; 15]);
+        assert_eq!(segment_reps(&series(&vys), default_config()).len(), 1);
+
+        // Finishing the ascent completes the rep, still on the last sample.
+        vys.extend(vec![-180.0; 15]);
+        assert_eq!(segment_reps(&series(&vys), default_config()).len(), 2);
     }
 
     /// Boundary behavior: a phase whose displacement is exactly
