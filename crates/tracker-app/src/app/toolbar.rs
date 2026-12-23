@@ -237,37 +237,38 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         state.pause_tracking();
                     }
                     finish_discard_buttons(ui, state);
-                } else if ui
-                    .add_enabled(state.can_start_tracking(), egui::Button::new("Track"))
-                    .on_hover_text("start tracking the seeded object from its frame to the end")
-                    .clicked()
-                {
+                } else if job_button(
+                    ui,
+                    state,
+                    state.can_start_tracking(),
+                    "Track",
+                    "start tracking the seeded object from its frame to the end",
+                ) {
                     state.start_tracking();
                 }
 
-                if state.can_start_new_session() || state.can_retrack() {
+                // Shown throughout Review, so a running export disables them
+                // rather than making them vanish.
+                if state.in_review() {
                     ui.separator();
-                    if ui
-                        .add_enabled(state.can_retrack(), egui::Button::new("Re-track"))
-                        .on_hover_text(
-                            "clear this run's results and immediately start a new run \
+                    if job_button(
+                        ui,
+                        state,
+                        state.can_retrack(),
+                        "Re-track",
+                        "clear this run's results and immediately start a new run \
                          from the same seed and calibration",
-                        )
-                        .clicked()
-                    {
+                    ) {
                         state.retrack();
                     }
-                    if ui
-                        .add_enabled(
-                            state.can_start_new_session(),
-                            egui::Button::new("New session"),
-                        )
-                        .on_hover_text(
-                            "clear the seed, calibration, and results and start over \
+                    if job_button(
+                        ui,
+                        state,
+                        state.can_start_new_session(),
+                        "New session",
+                        "clear the seed, calibration, and results and start over \
                          on the same video",
-                        )
-                        .clicked()
-                    {
+                    ) {
                         state.start_new_session();
                     }
                 }
@@ -287,6 +288,24 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 }
             });
         });
+}
+
+/// A button that a running job can disable, saying what it is waiting for.
+/// Returns whether it was clicked.
+fn job_button(
+    ui: &mut egui::Ui,
+    state: &super::state::AppState,
+    enabled: bool,
+    label: &str,
+    hover: &str,
+) -> bool {
+    let mut response = ui
+        .add_enabled(enabled, egui::Button::new(label))
+        .on_hover_text(hover);
+    if let Some(why) = state.busy_hint() {
+        response = response.on_disabled_hover_text(why);
+    }
+    response.clicked()
 }
 
 /// Finish/Discard controls for an active run (task 15.4): shown both in the

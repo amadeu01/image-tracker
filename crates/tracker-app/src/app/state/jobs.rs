@@ -163,9 +163,9 @@ impl AppState {
     }
 
     /// Whether the "Track" action should currently be available: a Seed
-    /// must be placed, and no run already active.
+    /// must be placed, and no job already running.
     pub fn can_start_tracking(&self) -> bool {
-        self.seed.is_some() && !self.is_tracking()
+        self.seed.is_some() && self.is_idle()
     }
 
     /// Spawns a background tracking run from the current Seed, using this
@@ -351,10 +351,9 @@ impl AppState {
     }
 
     /// Whether the "Test strategies" button (task 11.4) should currently be
-    /// available: a Seed must be placed, and neither a tracking run nor
-    /// another benchmark is already active.
+    /// available: a Seed must be placed, and no job already running.
     pub fn can_test_strategies(&self) -> bool {
-        self.seed.is_some() && !self.is_tracking() && !self.is_benchmarking()
+        self.seed.is_some() && self.is_idle()
     }
 
     /// Spawns the background strategy benchmark (task 11.4): the fixed
@@ -765,7 +764,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        dummy_tracking_handle, meta, one_rep_bar_path, state_with_active_run,
+        dummy_tracking_handle, meta, one_rep_bar_path, state_in_review, state_with_active_run,
     };
     use super::*;
     use crate::app::state::WorkflowStep;
@@ -1024,7 +1023,7 @@ mod tests {
 
     #[test]
     fn start_tracking_from_review_clears_previous_results_and_export_errors() {
-        let mut state = super::super::test_support::state_in_review();
+        let mut state = state_in_review();
         state.export_errors.push("previous error".to_string());
         assert!(state.results.is_some());
         state.start_tracking();
@@ -1045,7 +1044,7 @@ mod tests {
 
     #[test]
     fn banner_text_reports_exporting_and_export_errors_honestly() {
-        let mut state = super::super::test_support::state_in_review();
+        let mut state = state_in_review();
         assert!(state.banner_text().contains("Exports written"));
 
         // While a rep-clip export job is still running, the banner must say
@@ -1241,7 +1240,7 @@ mod tests {
 
     #[test]
     fn auto_export_remembers_the_calibration_it_wrote() {
-        let mut state = super::super::test_support::state_in_review();
+        let mut state = state_in_review();
         let results = state.results.clone().unwrap();
         state.start_export(&results);
         assert!(!state.exports_predate_calibration());
@@ -1254,5 +1253,135 @@ mod tests {
         // Back to the exported calibration: nothing is out of date.
         state.set_calibration_length(1.0);
         assert!(!state.exports_predate_calibration());
+    }
+
+    // -- One job at a time -------------------------------------------------
+
+    /// Asks for every job-starting action, and for New session, while another
+    /// job runs: none may be offered, and none may replace the running one.
+    fn assert_nothing_else_can_start(state: &mut AppState) {
+        let running = std::mem::discriminant(&state.job);
+        let kind = state.exporting_kind();
+        assert!(!state.can_start_tracking(), "Track");
+        assert!(!state.can_test_strategies(), "Test strategies");
+        assert!(!state.can_start_new_session(), "New session");
+        assert!(!state.can_retrack(), "Re-track");
+        assert!(!state.can_export_rep_clips(), "Export all rep clips");
+
+        state.start_tracking();
+        state.start_strategy_benchmark();
+        state.retrack();
+        state.start_rep_clip_export();
+        state.start_new_session();
+
+        assert_eq!(std::mem::discriminant(&state.job), running);
+        assert_eq!(state.exporting_kind(), kind);
+        assert!(state.seed.is_some() && state.results.is_some());
+    }
+
+    fn poll_until_idle(state: &mut AppState) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !matches!(state.job, Job::Idle) {
+            assert!(std::time::Instant::now() < deadline, "job never ended");
+            state.poll_export();
+            state.poll_benchmark();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn assert_everything_can_start(state: &AppState) {
+        assert!(state.can_start_tracking());
+        assert!(state.can_test_strategies());
+        assert!(state.can_start_new_session());
+        assert!(state.can_retrack());
+        assert!(state.can_export_rep_clips());
+    }
+
+    #[test]
+    fn an_auto_export_blocks_every_other_job_until_it_finishes() {
+        let mut state = state_in_review();
+        let results = state.results.clone().unwrap();
+        state.start_export(&results);
+        assert_nothing_else_can_start(&mut state);
+        poll_until_idle(&mut state);
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn a_rep_clip_export_blocks_every_other_job_until_it_finishes() {
+        let mut state = state_in_review();
+        state.start_rep_clip_export();
+        assert_nothing_else_can_start(&mut state);
+        poll_until_idle(&mut state);
+        assert_everything_can_start(&state);
+    }
+
+    #[test]
+    fn a_strategy_benchmark_blocks_every_other_job_until_it_finishes() {
+        let mut state = state_in_review();
+        state.start_strategy_benchmark();
+        assert_nothing_else_can_start(&mut state);
+        poll_until_idle(&mut state);
+        assert_everything_can_start(&state);
+    }
+
+    /// One frame of the toolbar: each painted string and where its middle is.
+    fn toolbar_frame(
+        ctx: &egui::Context,
+        app: &mut crate::app::TrackerApp,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    shape.visual_bounding_rect().center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| crate::app::toolbar::show(ctx, app));
+        let mut painted = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
+        painted
+    }
+
+    #[test]
+    fn the_toolbar_keeps_its_review_buttons_during_an_export_and_says_why_they_wait() {
+        const WHY: &str = "available when the export finishes";
+        for button in ["Track", "Re-track", "New session"] {
+            let ctx = egui::Context::default();
+            ctx.style_mut(|s| {
+                s.interaction.tooltip_delay = 0.0;
+                s.interaction.show_tooltips_only_when_still = false;
+            });
+            let mut app = crate::app::TrackerApp::empty();
+            let mut state = state_in_review();
+            state.start_rep_clip_export();
+            app.state = Some(state);
+
+            toolbar_frame(&ctx, &mut app, vec![]);
+            let painted = toolbar_frame(&ctx, &mut app, vec![]);
+            let (_, at) = painted
+                .iter()
+                .find(|(text, _)| text == button)
+                .unwrap_or_else(|| panic!("no {button:?} in {painted:?}"));
+            toolbar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(*at)]);
+            toolbar_frame(&ctx, &mut app, vec![]);
+            let painted = toolbar_frame(&ctx, &mut app, vec![]);
+            assert!(
+                painted.iter().any(|(text, _)| text == WHY),
+                "{button}: {painted:?}"
+            );
+        }
     }
 }

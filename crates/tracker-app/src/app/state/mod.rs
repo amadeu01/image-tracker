@@ -651,15 +651,32 @@ impl AppState {
         format!("mode: {mode}  |  {seed_part}  |  {calibration_part}")
     }
 
+    /// Whether no background job is running. Everything that starts one
+    /// requires this: replacing a running `Job` would drop its handle, not
+    /// end its thread.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.job, Job::Idle)
+    }
+
+    /// Why starting another job has to wait, `None` when none is running.
+    pub fn busy_hint(&self) -> Option<&'static str> {
+        match self.job {
+            Job::Idle => None,
+            Job::Tracking { .. } => Some("available when the tracking run finishes"),
+            Job::Exporting { .. } => Some("available when the export finishes"),
+            Job::Benchmarking { .. } => Some("available when the strategy test finishes"),
+        }
+    }
+
     /// Whether the Review-step controls (New session / Re-track) are
-    /// available: only once a run has finished (`WorkflowStep::Review`).
-    fn in_review(&self) -> bool {
+    /// shown: only once a run has finished (`WorkflowStep::Review`).
+    pub fn in_review(&self) -> bool {
         self.current_step() == WorkflowStep::Review
     }
 
     /// Whether "New session" is currently available.
     pub fn can_start_new_session(&self) -> bool {
-        self.in_review()
+        self.in_review() && self.is_idle()
     }
 
     /// Resets everything (Seed, Calibration, results, events) and returns to
@@ -674,7 +691,6 @@ impl AppState {
         self.calibration = None;
         self.last_calibration_segment = None;
         self.suggested_tracker = None;
-        self.job = Job::Idle;
         self.clear_run_outputs();
         self.mode = Mode::ViewOnly;
         self.display_mode = DisplayMode::Results;
@@ -687,9 +703,9 @@ impl AppState {
     }
 
     /// Whether "Re-track" is currently available: Review step, and (since
-    /// it starts a fresh run immediately) a Seed to start from.
+    /// it starts a fresh run immediately) a tracking run can start.
     pub fn can_retrack(&self) -> bool {
-        self.in_review() && self.seed.is_some()
+        self.in_review() && self.can_start_tracking()
     }
 
     /// Keeps the Seed and Calibration, clears the previous run's results,
