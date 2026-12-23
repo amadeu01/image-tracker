@@ -252,7 +252,7 @@ back to `Miss` (catches confident-but-wrong locks):
 ```rust
 let outcome = match outcome {
     Found { position, .. } if in_gap && distance(last_pos, position) > max_reacquire_distance => Miss,
-    Found { score, .. }    if in_gap && score < reacquire_min_score                            => Miss,
+    Found { score, .. }    if in_gap && score < reacquire_min_score /* Template only */        => Miss,
     other => other,
 };
 match outcome {
@@ -605,7 +605,8 @@ chain.)
    that's too far away still returns `Miss`.
 5. **Trust layer.** Back in `TrackingSession::step` (`session.rs`): if a gap is
    open, the mid-gap guards can *demote* a suspicious `Found` back to `Miss`
-   (too far, or below `reacquire_min_score`). A surviving `Found` calls
+   (too far, or, for the Template tracker, below `reacquire_min_score`). A
+   surviving `Found` calls
    `track.observed(position, dt)` (re-derives velocity, resets uncertainty) and
    pushes a `Sample`. A `Miss` extends the gap; past `coast_limit` it flips to
    `NeedsReseed` (§4).

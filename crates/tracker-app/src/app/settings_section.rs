@@ -95,7 +95,7 @@ pub mod education {
     pub const TIP_REACQUIRE_MIN_SCORE: &str =
         "Stricter score a match must clear mid-gap to count as \
          reacquisition — stops the tracker locking onto background clutter \
-         (a rack, a mirror) that barely beats min score.";
+         (a rack, a mirror) that barely beats min score. Template tracker only.";
 
     // -- "What do these do?" paragraphs (ELI5, from theory.md §7) ------
     pub const EXPLAIN_TEMPLATE: &str =
