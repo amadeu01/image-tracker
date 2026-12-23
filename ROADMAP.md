@@ -18,6 +18,7 @@ Features we've agreed on but deliberately deferred, so nothing gets lost. Near-t
 - **Burned-in text on overlay video** (rep numbers, velocity) — needs font rendering; currently ticks/lines only.
 - **Joint/pose tracking** (hip, knee, ankle angles) as a new `Tracker` via ONNX pose models — original phase-2 idea from the first grilling session.
 - **Perspective correction** for non-perpendicular camera angles.
+- **Non-square pixels**: the decoders ignore a video's sample aspect ratio, so a clip with non-square pixels is shown and measured stretched (rare in phone footage).
 - **Self-hosted runner GUI smoke** in CI (PLAN 9.5, security prerequisites documented).
 - **cargo-dist / homebrew tap** distribution polish (PLAN 7.3).
 - **Sentry/Datadog telemetry layer** — slot into the existing `tracing` Layer stack.
