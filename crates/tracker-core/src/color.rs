@@ -65,6 +65,11 @@ impl ColorModelConfig {
             val_tolerance,
         }
     }
+
+    /// Half-width, in degrees, of the accepted hue band.
+    pub fn hue_tolerance(&self) -> f64 {
+        self.hue_tolerance
+    }
 }
 
 impl Default for ColorModelConfig {
