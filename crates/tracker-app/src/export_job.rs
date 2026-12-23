@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
-use crate::partial_file::PartialFile;
+use crate::partial_file::{self, PartialFile};
 use crate::timeline;
 use tracker_core::{
     export_csv, export_json, export_reps_csv, export_reps_json, BarPath, Calibration, Rep,
@@ -107,7 +107,7 @@ fn output_paths(video_path: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
 }
 
 fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
-    match std::fs::write(path, contents) {
+    match partial_file::write_whole(path, contents) {
         Ok(()) => {
             tracing::info!(path = %path.display(), "export file done");
             let _ = tx.send(ExportMessage::Written(path.to_path_buf()));
@@ -464,5 +464,50 @@ mod tests {
 
         assert_eq!(std::fs::read(&out).expect("read"), b"the last good clip");
         assert_eq!(std::fs::read_dir(dir.path()).expect("read dir").count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_export_replaces_each_text_file_whole_and_never_writes_in_place() {
+        let dir = TempDir::new("text-exports");
+        let names = ["in.csv", "in.json", "in.reps.csv", "in.reps.json"];
+        for name in names {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"the last good export").expect("write");
+            // A second name for it shows whether it was written into.
+            std::fs::hard_link(&path, dir.path().join(format!("kept-{name}"))).expect("link");
+        }
+        let timebase = tracker_core::Timebase::new(30, 1).expect("timebase");
+        // No such video: the overlay fails, the text files do not depend on it.
+        let job = ExportJob {
+            video_path: dir.path().join("in.mp4"),
+            width: 4,
+            height: 4,
+            fps_num: 30,
+            fps_den: 1,
+            bar_path: BarPath::new(&[], &[], timebase, 0),
+            calibration: None,
+            velocity: None,
+            metrics: Vec::new(),
+            reps: Vec::new(),
+        };
+
+        let (tx, rx) = mpsc::channel();
+        run_export(job, &tx);
+
+        let written = rx
+            .try_iter()
+            .filter(|m| matches!(m, ExportMessage::Written(_)))
+            .count();
+        assert_eq!(written, 4);
+        for name in names {
+            let kept = std::fs::read(dir.path().join(format!("kept-{name}"))).expect("read");
+            assert_eq!(kept, b"the last good export", "{name} was written in place");
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path()).expect("read dir").count(),
+            8,
+            "nothing left behind"
+        );
     }
 }

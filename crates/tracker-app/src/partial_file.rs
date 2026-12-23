@@ -1,9 +1,10 @@
 //! Writing an export without risking the one already there.
 //!
-//! ffmpeg empties its output file when it opens it, so an encode that then
-//! fails or is abandoned would leave nothing where a good export was. Instead
-//! ffmpeg writes a sibling file, which takes the destination's name only once
-//! the whole export has succeeded.
+//! ffmpeg, like any writer, empties its output file when it opens it, so a
+//! write that then fails or is abandoned would leave nothing, or a truncated
+//! file, where a good export was. Instead the export is written to a sibling
+//! file, which takes the destination's name only once the whole of it has
+//! succeeded.
 
 use std::ffi::OsString;
 use std::io;
@@ -51,6 +52,13 @@ impl PartialFile {
         // On failure the drop below still removes the temporary file.
         std::fs::rename(&self.temp, &self.destination)
     }
+}
+
+/// Replaces `destination` with `contents`, or fails and leaves what was there.
+pub(crate) fn write_whole(destination: &Path, contents: &str) -> io::Result<()> {
+    let partial = PartialFile::new(destination);
+    std::fs::write(partial.path(), contents)?;
+    partial.commit()
 }
 
 impl Drop for PartialFile {
