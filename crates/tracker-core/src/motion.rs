@@ -110,9 +110,10 @@ pub(crate) fn distance(a: Point, b: Point) -> f64 {
 }
 
 /// The physically-plausible **reachability** radius (audit F1/F2): how far an
-/// observation may land from the last observed position (`track.position`)
-/// and still be accepted as the same object, given a bound on how fast a
-/// loaded barbell can travel (`max_velocity`, px/s), plus the track's own
+/// observation may land from the current estimate (`track.position`: the
+/// last observation, or the coasted guess while the object is unseen) and
+/// still be accepted as the same object, given a bound on how fast a loaded
+/// barbell can travel (`max_velocity`, px/s), plus the track's own
 /// accumulated uncertainty from coasting.
 ///
 /// `max_velocity * dt` is the farthest the object could have moved in `dt`
