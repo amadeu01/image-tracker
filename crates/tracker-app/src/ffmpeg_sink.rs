@@ -273,7 +273,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg + ffprobe, encodes a synthetic MP4"]
     fn encodes_synthetic_frames_to_real_mp4_and_ffprobe_confirms_dims_and_count() {
         let width = 64u32;
         let height = 48u32;

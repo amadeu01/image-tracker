@@ -318,7 +318,9 @@ reintroduce — by humans and by LLMs alike.
 - TDD is mandatory for new work: one failing test, minimal code to green,
   refactor.
 - No `unwrap()` outside tests.
-- Tests needing real ffmpeg are `#[ignore]`d and run manually.
+- Tests needing real ffmpeg run with the rest (CI installs it). They use the
+  tracked `test_videos/` clips or generate their own with ffmpeg in a temp dir,
+  with the built-in `mpeg4` encoder unless the point is the H.264 output.
 
 ### Correctness is graded, not self-reported
 

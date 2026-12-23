@@ -502,7 +502,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: exercises real ffprobe against test_videos/ (path contains spaces)"]
     fn probe_real_test_video() {
         let probe_clip = |name: &str| {
             let path = format!("../../test_videos/WhatsApp Video 2026-07-{name}.mp4");

@@ -140,7 +140,6 @@ mod tests {
     use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
     fn decodes_a_real_frame_by_seek() {
         let path = PathBuf::from("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
         let mut dec = SeekingFrameDecoder::new(path, 1024, 576, 600, 19);

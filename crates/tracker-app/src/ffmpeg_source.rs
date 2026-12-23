@@ -315,7 +315,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
     fn decodes_first_ten_frames_of_real_test_video() {
         let path = Path::new("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
         // Dimensions from the 2.1 ffprobe integration test on this file.
