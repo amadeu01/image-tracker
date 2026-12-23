@@ -368,11 +368,10 @@ impl AppState {
     }
 
     /// Whether "Export all rep clips" (task 13.3) is currently available:
-    /// results with at least one rep, and no export job (auto-export or a
-    /// previous clip export) still running — both share `self.job`, so
-    /// one at a time.
+    /// results with at least one rep, and no job still running — they all
+    /// share `self.job`, so one at a time.
     pub fn can_export_rep_clips(&self) -> bool {
-        !self.is_exporting()
+        self.is_idle()
             && self
                 .results
                 .as_ref()

@@ -26,7 +26,7 @@
 //! exercised by the manual `compare` runs against `test_videos/` instead.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use tracker_core::{
@@ -708,9 +708,23 @@ pub struct BenchmarkHandle {
 }
 
 impl BenchmarkHandle {
-    /// Takes every message the worker has sent so far, without blocking.
-    pub fn drain(&self) -> Vec<BenchmarkMessage> {
-        self.messages.try_iter().collect()
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<BenchmarkMessage>) -> Self {
+        Self { messages }
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. The
+    /// flag is true once the worker has ended and nothing more can arrive.
+    pub fn drain(&self) -> (Vec<BenchmarkMessage>, bool) {
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return (messages, false),
+                Err(TryRecvError::Disconnected) => return (messages, true),
+            }
+        }
     }
 }
 
@@ -736,15 +750,8 @@ pub fn spawn_benchmark(
     let (tx, rx) = mpsc::channel();
 
     thread::spawn(move || {
-        let matrix = strategy_matrix();
-        let total = matrix.len();
-        let mut rows = Vec::with_capacity(total);
-        for (i, strategy) in matrix.into_iter().enumerate() {
-            let _ = tx.send(BenchmarkMessage::Progress {
-                strategy_index: i,
-                total,
-            });
-            let row = match run_strategy(
+        run_matrix(&tx, |strategy| {
+            match run_strategy(
                 &video_path,
                 width,
                 height,
@@ -769,13 +776,31 @@ pub fn spawn_benchmark(
                     note: Some(format!("strategy failed: {e}")),
                     gated_reason: gate_reason(strategy.tracker, None),
                 },
-            };
-            rows.push(row);
-        }
-        let _ = tx.send(BenchmarkMessage::Done(rows));
+            }
+        });
     });
 
     BenchmarkHandle { messages: rx }
+}
+
+/// Runs each strategy of the matrix through `run`, reporting progress and
+/// then the rows on `tx`. Once the receiving end is gone, no further strategy
+/// starts.
+fn run_matrix(tx: &Sender<BenchmarkMessage>, mut run: impl FnMut(Strategy) -> BenchmarkRow) {
+    let matrix = strategy_matrix();
+    let total = matrix.len();
+    let mut rows = Vec::with_capacity(total);
+    for (i, strategy) in matrix.into_iter().enumerate() {
+        let progress = BenchmarkMessage::Progress {
+            strategy_index: i,
+            total,
+        };
+        if tx.send(progress).is_err() {
+            return;
+        }
+        rows.push(run(strategy));
+    }
+    let _ = tx.send(BenchmarkMessage::Done(rows));
 }
 
 /// Default segment length (in frames) sampled by `compare` when `--frames`
@@ -1655,5 +1680,24 @@ mod tests {
             .map(String::from)
             .collect();
         assert!(parse_compare_args(&args).is_err());
+    }
+
+    #[test]
+    fn a_benchmark_nobody_is_listening_to_starts_no_further_strategy() {
+        let (tx, rx) = mpsc::channel();
+        let mut rx = Some(rx);
+        let mut started = 0;
+        run_matrix(&tx, |strategy| {
+            started += 1;
+            // The handle is dropped while the first strategy runs.
+            drop(rx.take());
+            BenchmarkRow {
+                strategy,
+                metrics: compute_metrics(&[], 0),
+                note: None,
+                gated_reason: None,
+            }
+        });
+        assert_eq!(started, 1);
     }
 }

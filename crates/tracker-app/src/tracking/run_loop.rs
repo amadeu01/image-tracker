@@ -964,4 +964,104 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(rx.try_iter().count(), 0, "no frames should have been read");
     }
+
+    /// A source that reports when the loop first asks for a frame and holds
+    /// it there until the test releases it.
+    struct GatedSource {
+        frames: FfmpegFrameSource<Cursor<Vec<u8>>>,
+        asked: Sender<()>,
+        release: Receiver<()>,
+        held: bool,
+    }
+
+    impl FrameSource for GatedSource {
+        type Error = crate::ffmpeg_source::FfmpegDecodeError;
+
+        fn next_frame(&mut self) -> Result<Option<Frame>, Self::Error> {
+            if !std::mem::replace(&mut self.held, true) {
+                let _ = self.asked.send(());
+                let _ = self.release.recv();
+            }
+            self.frames.next_frame()
+        }
+    }
+
+    /// Runs the loop over 200 frames on its own thread behind a
+    /// `TrackingHandle`, drops the handle and returns whether the worker
+    /// stopped early and how many frames it left unread. A `paused` run is
+    /// paused before its first frame; otherwise the handle is dropped once
+    /// the loop is reading.
+    fn drop_the_handle_mid_run(paused: bool) -> (bool, usize) {
+        const WAIT: Duration = Duration::from_secs(30);
+        let (messages_tx, messages) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        let handle = TrackingHandle {
+            messages,
+            reseed_tx,
+            control_tx,
+        };
+        let (asked_tx, asked) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
+        if paused {
+            handle.pause();
+        }
+        thread::spawn(move || {
+            let mut source = GatedSource {
+                frames: frame_source_with(2, 2, 200),
+                asked: asked_tx,
+                release: release_rx,
+                held: false,
+            };
+            let tracker = ScriptedTracker {
+                miss_range: None,
+                low_confidence_range: None,
+                frames_seen: 0,
+                position: Point::new(1.0, 1.0),
+            };
+            let mut session = TrackingSession::new(
+                tracker,
+                0,
+                Point::new(1.0, 1.0),
+                session_config(TrackerTuning::default()),
+            );
+            let outcome = run_tracking_loop(
+                &mut source,
+                &mut session,
+                0,
+                1.0,
+                &messages_tx,
+                &reseed_rx,
+                &control_rx,
+            );
+            let stopped = matches!(outcome, Ok(LoopOutcome::Stopped));
+            let mut unread = 0;
+            while let Ok(Some(_)) = source.frames.next_frame() {
+                unread += 1;
+            }
+            let _ = ended_tx.send((stopped, unread));
+        });
+
+        if !paused {
+            asked.recv_timeout(WAIT).expect("the worker never read");
+        }
+        drop(handle);
+        let _ = release.send(());
+        ended.recv_timeout(WAIT).expect("the worker never ended")
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_running_worker() {
+        let (stopped, unread) = drop_the_handle_mid_run(false);
+        assert!(stopped, "the worker read on to the end of the video");
+        assert_eq!(unread, 199, "only the frame it was already reading");
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_paused_worker() {
+        let (stopped, unread) = drop_the_handle_mid_run(true);
+        assert!(stopped);
+        assert_eq!(unread, 200);
+    }
 }

@@ -346,17 +346,16 @@ fn explainer_section(ui: &mut egui::Ui) {
 /// tracked% / jitter) with the recommended winner highlighted and an
 /// "Apply winner" button that copies its filter chain + tracker kind into
 /// `state.settings`. Not nested inside the `add_enabled_ui(!running, ..)`
-/// block above since its own enabled-ness has an extra condition
-/// (`can_test_strategies`, which also checks no benchmark is already
-/// running) rather than just "not tracking".
-fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState) {
+/// block above since its own enabled-ness is different: `can_test_strategies`
+/// needs a Seed and no job of any kind running (tracking, export or
+/// benchmark), and while one runs the button says what it is waiting for.
+pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         let enabled = state.can_test_strategies();
-        if ui
+        let button = ui
             .add_enabled(enabled, egui::Button::new("Test strategies"))
-            .on_hover_text(education::TIP_TEST_STRATEGIES)
-            .clicked()
-        {
+            .on_hover_text(education::TIP_TEST_STRATEGIES);
+        if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.start_strategy_benchmark();
         }
         if let Some((done, total)) = state.benchmark_progress() {

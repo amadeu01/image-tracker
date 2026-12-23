@@ -393,6 +393,19 @@ pub struct TrackingHandle {
 }
 
 impl TrackingHandle {
+    /// The handle of a worker that died without `Done` or `Error`.
+    #[cfg(test)]
+    pub(crate) fn dead() -> Self {
+        let (_, messages) = std::sync::mpsc::channel();
+        let (reseed_tx, _) = std::sync::mpsc::channel();
+        let (control_tx, _) = std::sync::mpsc::channel();
+        Self {
+            messages,
+            reseed_tx,
+            control_tx,
+        }
+    }
+
     /// Takes every message the worker has sent so far, without blocking.
     pub fn drain(&self) -> Vec<TrackingMessage> {
         self.messages.try_iter().collect()
@@ -423,6 +436,14 @@ impl TrackingHandle {
 
     pub fn stop(&self) {
         let _ = self.control_tx.send(ControlCommand::Stop);
+    }
+}
+
+/// Dropping the handle ends the run: with no one left to read it, the worker
+/// and its ffmpeg would otherwise decode to the end of the video.
+impl Drop for TrackingHandle {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
