@@ -62,6 +62,8 @@ fn resample_filter(fps_num: u64, fps_den: u64) -> Option<String> {
 pub struct VideoLength<'a> {
     pub stream_start: Option<&'a str>,
     pub stream_duration: Option<&'a str>,
+    /// The demuxer, which decides what `format_duration` measures.
+    pub format_name: Option<&'a str>,
     pub format_start: Option<&'a str>,
     pub format_duration: Option<&'a str>,
     pub nb_frames: Option<&'a str>,
@@ -74,7 +76,9 @@ pub struct VideoLength<'a> {
 /// the last resort. First available of:
 ///
 /// 1. the stream's end, measured from the start of the file, rounded;
-/// 2. the whole frames in the container's duration;
+/// 2. the whole frames in the container's duration, allowing for Matroska
+///    storing it in whole milliseconds (91 frames at 30 fps read as 3.033 s)
+///    and counting it from time zero, not from where the file starts;
 /// 3. `nb_frames`.
 pub fn frame_count(length: VideoLength<'_>, fps_num: u64, fps_den: u64) -> Option<u64> {
     let seconds = |raw: Option<&str>| raw.and_then(|s| s.parse::<f64>().ok());
@@ -86,9 +90,17 @@ pub fn frame_count(length: VideoLength<'_>, fps_num: u64, fps_den: u64) -> Optio
             - seconds(length.format_start).unwrap_or(0.0);
         usable(((offset + duration) * fps).round())
     });
-    // The epsilon keeps a whole number of frames from flooring one short.
     let from_format = || {
-        seconds(length.format_duration).and_then(|duration| usable((duration * fps + 1e-6).floor()))
+        let duration = seconds(length.format_duration)?;
+        let lead = match length.format_name {
+            Some(name) if name.contains("matroska") => {
+                seconds(length.format_start).unwrap_or(0.0).max(0.0)
+            }
+            _ => 0.0,
+        };
+        // Rounding would count a part frame; adding only the millisecond that
+        // may have been lost does not. The epsilon absorbs float error.
+        usable(((duration - lead + CONTAINER_CLOCK_SECONDS) * fps + 1e-6).floor())
     };
     from_stream
         .or_else(from_format)
@@ -119,6 +131,9 @@ pub fn chosen_rate(r_frame_rate: (u64, u64), avg_frame_rate: Option<(u64, u64)>)
         _ => r_frame_rate,
     }
 }
+
+/// The granularity of a Matroska duration.
+const CONTAINER_CLOCK_SECONDS: f64 = 0.001;
 
 /// How far before the wanted index the seek decoder starts, in frames.
 const SEEK_LEAD_FRAMES: u64 = 30;
@@ -231,6 +246,37 @@ mod tests {
             ..VideoLength::default()
         };
         assert_eq!(frame_count(length, 30, 1), None);
+    }
+
+    #[test]
+    fn a_millisecond_container_duration_gives_exactly_the_frames_it_was_made_from() {
+        let rates = [
+            (24, 1),
+            (25, 1),
+            (30, 1),
+            (30000, 1001),
+            (60, 1),
+            (60000, 1001),
+            (240, 1),
+        ];
+        for (num, den) in rates {
+            for frames in 1..=3000u64 {
+                let millis = frames as f64 * den as f64 * 1000.0 / num as f64;
+                // Whether the muxer rounded the duration or cut it off.
+                for stored in [millis.round(), millis.floor()] {
+                    let duration = format!("{:.6}", stored / 1000.0);
+                    let length = VideoLength {
+                        format_duration: Some(&duration),
+                        ..VideoLength::default()
+                    };
+                    assert_eq!(
+                        frame_count(length, num, den),
+                        Some(frames),
+                        "{duration} s at {num}/{den}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -118,6 +118,7 @@ struct FfprobeOutput {
 
 #[derive(serde::Deserialize, Default)]
 struct FfprobeFormat {
+    format_name: Option<String>,
     start_time: Option<String>,
     duration: Option<String>,
 }
@@ -167,6 +168,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<VideoMetadata, ProbeError> {
         VideoLength {
             stream_start: stream.start_time.as_deref(),
             stream_duration: stream.duration.as_deref(),
+            format_name: output.format.format_name.as_deref(),
             format_start: output.format.start_time.as_deref(),
             format_duration: output.format.duration.as_deref(),
             nb_frames: stream.nb_frames.as_deref(),
@@ -215,7 +217,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .arg("-select_streams")
         .arg("v:0")
         .arg("-show_entries")
-        .arg("stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,start_time,duration:format=start_time,duration:stream_side_data=rotation")
+        .arg("stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,start_time,duration:format=format_name,start_time,duration:stream_side_data=rotation")
         .arg("-of")
         .arg("json")
         .arg(timeline::file_arg(path))
@@ -418,6 +420,60 @@ mod tests {
 
         let meta = parse_ffprobe_json(json).expect("should parse");
         assert_eq!(meta.frame_count, Some(90));
+    }
+
+    #[test]
+    fn a_container_duration_cut_to_whole_milliseconds_does_not_lose_the_last_frame() {
+        // Matroska clips of 91, 94 and 241 frames at 30 fps.
+        for (duration, frames) in [("3.033000", 91), ("3.133000", 94), ("8.033000", 241)] {
+            let json = format!(
+                r#"{{"streams":[{{"width":64,"height":48,"r_frame_rate":"30/1"}}],
+                "format":{{"format_name":"matroska,webm","start_time":"0.000000",
+                "duration":"{duration}"}}}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!(meta.frame_count, Some(frames), "{duration}");
+        }
+    }
+
+    #[test]
+    fn a_matroska_duration_includes_the_start_offset_and_an_flv_one_does_not() {
+        // The same 120 frames, both starting at 5 s.
+        for (format, duration) in [("matroska,webm", "9.000000"), ("flv", "4.000000")] {
+            let json = format!(
+                r#"{{"streams":[{{"width":64,"height":48,"r_frame_rate":"30/1",
+                "start_time":"5.000000"}}],"format":{{"format_name":"{format}",
+                "start_time":"5.000000","duration":"{duration}"}}}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!(meta.frame_count, Some(120), "{format}");
+        }
+    }
+
+    #[test]
+    fn a_late_starting_matroska_clip_has_as_many_frame_indices_as_it_has_frames() {
+        let dir = TempDir::new("mkv-offset");
+        let clip = dir.path().join("clip.mkv");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=4",
+                "-frames:v",
+                "91",
+                "-c:v",
+                "mpeg4",
+                "-output_ts_offset",
+                "5",
+            ],
+            &clip,
+        );
+
+        let meta = probe(&clip).expect("probe");
+        assert_eq!(meta.frame_count, Some(91));
     }
 
     #[test]
