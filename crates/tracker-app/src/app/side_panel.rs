@@ -448,7 +448,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
             let (loss_text, loss_color) = if max_loss.is_finite() {
                 let severity = palette::loss_severity(max_loss, threshold);
                 (
-                    format!("-{max_loss:.1}%"),
+                    palette::format_velocity_loss(max_loss),
                     Some(palette::loss_severity_color(dark_mode, severity)),
                 )
             } else {
@@ -492,10 +492,10 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                             );
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "Velocity loss reached {:.1}% — over your {:.0}% \
+                                    "Velocity loss reached {:.1}% — over your {} \
                                      threshold at rep {}.",
                                     stop.loss,
-                                    threshold,
+                                    palette::format_threshold(threshold),
                                     stop.rep_index + 1
                                 ))
                                 .small(),
@@ -611,6 +611,11 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
             )
             .wrap(),
         );
+    }
+    if state.exports_predate_calibration() {
+        let note =
+            "The calibration changed after these files were written. Re-track to update them.";
+        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
     }
     for path in state.exported_files() {
         let name = path

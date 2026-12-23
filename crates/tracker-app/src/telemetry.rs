@@ -33,7 +33,9 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
@@ -121,6 +123,16 @@ where
     fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
         record_breadcrumb(format_breadcrumb(event));
     }
+}
+
+/// The breadcrumb layer as installed by [`init`], limited to `INFO` and above
+/// by a per-layer filter. Overriding `Layer::enabled` instead would also mute
+/// the console and file layers below `INFO`, whatever `RUST_LOG` asks for.
+fn breadcrumb_layer<S>() -> impl Layer<S>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
+    BreadcrumbLayer.with_filter(LevelFilter::INFO)
 }
 
 /// Renders one `tracing::Event` as a single self-contained line: timestamp,
@@ -222,7 +234,7 @@ pub fn init() -> (TelemetryGuard, Option<PathBuf>) {
             let registry = tracing_subscriber::registry()
                 .with(console_layer)
                 .with(json_layer)
-                .with(BreadcrumbLayer);
+                .with(breadcrumb_layer());
 
             if registry.try_init().is_err() {
                 // A global subscriber is already set (e.g. under test).
@@ -241,7 +253,7 @@ pub fn init() -> (TelemetryGuard, Option<PathBuf>) {
             // logging rather than failing startup.
             let registry = tracing_subscriber::registry()
                 .with(console_layer)
-                .with(BreadcrumbLayer);
+                .with(breadcrumb_layer());
             let _ = registry.try_init();
             (TelemetryGuard { _file_guard: None }, None)
         }
@@ -534,7 +546,7 @@ mod tests {
             let mut ring = breadcrumb_ring().lock().unwrap();
             ring.clear();
         }
-        let subscriber = tracing_subscriber::registry().with(BreadcrumbLayer);
+        let subscriber = tracing_subscriber::registry().with(breadcrumb_layer());
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(marker = "xyz123", "a breadcrumb-worthy event");
         });
@@ -542,6 +554,23 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         assert!(snapshot[0].contains("a breadcrumb-worthy event"));
         assert!(snapshot[0].contains("marker=\"xyz123\""));
+    }
+
+    #[test]
+    fn breadcrumb_layer_drops_events_below_info() {
+        let _guard = RING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        breadcrumb_ring().lock().unwrap().clear();
+        let subscriber = tracing_subscriber::registry().with(breadcrumb_layer());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::trace!("a trace event");
+            tracing::debug!("a debug event");
+            tracing::info!("an info event");
+            tracing::error!("an error event");
+        });
+        let snapshot = breadcrumbs();
+        assert_eq!(snapshot.len(), 2, "{snapshot:#?}");
+        assert!(snapshot[0].contains("an info event"));
+        assert!(snapshot[1].contains("an error event"));
     }
 
     #[test]

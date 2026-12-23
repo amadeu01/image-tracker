@@ -312,10 +312,12 @@ for i in 0..n {
 
 "Average bar velocity" is **per rep**, not per video. `segment_reps` splits the
 velocity series into eccentric/concentric phases by the sign of `vy` (down vs
-up); `rep_metrics` aggregates each concentric phase:
+up); `rep_metrics` aggregates each concentric phase, which runs from
+`concentric_start` (first ascending sample) to `concentric_end`, so a pause at
+the bottom is not counted as ascent time:
 
 - **Mean velocity** = concentric displacement ÷ concentric duration (the VBT default)
-- **Peak velocity** = max `speed` in the phase
+- **Peak velocity** = max `|vy|` in the phase
 - **Velocity loss** = drop from rep 1's mean to the worst rep (fatigue proxy)
 
 ```mermaid

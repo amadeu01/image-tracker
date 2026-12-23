@@ -93,6 +93,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // suppress seed/calibration interaction so hovering/clicking/scrolling
             // cannot overwrite the seed or mutate locked tuning mid-run.
             let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_edit_seed());
+            // A run keeps the patch radius it started with.
+            let tracking = app.state.as_ref().is_some_and(|s| s.is_tracking());
             let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
             let mode = match app.state.as_ref().map(|s| s.mode()) {
                 Some(Mode::PlacingSeed) if can_edit_seed => Mode::PlacingSeed,
@@ -116,7 +118,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 } else if cmd_or_ctrl && scroll_y.abs() > 0.0 {
                     let factor = (1.0 + scroll_y * 0.004).clamp(0.5, 2.0);
                     app.viewport.zoom_at(factor, anchor, canvas_rect, tex_size);
-                } else if mode == Mode::PlacingSeed && scroll_y.abs() > 0.0 {
+                } else if mode == Mode::PlacingSeed && !tracking && scroll_y.abs() > 0.0 {
                     // Accumulated smooth-scroll stepping for patch_radius (U3.1).
                     let steps = app.viewport.consume_patch_scroll(scroll_y);
                     if steps != 0 {
@@ -198,7 +200,16 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             state.metadata.display_width(),
                             state.metadata.display_height(),
                         ) {
-                            if placing_seed {
+                            if placing_seed && app.texture_frame != Some(state.current_frame) {
+                                // The click was aimed at another frame's picture.
+                                // A failed decode already says why on screen.
+                                if app.failed_decode_frame != Some(state.current_frame) {
+                                    state.set_status(
+                                        "This frame's picture is still loading. \
+                                         Click again when it shows.",
+                                    );
+                                }
+                            } else if placing_seed {
                                 state.place_seed(image_px);
                                 if let Some(seed) = state.seed {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
@@ -252,6 +263,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 tex_size,
                                 image_px,
                                 patch_radius,
+                                !tracking,
                             );
                         }
                         paint_precision_loupe(
@@ -285,6 +297,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             tex_size,
                             seed.position,
                             patch_radius,
+                            !tracking,
                         );
                     }
                     draw_crosshair(
@@ -315,7 +328,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                     &painter,
                     image_rect,
                     tex_size,
-                    slice.iter().map(|s| (s.position, s.source)),
+                    slice.iter().map(|s| (s.frame_index, s.position, s.source)),
                     egui::Color32::from_rgb(110, 163, 236),
                 );
             }
@@ -359,7 +372,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         &painter,
                         image_rect,
                         tex_size,
-                        points.iter().map(|p| (p.position, p.source)),
+                        points.iter().map(|p| (p.frame_index, p.position, p.source)),
                         egui::Color32::from_rgb(60, 200, 90),
                     );
                     if let Some(point) = results.bar_path.position_at(state.current_frame) {
@@ -431,27 +444,26 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
 }
 
 /// Shared polyline renderer for both Review `PathPoint`s and Live `Sample`s:
-/// `tracked_color` for Tracked segments, orange for Interpolated gaps.
+/// `tracked_color` for Tracked segments, orange across a Gap (interpolated
+/// points or a reseed hole, see `tracker_core::segment_crosses_gap`).
 fn draw_polyline_segments(
     painter: &egui::Painter,
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
-    mut points: impl Iterator<Item = (tracker_core::Point, tracker_core::Source)>,
+    mut points: impl Iterator<Item = (u64, tracker_core::Point, tracker_core::Source)>,
     tracked_color: egui::Color32,
 ) {
-    let interpolated = egui::Color32::from_rgb(255, 165, 0);
+    let gap_color = egui::Color32::from_rgb(255, 165, 0);
     let Some(mut prev) = points.next() else {
         return;
     };
     for curr in points {
         if let (Some(a), Some(b)) = (
-            image_px_to_screen(image_rect, image_native_size, prev.0),
-            image_px_to_screen(image_rect, image_native_size, curr.0),
+            image_px_to_screen(image_rect, image_native_size, prev.1),
+            image_px_to_screen(image_rect, image_native_size, curr.1),
         ) {
-            let color = if prev.1 == tracker_core::Source::Interpolated
-                || curr.1 == tracker_core::Source::Interpolated
-            {
-                interpolated
+            let color = if tracker_core::segment_crosses_gap((prev.0, prev.2), (curr.0, curr.2)) {
+                gap_color
             } else {
                 tracked_color
             };
@@ -605,13 +617,17 @@ fn draw_patch_hint(
     image_native_size: egui::Vec2,
     center_px: tracker_core::Point,
     radius: u32,
+    resizable: bool,
 ) {
     let Some(center) = image_px_to_screen(image_rect, image_native_size, center_px) else {
         return;
     };
     let scale_x = image_rect.width() / image_native_size.x.max(1.0);
     let side = 2 * radius + 1;
-    let text = format!("patch {side}\u{d7}{side} px \u{2014} scroll to resize");
+    let mut text = format!("patch {side}\u{d7}{side} px");
+    if resizable {
+        text.push_str(" \u{2014} scroll to resize");
+    }
     let galley =
         painter.layout_no_wrap(text, egui::FontId::proportional(12.0), egui::Color32::WHITE);
     let half_w = (radius as f32 + 0.5) * scale_x;
