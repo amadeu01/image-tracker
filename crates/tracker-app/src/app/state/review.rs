@@ -24,11 +24,8 @@ pub enum DisplayMode {
 }
 
 /// Gap/interpolation/reseed summary shown in the Results section's quality
-/// line (10.3). `gap_count` and `reseed_count` are currently the same
-/// number — every gap this run hit paused for a reseed (`TrackingRunState`
-/// has no concept of a gap that self-heals without one) — but they're kept
-/// as separate named fields since that's not a guarantee of the type, just
-/// of the current session/reseed wiring.
+/// line (10.3). `gap_count` is every Gap in the `BarPath`, including the ones
+/// coasted over; `reseed_count` is how often the run paused and was reseeded.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ResultsQuality {
     pub gap_count: u64,
@@ -79,15 +76,15 @@ pub struct SessionResults {
 
 impl SessionResults {
     /// Builds results from a finished run's `bar_path`, the calibration (if
-    /// any) in effect, and how many gaps the run needed reseeding through
-    /// (`TrackingRunState::gap_count`). Smoothing window (5) and the
+    /// any) in effect, and how many times the run was reseeded
+    /// (`TrackingRunState::reseed_count`). Smoothing window (5) and the
     /// calibrated/uncalibrated rep dead-band match the CLI's `run_track`
     /// (`cli.rs`) exactly (`tracking::rep_segmentation_config`), so GUI and
     /// CLI runs of the same video/seed never disagree on rep count.
     pub fn build(
         bar_path: tracker_core::BarPath,
         calibration: Option<tracker_core::Calibration>,
-        gap_count: u64,
+        reseed_count: u64,
     ) -> Self {
         let velocity = tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref());
         let reps = match &velocity {
@@ -118,8 +115,8 @@ impl SessionResults {
             .filter(|p| p.source == tracker_core::Source::Interpolated)
             .count();
         let quality = ResultsQuality {
-            gap_count,
-            reseed_count: gap_count,
+            gap_count: bar_path.gaps().len() as u64,
+            reseed_count,
             interpolated_points,
             total_points,
         };
@@ -217,13 +214,10 @@ pub fn format_clip_time(frame: u64, fps_num: u64, fps_den: u64) -> String {
     } else {
         frame as f64 * fps_den as f64 / fps_num as f64
     };
-    let minutes = (seconds / 60.0).floor();
-    let rest = seconds - minutes * 60.0;
-    format!(
-        "{}:{}{rest:.1}",
-        minutes as u64,
-        if rest < 10.0 { "0" } else { "" }
-    )
+    // Round to tenths *before* splitting, so 9.97s carries into "0:10.0"
+    // instead of printing "0:010.0" (or "0:60.0" at the minute).
+    let tenths = (seconds * 10.0).round() as u64;
+    format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
 }
 
 impl AppState {
@@ -409,7 +403,9 @@ impl AppState {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::test_support::{meta, one_rep_bar_path, state_in_review, two_rep_bar_path};
+    use super::super::test_support::{
+        meta, one_rep_bar_path, sample, state_in_review, two_rep_bar_path,
+    };
     use super::*;
     use crate::app::state::AppState;
 
@@ -417,7 +413,10 @@ mod tests {
     fn show_path_defaults_to_false_ie_per_rep_view_by_default() {
         // 19.1: the whole-set polyline is opt-in; default is the per-rep
         // segment view.
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(
             !state.show_path,
             "whole-set path overlay must be opt-in, not on by default"
@@ -426,7 +425,10 @@ mod tests {
 
     #[test]
     fn show_path_toggles_off_and_back_on() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.show_path = !state.show_path;
         assert!(state.show_path);
         state.show_path = !state.show_path;
@@ -688,6 +690,12 @@ mod tests {
     }
 
     #[test]
+    fn format_clip_time_carries_a_rounded_up_second_into_the_next_digit() {
+        assert_eq!(format_clip_time(299, 30, 1), "0:10.0");
+        assert_eq!(format_clip_time(1799, 30, 1), "1:00.0");
+    }
+
+    #[test]
     fn rep_clip_export_gate_requires_reps_and_no_active_export() {
         let mut state = state_in_review();
         assert!(state.can_export_rep_clips());
@@ -700,6 +708,32 @@ mod tests {
 
         let fresh = AppState::new(PathBuf::from("v.mp4"), meta(Some(100)));
         assert!(!fresh.can_export_rep_clips(), "no results yet");
+    }
+
+    #[test]
+    fn results_count_gaps_from_the_path_and_reseeds_from_the_run() {
+        // Two gaps that both closed by themselves: no reseed.
+        let tb = tracker_core::Timebase::new(30, 1).unwrap();
+        let samples: Vec<_> = (0..30)
+            .map(|i| {
+                let source = if (5..8).contains(&i) || (15..18).contains(&i) {
+                    tracker_core::Source::Interpolated
+                } else {
+                    tracker_core::Source::Tracked
+                };
+                sample(i, 0.0, i as f64, source)
+            })
+            .collect();
+        let gaps = [
+            tracker_core::Gap { start: 5, end: 7 },
+            tracker_core::Gap { start: 15, end: 17 },
+        ];
+        let bar_path = tracker_core::BarPath::new(&samples, &gaps, tb, 0);
+
+        let results = SessionResults::build(bar_path, None, 0);
+
+        assert_eq!(results.quality.gap_count, 2);
+        assert_eq!(results.quality.reseed_count, 0);
     }
 
     #[test]
