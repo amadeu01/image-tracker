@@ -379,6 +379,30 @@ mod tests {
     }
 
     #[test]
+    fn high_speed_footage_keeps_its_rate_when_most_of_the_clip_is_slower() {
+        // 2 s at 240 fps then 8 s at 30 fps averages 72; taking that would
+        // skip most of the high-speed pictures. NTSC 240 likewise.
+        for (rate, num, den) in [("240/1", 240, 1), ("240000/1001", 240000, 1001)] {
+            let json = format!(
+                r#"{{"streams":[{{"width":160,"height":120,
+                "r_frame_rate":"{rate}","avg_frame_rate":"72/1"}}]}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!((meta.fps_num, meta.fps_den), (num, den), "{rate}");
+        }
+    }
+
+    #[test]
+    fn a_450_clock_rate_gives_way_to_the_average_rate() {
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"450/1","avg_frame_rate":"30/1"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (30, 1));
+    }
+
+    #[test]
     fn without_a_usable_average_rate_the_base_rate_is_kept() {
         for average in ["", r#","avg_frame_rate":"0/0""#] {
             let json = format!(

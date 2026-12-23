@@ -113,16 +113,17 @@ pub fn frame_count(length: VideoLength<'_>, fps_num: u64, fps_den: u64) -> Optio
 ///
 /// `r_frame_rate` is the finest rate that can express every timestamp, so for
 /// a variable-rate clip it can be the container clock (90000/1) rather than
-/// anything like the rate of the pictures. ffmpeg's own rule: a base rate
-/// above 210 that is also more than twice the average gives way to the
-/// average.
+/// anything like the rate of the pictures. So a base rate above 240 that is
+/// also more than twice the average gives way to the average. ffmpeg draws
+/// that line at 210; 240 keeps real high-speed footage, whose average drops
+/// when the rest of the clip is slower, from losing pictures.
 pub fn chosen_rate(r_frame_rate: (u64, u64), avg_frame_rate: Option<(u64, u64)>) -> (u64, u64) {
     let (r_num, r_den) = r_frame_rate;
     match avg_frame_rate {
         Some((num, den))
             if num > 0
                 && den > 0
-                && u128::from(r_num) > 210 * u128::from(r_den)
+                && u128::from(r_num) > 240 * u128::from(r_den)
                 && u128::from(r_num) * u128::from(den)
                     > 2 * u128::from(num) * u128::from(r_den) =>
         {
