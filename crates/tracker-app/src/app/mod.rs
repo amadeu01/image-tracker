@@ -77,9 +77,6 @@ pub struct TrackerApp {
     thumbnail_textures: Vec<Option<egui::TextureHandle>>,
     /// `None` = follow OS appearance, `Some(true)` = dark, `Some(false)` = light.
     theme_override: Option<bool>,
-    /// Last OS appearance observed before/outside an explicit override, so
-    /// cycling back to System immediately restores the real OS theme (U1.1).
-    system_dark_mode: Option<bool>,
     pub filmstrip_override: Option<bool>,
     /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
     pub viewport: viewport::VideoViewport,
@@ -96,6 +93,12 @@ pub struct TrackerApp {
     /// off-thread after 600ms idle or on `App::on_exit` — never synchronous
     /// disk I/O inside `update()` (`docs/gui-threading.md`).
     pending_window_save: Option<(Instant, [f32; 2])>,
+}
+
+/// The OS appearance as egui-winit reports it, dark when the platform does not
+/// say. Not read back from the context's visuals: those are our own chrome.
+fn system_is_dark(ctx: &egui::Context) -> bool {
+    ctx.system_theme() != Some(egui::Theme::Light)
 }
 
 impl TrackerApp {
@@ -120,7 +123,6 @@ impl TrackerApp {
             thumbnails: None,
             thumbnail_textures: Vec::new(),
             theme_override: theme::load_override(),
-            system_dark_mode: None,
             filmstrip_override: None,
             viewport: viewport::VideoViewport::default(),
             space_pan_used: false,
@@ -149,10 +151,19 @@ impl TrackerApp {
                 theme::save_override(dark);
             }
             None => {
-                let sys_dark = self.system_dark_mode.unwrap_or(true);
-                palette::apply_chrome(ctx, sys_dark);
+                palette::apply_chrome(ctx, system_is_dark(ctx));
                 theme::clear_override();
             }
+        }
+    }
+
+    /// Keeps our chrome visuals installed (13.7 + U1.1): the override if the
+    /// user set one, else the OS theme.
+    fn sync_theme(&self, ctx: &egui::Context) {
+        let dark = self.theme_override.unwrap_or_else(|| system_is_dark(ctx));
+        let visuals = &ctx.style().visuals;
+        if visuals.dark_mode != dark || visuals.panel_fill != palette::chrome_palette(dark).app_bg {
+            palette::apply_chrome(ctx, dark);
         }
     }
 
@@ -478,21 +489,7 @@ impl eframe::App for TrackerApp {
         }
     }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Track OS theme + keep our chrome visuals installed (13.7 + U1.1).
-        {
-            let visuals = ctx.style().visuals.clone();
-            if self.system_dark_mode.is_none() || self.theme_override.is_none() {
-                self.system_dark_mode = Some(visuals.dark_mode);
-            }
-            let dark = self
-                .theme_override
-                .unwrap_or_else(|| self.system_dark_mode.unwrap_or(visuals.dark_mode));
-            if visuals.dark_mode != dark
-                || visuals.panel_fill != palette::chrome_palette(dark).app_bg
-            {
-                palette::apply_chrome(ctx, dark);
-            }
-        }
+        self.sync_theme(ctx);
 
         // Drag-and-drop video open (U1.4).
         if let Some(dropped) =
@@ -1063,6 +1060,31 @@ mod tests {
             should_display_decoded_frame(12, 10, Some(25)),
             "backward scrub should also display closer frames progressively"
         );
+    }
+
+    #[test]
+    fn auto_theme_follows_an_os_change_made_during_an_override() {
+        use egui::Theme::{Dark, Light};
+        let ctx = egui::Context::default();
+        let mut app = TrackerApp::empty();
+        // Set the field rather than calling `cycle_theme`, which writes the
+        // user's settings file.
+        let mut dark_after_frame = |theme_override: Option<bool>, os: egui::Theme| {
+            app.theme_override = theme_override;
+            let input = egui::RawInput {
+                system_theme: Some(os),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.sync_theme(ctx));
+            ctx.style().visuals.dark_mode
+        };
+
+        assert!(!dark_after_frame(None, Light));
+        assert!(dark_after_frame(Some(true), Light));
+        assert!(dark_after_frame(Some(true), Dark));
+        assert!(!dark_after_frame(Some(false), Dark));
+        assert!(dark_after_frame(None, Dark), "Auto must follow the dark OS");
+        assert!(!dark_after_frame(None, Light), "and follow it back");
     }
 
     #[test]
