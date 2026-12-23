@@ -34,7 +34,9 @@ ground truth rather than the tracker's opinion of itself.
 
 The `frame_index` values of `v1`-`v3` are stored-frame numbers: the position
 of the frame in the video file, which is what `extract_frames.sh` selects.
-They differ from the tracker's frame indices for the same pictures.
+They are not always the tracker's frame index for the same picture: all the
+`v1` and `v2` labels differ, while in `v3` frames 300, 520 and 740 are the
+same and the labels from 960 on are off by 1 to 3.
 
 ## How to use (fresh clone)
 
