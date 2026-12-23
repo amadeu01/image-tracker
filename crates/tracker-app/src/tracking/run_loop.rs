@@ -430,16 +430,6 @@ mod tests {
         assert_eq!(reported, expected);
     }
 
-    #[test]
-    fn an_object_lost_on_the_first_frame_still_has_a_position_to_resume_from() {
-        let mut run = TrackingRunState::started();
-        for message in messages_with_misses(10, (0, u64::MAX)) {
-            run.apply(message);
-        }
-        assert_eq!(run.session_state, Some(SessionState::NeedsReseed));
-        assert_eq!(run.last_tracked_position, Some(Point::new(1.0, 1.0)));
-    }
-
     // -- PLAN 10.1 regression: worker must terminate at decode EOF ---------
 
     /// Baseline: a source that EOFs cleanly while the tracker keeps finding

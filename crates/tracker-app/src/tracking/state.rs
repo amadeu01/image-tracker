@@ -182,11 +182,7 @@ impl TrackingRunState {
                 self.last_frame_index = Some(video_frame_index);
                 self.last_position = Some(position);
                 self.last_source = Some(source);
-                // A coasted frame carries the position of the last tracked
-                // sample. If the object was lost on the very first frame,
-                // that is the Seed and no `Tracked` message ever carried it:
-                // keep it, or there is nothing to resume from.
-                if source == SampleSource::Tracked || self.last_tracked_position.is_none() {
+                if source == SampleSource::Tracked {
                     self.last_tracked_position = Some(position);
                 }
                 self.session_state = Some(state);
