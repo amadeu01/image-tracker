@@ -12,6 +12,9 @@
 # drifted onto the rack (audit F7 / PLAN 17.1), which is exactly how a real
 # tracking regression once passed this smoke. Seeds are the ground-truth
 # target (bar sleeve end), so a stray seed can't quietly inflate the score.
+# The score is hits / (scored + not covered): a label the run never reached
+# counts against it, so a run cut short can't pass on the frames it did cover.
+# scripts/test-smoke-gate.sh tests this gate.
 #
 # Per-run history: each run writes its own timestamped report
 # (YYYY-MM-DD-HHMMSS.md), so nothing is overwritten and every run — including
@@ -44,7 +47,8 @@ MODEL="${SMOKE_MODEL:-n/a (human run)}"
 V3="test_videos/WhatsApp Video 2026-07-08 at 22.55.51.mp4"
 V4="test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4"
 
-TMP_OUT="$(mktemp -d)"
+# An explicit template: macOS `mktemp -d` alone ignores TMPDIR.
+TMP_OUT="$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX")"
 trap 'rm -rf "$TMP_OUT"' EXIT
 
 BIN="target/release/tracker-app"
@@ -99,14 +103,38 @@ grade_track() {
      && [ -f "$stem.reps.json" ] && [ -f "$stem.overlay.mp4" ]; then
     GRADE_FILES=1
   fi
-  local grade_out pct mean
-  grade_out="$("$BIN" grade "$csv" "$truth" 2>&1)"
-  pct="$(echo "$grade_out" | grep -iE 'within 0\.10 plate-dia' | grep -oE '[0-9]+%' | grep -oE '[0-9]+' | head -n1)"
-  mean="$(echo "$grade_out" | grep -iE 'mean error' | head -n1 | sed 's/^[[:space:]]*//')"
-  if [ -n "$pct" ] && [ "$pct" -ge "$minpct" ]; then
+  local grade_out
+  if ! grade_out="$("$BIN" grade "$csv" "$truth" 2>&1)"; then
+    GRADE_DETAIL="grade failed: $(echo "$grade_out" | grep -m1 '^error:' || echo 'no error line')"
+    return
+  fi
+  local scored uncovered pct mean
+  scored="$(echo "$grade_out" | sed -nE 's/^ *scored frames +([0-9]+).*/\1/p')"
+  uncovered="$(echo "$grade_out" | sed -nE 's/^ *unmatched labels +([0-9]+).*/\1/p')"
+  if [ -z "$scored" ] || [ -z "$uncovered" ]; then
+    GRADE_DETAIL="grade output has no label counts"
+    return
+  fi
+  if [ "$scored" -eq 0 ]; then
+    GRADE_DETAIL="no label scored ($uncovered not covered)"
+    return
+  fi
+  pct="$(echo "$grade_out" | sed -nE 's/^ *within 0\.10 plate-dia +([0-9]+)%.*/\1/p')"
+  mean="$(echo "$grade_out" | grep -m1 'mean error' | sed 's/^[[:space:]]*//' || true)"
+  if [ -z "$pct" ]; then
+    GRADE_DETAIL="grade output has no within-tolerance percentage"
+    return
+  fi
+  # `grade` takes its percentage over the scored labels only. Recover the hit
+  # count (rounded to the nearest label) and score it over every label.
+  local hits total score
+  hits=$(((pct * scored + 50) / 100))
+  total=$((scored + uncovered))
+  score="$(awk -v h="$hits" -v t="$total" 'BEGIN { printf "%.1f", 100 * h / t }')"
+  if [ $((hits * 100)) -ge $((minpct * total)) ]; then
     GRADE_STATUS="PASS"
   fi
-  GRADE_DETAIL="${pct:-?}% within 0.1 plate-dia (need >= ${minpct}%); ${mean:-no mean}"
+  GRADE_DETAIL="${score}% within 0.1 plate-dia (${hits}/${total} labels, ${uncovered} not covered, need >= ${minpct}%); ${mean:-no mean}"
 }
 
 # --- check 2: v3 accuracy ---------------------------------------------------
