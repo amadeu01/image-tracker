@@ -14,6 +14,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tracker_core::{Frame, FrameSource};
 
+use crate::timeline;
+
 /// Everything that can go wrong decoding a video via ffmpeg.
 #[derive(Debug)]
 pub enum FfmpegDecodeError {
@@ -122,15 +124,7 @@ impl FfmpegFrameSource<ChildStdout> {
             "spawning ffmpeg decode process"
         );
         let mut child = Command::new("ffmpeg")
-            .arg("-v")
-            .arg("error")
-            .arg("-i")
-            .arg(path)
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgb24")
-            .arg("-")
+            .args(timeline::sequential_decode_args(path))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use tracker_core::Frame;
 
 use crate::frame_cache::FrameDecoder;
+use crate::timeline;
 
 /// Everything that can go wrong seeking to and decoding a single frame.
 #[derive(Debug)]
@@ -82,14 +83,6 @@ impl SeekingFrameDecoder {
             fps_den,
         }
     }
-
-    /// Seconds-since-start timestamp for the start of `frame_index`.
-    fn seek_seconds(&self, frame_index: u64) -> f64 {
-        if self.fps_num == 0 {
-            return 0.0;
-        }
-        frame_index as f64 * self.fps_den as f64 / self.fps_num as f64
-    }
 }
 
 impl FrameDecoder for SeekingFrameDecoder {
@@ -97,23 +90,15 @@ impl FrameDecoder for SeekingFrameDecoder {
     type Frame = Frame;
 
     fn decode_frame(&mut self, index: u64) -> Result<Frame, SeekError> {
-        let ts = self.seek_seconds(index);
         let frame_len = self.width as usize * self.height as usize * 3;
 
         let mut child = Command::new("ffmpeg")
-            .arg("-v")
-            .arg("error")
-            .arg("-ss")
-            .arg(format!("{ts:.6}"))
-            .arg("-i")
-            .arg(&self.path)
-            .arg("-frames:v")
-            .arg("1")
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgb24")
-            .arg("-")
+            .args(timeline::seek_args(
+                &self.path,
+                self.fps_num,
+                self.fps_den,
+                index,
+            ))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -151,20 +136,6 @@ impl FrameDecoder for SeekingFrameDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn seek_seconds_converts_frame_index_via_fps() {
-        let dec = SeekingFrameDecoder::new(PathBuf::from("x.mp4"), 10, 10, 600, 19);
-        // frame 19 at 600/19 fps -> 19 * 19/600 seconds
-        let expected = 19.0 * 19.0 / 600.0;
-        assert!((dec.seek_seconds(19) - expected).abs() < 1e-9);
-    }
-
-    #[test]
-    fn seek_seconds_zero_fps_num_is_zero_not_panic() {
-        let dec = SeekingFrameDecoder::new(PathBuf::from("x.mp4"), 10, 10, 0, 1);
-        assert_eq!(dec.seek_seconds(5), 0.0);
-    }
 
     #[test]
     #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]

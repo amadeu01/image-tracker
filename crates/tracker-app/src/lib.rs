@@ -17,4 +17,5 @@ pub mod seek_source;
 pub mod telemetry;
 pub mod thumbnail_strip;
 pub mod thumbnail_worker;
+pub mod timeline;
 pub mod tracking;

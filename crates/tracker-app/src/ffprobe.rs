@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::timeline;
+
 /// Width/height/fps/frame-count read from a video file via ffprobe.
 ///
 /// fps is kept as a rational (`fps_num`/`fps_den`) rather than an `f64`
@@ -137,12 +139,9 @@ pub fn parse_ffprobe_json(json: &str) -> Result<VideoMetadata, ProbeError> {
         .r_frame_rate
         .as_deref()
         .ok_or(ProbeError::NoVideoStream)?;
-    let (fps_num, fps_den) = parse_rational_rate(rate_raw)?;
+    let (fps_num, fps_den) = timeline::chosen_rate(parse_rational_rate(rate_raw)?);
 
-    let frame_count = stream
-        .nb_frames
-        .as_deref()
-        .and_then(|s| s.parse::<u64>().ok());
+    let frame_count = timeline::frame_count(stream.nb_frames.as_deref());
 
     let rotation = stream.side_data_list.iter().find_map(|sd| sd.rotation);
 
