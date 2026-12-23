@@ -1289,4 +1289,219 @@ mod tests {
             }
         }
     }
+
+    // -- The calibration length field in the toolbar ----------------------
+
+    type Painted = Vec<(String, egui::Pos2)>;
+
+    /// One frame of the toolbar and both panels below it, returning each
+    /// painted string with the middle of where it was painted.
+    fn run_editor_frame(
+        ctx: &egui::Context,
+        app: &mut TrackerApp,
+        events: Vec<egui::Event>,
+    ) -> Painted {
+        fn walk(shape: &egui::Shape, out: &mut Painted) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    shape.visual_bounding_rect().center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut raw = raw_input(1600.0, 900.0);
+        raw.events = events;
+        let out = ctx.run(raw, |ctx| {
+            toolbar::show(ctx, app);
+            side_panel::show(ctx, app.state.as_mut());
+            video_panel::show(app, ctx);
+        });
+        let mut painted = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
+        painted
+    }
+
+    fn position_of(painted: &Painted, text: &str) -> egui::Pos2 {
+        let found = painted.iter().find(|(t, _)| t == text);
+        found
+            .unwrap_or_else(|| panic!("no {text:?} in {painted:?}"))
+            .1
+    }
+
+    fn primary_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Presses and releases at `pos`, over two frames or, as a trackpad tap
+    /// can arrive, within one.
+    fn click_at(ctx: &egui::Context, app: &mut TrackerApp, pos: egui::Pos2, one_frame: bool) {
+        run_editor_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        if one_frame {
+            let tap = vec![primary_button(pos, true), primary_button(pos, false)];
+            run_editor_frame(ctx, app, tap);
+        } else {
+            run_editor_frame(ctx, app, vec![primary_button(pos, true)]);
+            run_editor_frame(ctx, app, vec![primary_button(pos, false)]);
+        }
+        run_editor_frame(ctx, app, vec![]);
+    }
+
+    /// Calibrate open with a 100 px pair placed at the default 0.450 m.
+    fn calibrating_app(ctx: &egui::Context) -> TrackerApp {
+        let mut app = make_app_with_video(ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        app
+    }
+
+    /// The same, over a finished two-rep run with the second rep selected.
+    fn calibrating_review_app(ctx: &egui::Context) -> TrackerApp {
+        let mut app = calibrating_app(ctx);
+        let state = app.state.as_mut().unwrap();
+        let bar_path = multi_rep_bar_path(2);
+        state.bar_path = Some(bar_path.clone());
+        state.results = Some(state::SessionResults::build(bar_path, state.calibration, 0));
+        state.select_rep(1);
+        app
+    }
+
+    fn px_per_meter(app: &TrackerApp) -> f64 {
+        let calibration = app.state.as_ref().unwrap().calibration;
+        calibration.expect("calibrated").px_per_meter()
+    }
+
+    fn rep_count(app: &TrackerApp) -> usize {
+        let results = app.state.as_ref().unwrap().results.as_ref();
+        results.map_or(0, |r| r.reps.len())
+    }
+
+    /// Opens the length field and types `0.35` a key at a time, asserting
+    /// nothing is applied while the edit is still going on.
+    fn type_length(ctx: &egui::Context, app: &mut TrackerApp) {
+        run_editor_frame(ctx, app, vec![]);
+        let painted = run_editor_frame(ctx, app, vec![]);
+        click_at(ctx, app, position_of(&painted, "0.450"), false);
+        let reps = rep_count(app);
+        let selected = app.state.as_ref().unwrap().selected_rep;
+        for typed in ["0", ".", "3", "5"] {
+            run_editor_frame(ctx, app, vec![egui::Event::Text(typed.to_string())]);
+            run_editor_frame(ctx, app, vec![]);
+            assert!(
+                (px_per_meter(app) - 100.0 / 0.45).abs() < 1e-6,
+                "applied while typing {typed:?}: {} px/m",
+                px_per_meter(app)
+            );
+            assert_eq!(rep_count(app), reps, "after typing {typed:?}");
+            assert_eq!(app.state.as_ref().unwrap().selected_rep, selected);
+        }
+    }
+
+    fn assert_typed_length_applied(app: &TrackerApp, how: &str) {
+        assert!(
+            (px_per_meter(app) - 100.0 / 0.35).abs() < 1e-6,
+            "{how}: {} px/m",
+            px_per_meter(app)
+        );
+    }
+
+    #[test]
+    fn a_typed_length_applies_once_the_edit_ends() {
+        for how in ["Enter", "Tab", "click on the video"] {
+            let ctx = egui::Context::default();
+            let mut app = calibrating_review_app(&ctx);
+            assert_eq!(rep_count(&app), 2);
+            type_length(&ctx, &mut app);
+            match how {
+                "Enter" => drop(run_editor_frame(
+                    &ctx,
+                    &mut app,
+                    vec![key(egui::Key::Enter)],
+                )),
+                "Tab" => drop(run_editor_frame(&ctx, &mut app, vec![key(egui::Key::Tab)])),
+                _ => click_at(&ctx, &mut app, egui::pos2(500.0, 500.0), false),
+            }
+            for _ in 0..3 {
+                run_editor_frame(&ctx, &mut app, vec![]);
+            }
+            assert_typed_length_applied(&app, how);
+            assert_eq!(rep_count(&app), 2, "{how}");
+            assert_eq!(app.state.as_ref().unwrap().selected_rep, Some(1), "{how}");
+        }
+    }
+
+    #[test]
+    fn a_typed_length_survives_leaving_the_field_for_a_mode_button() {
+        for button in ["Calibrating", "Place Seed"] {
+            for one_frame in [false, true] {
+                let ctx = egui::Context::default();
+                let mut app = calibrating_review_app(&ctx);
+                type_length(&ctx, &mut app);
+                let painted = run_editor_frame(&ctx, &mut app, vec![]);
+                click_at(&ctx, &mut app, position_of(&painted, button), one_frame);
+
+                let how = format!("{button}, one_frame={one_frame}");
+                assert!(!matches!(
+                    app.state.as_ref().unwrap().mode(),
+                    Mode::Calibrating { .. }
+                ));
+                assert_typed_length_applied(&app, &how);
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_length_survives_going_straight_to_track() {
+        for one_frame in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = calibrating_app(&ctx);
+            let state = app.state.as_mut().unwrap();
+            state.toggle_placing_seed();
+            state.place_seed(tracker_core::Point::new(200.0, 150.0));
+            state.toggle_calibrating();
+            state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+            state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+
+            type_length(&ctx, &mut app);
+            let painted = run_editor_frame(&ctx, &mut app, vec![]);
+            click_at(&ctx, &mut app, position_of(&painted, "Track"), one_frame);
+
+            assert!(app.state.as_ref().unwrap().is_tracking());
+            assert_typed_length_applied(&app, &format!("Track, one_frame={one_frame}"));
+        }
+    }
+
+    #[test]
+    fn dragging_the_length_applies_while_the_button_is_held() {
+        let ctx = egui::Context::default();
+        let mut app = calibrating_review_app(&ctx);
+        run_editor_frame(&ctx, &mut app, vec![]);
+        let painted = run_editor_frame(&ctx, &mut app, vec![]);
+        let field = position_of(&painted, "0.450");
+        run_editor_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(field)]);
+        run_editor_frame(&ctx, &mut app, vec![primary_button(field, true)]);
+        for dx in [20.0, 40.0] {
+            let to = field + egui::vec2(dx, 0.0);
+            run_editor_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(to)]);
+        }
+        assert!(px_per_meter(&app) < 100.0 / 0.45 - 1.0);
+    }
 }
