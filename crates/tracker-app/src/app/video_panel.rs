@@ -315,7 +315,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                     &painter,
                     image_rect,
                     tex_size,
-                    slice.iter().map(|s| (s.position, s.source)),
+                    slice.iter().map(|s| (s.frame_index, s.position, s.source)),
                     egui::Color32::from_rgb(110, 163, 236),
                 );
             }
@@ -359,7 +359,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         &painter,
                         image_rect,
                         tex_size,
-                        points.iter().map(|p| (p.position, p.source)),
+                        points.iter().map(|p| (p.frame_index, p.position, p.source)),
                         egui::Color32::from_rgb(60, 200, 90),
                     );
                     if let Some(point) = results.bar_path.position_at(state.current_frame) {
@@ -431,27 +431,26 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
 }
 
 /// Shared polyline renderer for both Review `PathPoint`s and Live `Sample`s:
-/// `tracked_color` for Tracked segments, orange for Interpolated gaps.
+/// `tracked_color` for Tracked segments, orange across a Gap (interpolated
+/// points or a reseed hole, see `tracker_core::segment_crosses_gap`).
 fn draw_polyline_segments(
     painter: &egui::Painter,
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
-    mut points: impl Iterator<Item = (tracker_core::Point, tracker_core::Source)>,
+    mut points: impl Iterator<Item = (u64, tracker_core::Point, tracker_core::Source)>,
     tracked_color: egui::Color32,
 ) {
-    let interpolated = egui::Color32::from_rgb(255, 165, 0);
+    let gap_color = egui::Color32::from_rgb(255, 165, 0);
     let Some(mut prev) = points.next() else {
         return;
     };
     for curr in points {
         if let (Some(a), Some(b)) = (
-            image_px_to_screen(image_rect, image_native_size, prev.0),
-            image_px_to_screen(image_rect, image_native_size, curr.0),
+            image_px_to_screen(image_rect, image_native_size, prev.1),
+            image_px_to_screen(image_rect, image_native_size, curr.1),
         ) {
-            let color = if prev.1 == tracker_core::Source::Interpolated
-                || curr.1 == tracker_core::Source::Interpolated
-            {
-                interpolated
+            let color = if tracker_core::segment_crosses_gap((prev.0, prev.2), (curr.0, curr.2)) {
+                gap_color
             } else {
                 tracked_color
             };

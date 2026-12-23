@@ -685,6 +685,16 @@ Central differencing is second-order accurate (error `O(dt²)`) versus
 first-order (`O(dt)`) for a one-sided difference, which is why it's
 preferred everywhere it's available.
 
+**Holes in the path.** A reseed leaves frames with no point at all, so two
+neighbouring points in the series can be far apart in time. Averaging or
+differencing by array position across such a hole mixes positions from
+different moments: a steady 180 px/s bar with a 5-frame hole used to read
+360 px/s beside it. The smoothing window therefore shrinks symmetrically,
+as at the series ends, until it covers consecutive frames only, and a
+velocity sample whose difference spans a missing frame is flagged
+`from_interpolated` (excluded from peak velocity). The divisor stays the
+real elapsed time.
+
 **VBT mean-velocity standard.** Velocity-based training tools (GymAware,
 Vitruve, and the like — see the README's "Why") report *mean concentric
 velocity* as their primary metric, because peak velocity within a rep is
@@ -692,9 +702,12 @@ sensitive to exactly where the instantaneous sample lands and to
 measurement noise, while the mean over the whole concentric phase is a
 stable, load-comparable number lifters use to autoregulate training
 intensity. `rep.rs`'s `segment_reps` produces the `eccentric_start` /
-`bottom` / `concentric_end` indices into the velocity series specifically
-so that per-rep metrics (mean and peak concentric velocity, depth) can be
-computed over the correctly bounded concentric phase — matching the metric
+`bottom` / `concentric_start` / `concentric_end` indices into the velocity
+series specifically so that per-rep metrics (mean and peak concentric
+velocity, depth) can be computed over the correctly bounded concentric
+phase. That phase starts at `concentric_start`, the first ascending sample,
+and not at the `bottom` turnaround, which sits mid-pause after a paused
+descent and would count the pause as ascent time — matching the metric
 definition this domain's target users (lifters, per the README) already
 expect from commercial VBT devices.
 
