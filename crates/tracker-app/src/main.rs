@@ -10,12 +10,16 @@
 //! tracking pipeline the GUI drives, without a window, then writes overlay
 //! MP4 + CSV/JSON exports. Lets the pipeline be exercised end-to-end against
 //! every `test_videos/` clip from a script.
+//!
+//! Failures leave through `main`'s return value, never `process::exit`, which
+//! would skip the telemetry guard's drop and lose buffered log lines.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use tracker_app::{app, cli, compare, ffprobe, grade, telemetry};
 
-fn main() {
+fn main() -> ExitCode {
     let (_telemetry_guard, log_path) = telemetry::init();
     telemetry::install_panic_hook();
 
@@ -51,14 +55,14 @@ fn main() {
             Err(e) => {
                 eprintln!("usage: tracker-app track <video> --seed-frame N --seed X,Y --out <dir>");
                 eprintln!("error: {e}");
-                std::process::exit(2);
+                return ExitCode::from(2);
             }
         };
         if let Err(e) = cli::run_track(track_args) {
             eprintln!("error: {e}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
 
     if !args.is_empty() && args[0] == "advise" {
@@ -67,14 +71,14 @@ fn main() {
             Err(e) => {
                 eprintln!("usage: tracker-app advise <video> [--top-n N]");
                 eprintln!("error: {e}");
-                std::process::exit(2);
+                return ExitCode::from(2);
             }
         };
         if let Err(e) = cli::run_advise(advise_args) {
             eprintln!("error: {e}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
 
     if !args.is_empty() && args[0] == "grade" {
@@ -85,14 +89,14 @@ fn main() {
                     "usage: tracker-app grade <points.csv> <truth.csv> [--plate-px N] [--tolerance-dia F]"
                 );
                 eprintln!("error: {e}");
-                std::process::exit(2);
+                return ExitCode::from(2);
             }
         };
         if let Err(e) = grade::run_grade(grade_args) {
             eprintln!("error: {e}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
 
     if !args.is_empty() && args[0] == "compare" {
@@ -103,14 +107,14 @@ fn main() {
                     "usage: tracker-app compare <video> --seed-frame N --seed X,Y [--frames N] [--full] [--out path.json] [--export-overlays] [--out-dir dir]"
                 );
                 eprintln!("error: {e}");
-                std::process::exit(2);
+                return ExitCode::from(2);
             }
         };
         if let Err(e) = compare::run_compare(compare_args) {
             eprintln!("error: {e}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
 
     // No CLI arg (task 10.5): open the GUI in the empty state ("Open a
@@ -125,7 +129,7 @@ fn main() {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("failed to probe {}: {e}", video_path.display());
-                std::process::exit(1);
+                return ExitCode::from(1);
             }
         };
         Some((video_path, metadata))
@@ -133,6 +137,7 @@ fn main() {
 
     if let Err(e) = app::run(video) {
         eprintln!("app error: {e}");
-        std::process::exit(1);
+        return ExitCode::from(1);
     }
+    ExitCode::SUCCESS
 }
