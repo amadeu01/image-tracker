@@ -129,6 +129,15 @@ impl<W: Write> FfmpegVideoSink<W> {
         }
     }
 
+    /// The child's log, with its output file named as a plain path.
+    fn join_log(&mut self) -> String {
+        let log = self.log.join();
+        match &self.output {
+            Some(output) => timeline::without_file_arg(&log, output.path()),
+            None => log,
+        }
+    }
+
     /// The child stopped reading. Its stderr says why, which "Broken pipe"
     /// does not: reap it and report that instead.
     fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
@@ -140,7 +149,7 @@ impl<W: Write> FfmpegVideoSink<W> {
         if let Err(e) = child.wait() {
             return e.into();
         }
-        let stderr = self.log.join();
+        let stderr = self.join_log();
         tracing::error!(stderr = %stderr, "ffmpeg encode process stopped taking frames");
         FfmpegEncodeError::ProcessFailed { stderr }
     }
@@ -260,7 +269,7 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
 
         if let Some(mut child) = self.child.take() {
             let status = child.wait()?;
-            let stderr_buf = self.log.join();
+            let stderr_buf = self.join_log();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
                 return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
@@ -559,5 +568,22 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn an_encode_failure_names_its_output_without_the_protocol() {
+        let dir = TempDir::new("encode-nowhere");
+        let out = dir.path().join("no-such-dir").join("clip.overlay.mp4");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        // Whichever call notices that ffmpeg has quit carries its log.
+        let err = match sink.write_frame(&synthetic_frame(64, 48, 0)) {
+            Ok(()) => sink.finish().expect_err("no such directory"),
+            Err(e) => e,
+        };
+
+        let message = err.to_string();
+        assert!(message.contains("no-such-dir"), "{message}");
+        assert!(!message.contains("file:"), "{message}");
     }
 }

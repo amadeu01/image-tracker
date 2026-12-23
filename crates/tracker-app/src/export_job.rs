@@ -353,10 +353,20 @@ fn run_rep_clip_stream_copy(
             .commit()
             .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail = stderr.lines().last().unwrap_or("unknown ffmpeg error");
-        Err(tail.to_string())
+        Err(stream_copy_error(
+            &output.stderr,
+            &job.video_path,
+            partial.path(),
+        ))
     }
+}
+
+/// The line of ffmpeg's log that says why a stream copy failed.
+fn stream_copy_error(stderr: &[u8], input: &Path, output: &Path) -> String {
+    let log = String::from_utf8_lossy(stderr);
+    let last = log.lines().last().unwrap_or("unknown ffmpeg error");
+    let last = timeline::without_file_arg(last, input);
+    timeline::without_file_arg(&last, output)
 }
 
 #[cfg(test)]
@@ -509,5 +519,15 @@ mod tests {
             8,
             "nothing left behind"
         );
+    }
+
+    #[test]
+    fn a_failed_stream_copy_names_the_video_as_the_user_does() {
+        // How ffmpeg 6 ends its log for a missing input.
+        let log = b"[in#0 @ 0x1] Error opening input\nfile:/v/in.mp4: No such file or directory\n";
+
+        let message = stream_copy_error(log, Path::new("/v/in.mp4"), Path::new("/v/out.mp4"));
+
+        assert_eq!(message, "/v/in.mp4: No such file or directory");
     }
 }
