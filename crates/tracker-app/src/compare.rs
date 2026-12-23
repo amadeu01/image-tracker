@@ -407,6 +407,8 @@ pub fn run_strategy(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     strategy: Strategy,
     base_tuning: &TrackerTuning,
@@ -414,7 +416,7 @@ pub fn run_strategy(
     let mut tuning = base_tuning.clone();
     tuning.preprocessor = strategy.filter.chain();
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index)
         .map_err(|e| format!("failed to decode up to seed frame: {e}"))?
@@ -530,6 +532,8 @@ pub fn run_benchmark(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     coast_limit: u32,
     base_tuning: &TrackerTuning,
@@ -544,6 +548,8 @@ pub fn run_benchmark(
                 seed_frame_index,
                 seed_position,
                 frames,
+                fps_num,
+                fps_den,
                 dt,
                 strategy,
                 base_tuning,
@@ -721,6 +727,8 @@ pub fn spawn_benchmark(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     coast_limit: u32,
     base_tuning: TrackerTuning,
@@ -743,6 +751,8 @@ pub fn spawn_benchmark(
                 seed_frame_index,
                 seed_position,
                 frames,
+                fps_num,
+                fps_den,
                 dt,
                 strategy,
                 &base_tuning,
@@ -955,6 +965,8 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
             args.seed_frame,
             args.seed,
             frames,
+            metadata.fps_num,
+            metadata.fps_den,
             dt,
             strategy,
             &base_tuning,

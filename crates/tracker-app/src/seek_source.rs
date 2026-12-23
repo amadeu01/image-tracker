@@ -136,6 +136,8 @@ impl FrameDecoder for SeekingFrameDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffmpeg_source::FfmpegFrameSource;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
     #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
@@ -145,5 +147,89 @@ mod tests {
         let frame = dec.decode_frame(100).expect("should decode frame 100");
         assert_eq!(frame.width(), 1024);
         assert_eq!(frame.height(), 576);
+    }
+
+    /// Every picture the sequential decoder yields, in order.
+    fn decode_all(path: &std::path::Path, width: u32, height: u32) -> Vec<Frame> {
+        let mut source =
+            FfmpegFrameSource::spawn(path, width, height, 30, 1).expect("ffmpeg should spawn");
+        std::iter::from_fn(|| source.next_frame_checked().expect("decode")).collect()
+    }
+
+    /// Indices whose seeked picture differs from the sequential one.
+    fn disagreements(dec: &mut SeekingFrameDecoder, sequential: &[Frame]) -> Vec<usize> {
+        (0..sequential.len())
+            .filter(|&i| match dec.decode_frame(i as u64) {
+                Ok(frame) => frame.rgb() != sequential[i].rgb(),
+                Err(_) => true,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_frame_index_names_the_same_picture_to_both_decoders_on_a_variable_rate_clip() {
+        let dir = TempDir::new("vfr");
+        let clip = dir.path().join("vfr.mp4");
+        // 3 s at 30 fps with every picture from the 10th on arriving early
+        // and twelve pictures dropped.
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x120:rate=30:duration=3",
+                "-vf",
+                r"settb=1/600,setpts=N*20-if(gte(N\,10)\,6\,0),select=not(between(n\,40\,51))",
+                "-fps_mode",
+                "vfr",
+                "-enc_time_base",
+                "1/600",
+                "-video_track_timescale",
+                "600",
+                "-c:v",
+                "mpeg4",
+            ],
+            &clip,
+        );
+
+        let sequential = decode_all(&clip, 160, 120);
+        assert_eq!(sequential.len(), 90);
+        let mut dec = SeekingFrameDecoder::new(clip, 160, 120, 30, 1);
+        assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn both_decoders_read_the_first_video_stream() {
+        let dir = TempDir::new("two-streams");
+        let clip = dir.path().join("two.mkv");
+        // The second stream is larger, so ffmpeg's own choice would be it.
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=128x96:rate=30:duration=4",
+                "-map",
+                "0",
+                "-map",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-disposition:v:0",
+                "0",
+                "-disposition:v:1",
+                "0",
+            ],
+            &clip,
+        );
+
+        let sequential = decode_all(&clip, 64, 48);
+        assert_eq!(sequential.len(), 30);
+        let mut dec = SeekingFrameDecoder::new(clip, 64, 48, 30, 1);
+        assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
     }
 }

@@ -188,6 +188,13 @@ ultimately gets — the overlay, the CSV/JSON export, reps, velocities, the
 accuracy grade — is derived from a `BarPath`. It owns its invariants
 (monotonic frame indices, rational fps rather than a lossy float).
 
+A frame index is a time, not a stored picture: **index N means the picture on
+screen at time N / fps**. `tracker-app`'s `timeline.rs` owns that rule and
+builds the decode arguments, so the sequential decoder (tracking, overlay) and
+the seek decoder (scrubbing, thumbnails) resample the first video stream the
+same way. Where a variable-rate clip holds a picture for more than 30 frames,
+the seek decoder shows the later picture instead of the held one.
+
 ### The state machine
 
 `TrackingSession` (`session.rs`) is the domain's behavioural core, not an

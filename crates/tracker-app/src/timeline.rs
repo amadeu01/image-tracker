@@ -1,30 +1,59 @@
 //! The video timeline: the one place that says which picture a frame index
 //! names, and builds what the probe and both decoders need to agree on it.
 //!
+//! The rule: **frame index N is the picture on screen at time N / fps**, fps
+//! being `chosen_rate`. Both decoders resample to that rate from time zero, so
+//! they hold the nearest earlier picture across gaps in a variable-rate clip
+//! and agree on every index. One limit: the seek decoder only starts
+//! `SEEK_LEAD_FRAMES` before the index it wants, so inside a longer gap it
+//! shows the picture after the gap where the sequential decoder still holds
+//! the one before it.
+//!
 //! Pure functions only: no process is spawned here. `ffprobe.rs`,
 //! `ffmpeg_source.rs` and `seek_source.rs` run the commands.
 
 use std::ffi::OsString;
 use std::path::Path;
 
-/// Arguments for the sequential decode: every frame of `path`, in order, as
-/// raw RGB24 on stdout.
-pub fn sequential_decode_args(path: &Path) -> Vec<OsString> {
+/// Arguments for the sequential decode: the first video stream of `path`,
+/// one raw RGB24 frame per frame index on stdout.
+pub fn sequential_decode_args(path: &Path, fps_num: u64, fps_den: u64) -> Vec<OsString> {
     let mut args = to_args(["-v", "error", "-i"]);
     args.push(input_arg(path));
+    args.extend(to_args(FIRST_VIDEO_STREAM));
+    if let Some(filter) = resample_filter(fps_num, fps_den) {
+        args.extend(to_args(["-vf", filter.as_str()]));
+    }
     args.extend(to_args(RAW_RGB_TO_STDOUT));
     args
 }
 
 /// Arguments that decode the single frame `index` of `path` as raw RGB24 on
 /// stdout, seeking to it rather than decoding everything before it.
+///
+/// Seeking straight to time `index / fps` would return the first picture at or
+/// after it. Instead this seeks `SEEK_LEAD_FRAMES` earlier, resamples from
+/// there, and takes the frame that many places in, so a picture held from
+/// before `index / fps` is seen.
 pub fn seek_args(path: &Path, fps_num: u64, fps_den: u64, index: u64) -> Vec<OsString> {
-    let start = format!("{:.6}", seek_seconds(index, fps_num, fps_den));
+    let lead = index.min(SEEK_LEAD_FRAMES);
+    let start = format!("{:.6}", seek_seconds(index - lead, fps_num, fps_den));
     let mut args = to_args(["-v", "error", "-ss", start.as_str(), "-i"]);
     args.push(input_arg(path));
+    args.extend(to_args(FIRST_VIDEO_STREAM));
+    if let Some(filter) = resample_filter(fps_num, fps_den) {
+        let filter = format!(r"{filter},select=gte(n\,{lead})");
+        args.extend(to_args(["-vf", filter.as_str()]));
+    }
     args.extend(to_args(["-frames:v", "1"]));
     args.extend(to_args(RAW_RGB_TO_STDOUT));
     args
+}
+
+/// The filter that turns a video's own picture timing into one frame per
+/// frame index. `None` for a degenerate rate, which has no frame times.
+fn resample_filter(fps_num: u64, fps_den: u64) -> Option<String> {
+    (fps_num > 0 && fps_den > 0).then(|| format!("fps={fps_num}/{fps_den}:start_time=0"))
 }
 
 /// Number of frames in the video, from ffprobe's `nb_frames`. `None` when
@@ -58,6 +87,13 @@ pub fn chosen_rate(r_frame_rate: (u64, u64), avg_frame_rate: Option<(u64, u64)>)
     }
 }
 
+/// How far before the wanted index the seek decoder starts, in frames.
+const SEEK_LEAD_FRAMES: u64 = 30;
+
+/// The probe reads `v:0`, so both decoders must too rather than let ffmpeg
+/// pick a stream.
+const FIRST_VIDEO_STREAM: [&str; 2] = ["-map", "0:v:0"];
+
 const RAW_RGB_TO_STDOUT: [&str; 5] = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
 
 /// How `path` is named to ffmpeg as an input.
@@ -83,14 +119,18 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn sequential_decode_reads_the_whole_video_as_raw_rgb() {
+    fn sequential_decode_resamples_the_first_video_stream_from_time_zero() {
         assert_eq!(
-            sequential_decode_args(Path::new("/v/in.mp4")),
+            sequential_decode_args(Path::new("/v/in.mp4"), 600, 19),
             [
                 "-v",
                 "error",
                 "-i",
                 "/v/in.mp4",
+                "-map",
+                "0:v:0",
+                "-vf",
+                "fps=600/19:start_time=0",
                 "-f",
                 "rawvideo",
                 "-pix_fmt",
@@ -101,10 +141,10 @@ mod tests {
     }
 
     #[test]
-    fn seek_decode_of_frame_n_starts_at_time_n_over_fps() {
-        // 600/19 fps: frame 19 is at 19 * 19 / 600 seconds.
+    fn seek_decode_of_frame_n_leads_in_and_selects_it() {
+        // 600/19 fps: frame 49 is 30 frames after frame 19, at 0.601667 s.
         assert_eq!(
-            seek_args(Path::new("/v/in.mp4"), 600, 19, 19),
+            seek_args(Path::new("/v/in.mp4"), 600, 19, 49),
             [
                 "-v",
                 "error",
@@ -112,6 +152,10 @@ mod tests {
                 "0.601667",
                 "-i",
                 "/v/in.mp4",
+                "-map",
+                "0:v:0",
+                "-vf",
+                r"fps=600/19:start_time=0,select=gte(n\,30)",
                 "-frames:v",
                 "1",
                 "-f",
@@ -121,6 +165,13 @@ mod tests {
                 "-"
             ]
         );
+    }
+
+    #[test]
+    fn seek_decode_near_the_start_leads_in_only_as_far_as_time_zero() {
+        let args = seek_args(Path::new("/v/in.mp4"), 30, 1, 7);
+        assert!(args.contains(&OsString::from("0.000000")));
+        assert!(args.contains(&OsString::from(r"fps=30/1:start_time=0,select=gte(n\,7)")));
     }
 
     #[test]

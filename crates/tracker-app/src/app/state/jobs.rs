@@ -413,6 +413,8 @@ impl AppState {
             seed.frame_index,
             seed.position,
             crate::compare::DEFAULT_COMPARE_FRAMES,
+            self.metadata.fps_num,
+            self.metadata.fps_den,
             dt,
             coast_limit,
             tuning,
