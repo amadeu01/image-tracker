@@ -18,8 +18,9 @@ pub const TIP_PEAK_V: &str = "The fastest instantaneous bar speed during the con
 pub const TIP_MEAN_V: &str = "Mean concentric velocity (MV): concentric displacement ÷ duration. \
      The velocity-based-training literature's recommended default for \
      load profiling (theory.md §9.2) — steadier than Peak V.";
-pub const TIP_LOSS: &str = "Velocity loss: this rep's Mean V vs rep 1's, as a percentage drop. \
-     Rep 1 shows \"—\" (nothing to compare it to yet).";
+pub const TIP_LOSS: &str = "Velocity loss: this rep's Mean V vs rep 1's, in percent. \
+     \"−\" means slower than rep 1, \"+\" means faster than rep 1. Rep 1 shows \
+     \"—\" (nothing to compare it to yet).";
 pub const TIP_TIME: &str = "This rep's eccentric-start to concentric-end time range, \
      formatted M:SS.s from the video's frame rate.";
 
@@ -28,9 +29,10 @@ pub const TIP_REPS: &str = "Number of reps this run detected (see the rep table 
      each one's depth/velocity/loss).";
 pub const TIP_SET_TIME: &str = "Wall-clock duration of the set, from the first rep's eccentric \
      start to the last rep's concentric end.";
-pub const TIP_VEL_LOSS: &str = "The worst (largest) per-rep velocity loss seen this set — the \
-     same value the \"Stop set recommended\" banner and the chart's \
-     dashed threshold lines are read against. See §9.1/§9.3.";
+pub const TIP_VEL_LOSS: &str = "The worst (largest) per-rep velocity loss seen this set, \
+     the value the \"Stop set recommended\" banner and the chart's dashed \
+     threshold lines are read against. \"−\" means slower than rep 1, \"+\" \
+     means faster than rep 1. See §9.1/§9.3.";
 
 // -- Velocity-loss interpretation hint (chart + VEL. LOSS tile) ------
 /// Worded as guidance, not a verdict: theory.md §9.3 reviews the
@@ -111,5 +113,12 @@ mod tests {
     #[test]
     fn tip_vel_loss_cites_theory() {
         assert!(TIP_VEL_LOSS.contains("§9.1") || TIP_VEL_LOSS.contains("§9.3"));
+    }
+
+    #[test]
+    fn loss_tooltips_say_which_sign_means_faster() {
+        for tip in [TIP_LOSS, TIP_VEL_LOSS] {
+            assert!(tip.contains("\"+\" means faster than rep 1"), "{tip}");
+        }
     }
 }

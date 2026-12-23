@@ -17,7 +17,7 @@ mkdir -p "$OUT"
 grab() { # video, id, frames...
   local video="$1"; local id="$2"; shift 2
   for f in "$@"; do
-    ffmpeg -v error -i "$video" -vf "select=eq(n\\,$f)" -vsync 0 -vframes 1 -y "$OUT/${id}_$f.png"
+    ffmpeg -v error -i "$video" -vf "select=eq(n\\,$f)" -fps_mode passthrough -vframes 1 -y "$OUT/${id}_$f.png"
   done
 }
 

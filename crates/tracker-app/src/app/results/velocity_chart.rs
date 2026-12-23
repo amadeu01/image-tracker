@@ -321,11 +321,11 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(i) = response.hover_pos().and_then(hit_at) {
                 let tip = match losses.get(i).copied().flatten() {
                     Some(loss) => format!(
-                        "Rep {} — {} {} (−{:.0}%)",
+                        "Rep {} — {} {} ({})",
                         i + 1,
                         fmt_v(means[i]),
                         unit_label,
-                        loss.max(0.0)
+                        palette::format_velocity_loss(loss)
                     ),
                     None => format!("Rep {} — {} {}", i + 1, fmt_v(means[i]), unit_label),
                 };

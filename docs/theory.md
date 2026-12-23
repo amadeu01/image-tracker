@@ -685,6 +685,16 @@ Central differencing is second-order accurate (error `O(dt²)`) versus
 first-order (`O(dt)`) for a one-sided difference, which is why it's
 preferred everywhere it's available.
 
+**Holes in the path.** A reseed leaves frames with no point at all, so two
+neighbouring points in the series can be far apart in time. Averaging or
+differencing by array position across such a hole mixes positions from
+different moments: a steady 180 px/s bar with a 5-frame hole used to read
+360 px/s beside it. The smoothing window therefore shrinks symmetrically,
+as at the series ends, until it covers consecutive frames only, and a
+velocity sample whose difference spans a missing frame is flagged
+`from_interpolated` (excluded from peak velocity). The divisor stays the
+real elapsed time.
+
 **VBT mean-velocity standard.** Velocity-based training tools (GymAware,
 Vitruve, and the like — see the README's "Why") report *mean concentric
 velocity* as their primary metric, because peak velocity within a rep is
@@ -692,9 +702,12 @@ sensitive to exactly where the instantaneous sample lands and to
 measurement noise, while the mean over the whole concentric phase is a
 stable, load-comparable number lifters use to autoregulate training
 intensity. `rep.rs`'s `segment_reps` produces the `eccentric_start` /
-`bottom` / `concentric_end` indices into the velocity series specifically
-so that per-rep metrics (mean and peak concentric velocity, depth) can be
-computed over the correctly bounded concentric phase — matching the metric
+`bottom` / `concentric_start` / `concentric_end` indices into the velocity
+series specifically so that per-rep metrics (mean and peak concentric
+velocity, depth) can be computed over the correctly bounded concentric
+phase. That phase starts at `concentric_start`, the first ascending sample,
+and not at the `bottom` turnaround, which sits mid-pause after a paused
+descent and would count the pause as ascent time — matching the metric
 definition this domain's target users (lifters, per the README) already
 expect from commercial VBT devices.
 
@@ -1629,17 +1642,23 @@ Keeping them separate is why a *cheap* tracker works: the motion model narrows
 
 ### 11.1 WHERE: the constant-velocity prediction
 
-`Track` (`motion.rs`) is deliberately tiny — three numbers: `position`,
-`velocity` (px/**second**, so it composes with `dt` at any frame rate), and a
-single scalar `uncertainty`. It is **not a Kalman filter** (PLAN 17.2):
+`Track` (`motion.rs`) is deliberately tiny: `position`, `velocity`
+(px/**second**, so it composes with `dt` at any frame rate), a single scalar
+`uncertainty`, and the last real observation (`last_observed`, plus `unseen_for`
+seconds since it). It is **not a Kalman filter** (PLAN 17.2):
 `uncertainty` is a growing radius, not a covariance matrix. Four operations:
 
 ```rust
 predicted(dt)  -> position + velocity*dt     // the guess the search centers on
-observed(p,dt) -> velocity = (p - position)/dt;  uncertainty = 0   // a real hit
-coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt   // a miss: coast + widen
+observed(p,dt) -> velocity = (p - last_observed)/(unseen_for + dt);  uncertainty = 0   // a real hit
+coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt;  unseen_for += dt   // a miss: coast + widen
 new(p)         -> velocity = 0;  uncertainty = 0                    // seed / reseed
 ```
+
+After a gap, velocity is the displacement between the two real observations
+divided by all the time between them. `position` is only a guess while coasting,
+and differencing against it can even flip the sign: a bar moving at +3 px/frame
+whose guess ran ahead would read as moving backwards.
 
 Three decisions worth understanding:
 

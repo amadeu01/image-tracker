@@ -80,6 +80,11 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 let can_edit_seed = state.can_edit_seed();
                 let can_edit_cal = state.can_edit_calibration();
 
+                // Mode buttons take effect after the length field below is
+                // drawn: a click that leaves the field must let it apply its
+                // text first, even when press and release share a frame.
+                let mut seed_clicked = false;
+                let mut calibrate_clicked = false;
                 let label = if state.mode() == Mode::PlacingSeed {
                     "Placing Seed"
                 } else {
@@ -95,7 +100,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     )
                     .clicked()
                 {
-                    state.toggle_placing_seed();
+                    seed_clicked = true;
                 }
                 // Key toggle, e.g. 's' for seed placement — guarded against
                 // text fields, modified combos, and active tracking runs.
@@ -128,7 +133,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     )
                     .clicked()
                 {
-                    state.toggle_calibrating();
+                    calibrate_clicked = true;
                 }
                 // Key toggle, 'c' for calibration — guarded against text
                 // fields, modified combos, and active tracking runs.
@@ -152,7 +157,10 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         .add(
                             egui::DragValue::new(&mut meters)
                                 .speed(0.001)
-                                .range(0.001..=10.0),
+                                .range(0.001..=10.0)
+                                // Half-typed text such as "0" must not reach
+                                // the Calibration; dragging is still live.
+                                .update_while_editing(false),
                         )
                         .on_hover_text(
                             "real-world distance between the two calibration points, in meters \
@@ -162,6 +170,12 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     {
                         state.set_calibration_length(meters);
                     }
+                }
+                if seed_clicked {
+                    state.toggle_placing_seed();
+                }
+                if calibrate_clicked {
+                    state.toggle_calibrating();
                 }
 
                 ui.separator();

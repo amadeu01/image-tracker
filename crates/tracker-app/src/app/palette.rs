@@ -124,6 +124,24 @@ pub fn loss_severity(loss: f64, threshold_pct: f64) -> LossSeverity {
     }
 }
 
+/// A velocity loss vs rep 1 as shown to the user: "−" for slower than rep 1,
+/// "+" for faster, and no sign when it rounds to zero.
+pub fn format_velocity_loss(loss: f64) -> String {
+    let tenths = (loss * 10.0).round() / 10.0;
+    if tenths > 0.0 {
+        format!("−{tenths:.1}%")
+    } else if tenths < 0.0 {
+        format!("+{:.1}%", -tenths)
+    } else {
+        "0.0%".to_string()
+    }
+}
+
+/// The stop-set threshold, with a decimal only when it has one.
+pub fn format_threshold(threshold_pct: f64) -> String {
+    format!("{}%", (threshold_pct * 10.0).round() / 10.0)
+}
+
 /// Returns the design's loss-severity color for `severity`, theme-aware.
 /// Dark-mode values are the design mock's exact hex triples (`#3fbf77`
 /// green / `#d9a53f` amber / `#e05252` red) rather than the nearby-but-not-
@@ -319,6 +337,20 @@ fn contrast_ratio(a: Color32, b: Color32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn velocity_loss_carries_one_sign_and_zero_has_none() {
+        assert_eq!(format_velocity_loss(12.5), "−12.5%");
+        assert_eq!(format_velocity_loss(-12.5), "+12.5%");
+        assert_eq!(format_velocity_loss(0.04), "0.0%");
+        assert_eq!(format_velocity_loss(-0.04), "0.0%");
+    }
+
+    #[test]
+    fn threshold_keeps_a_decimal_only_when_needed() {
+        assert_eq!(format_threshold(20.0), "20%");
+        assert_eq!(format_threshold(12.5), "12.5%");
+    }
 
     /// The two panel backgrounds these colors are actually drawn against
     /// (egui 0.29's default `Visuals::dark()`/`light()` panel fill).
