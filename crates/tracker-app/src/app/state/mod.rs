@@ -546,7 +546,9 @@ impl AppState {
                 )
             }
             Mode::ViewOnly => {
-                if self.seed.is_some() {
+                if let (Some(_), Some(why)) = (self.seed, self.busy_hint()) {
+                    format!("Seed placed. Track is {why}.")
+                } else if self.seed.is_some() {
                     "Ready to track. Click Track when you're ready \
                      (Calibrate first if you want m/s output)."
                         .to_string()

@@ -1508,4 +1508,23 @@ mod tests {
         state.discard_tracking();
         assert!(state.is_idle() && state.can_start_tracking());
     }
+
+    #[test]
+    fn the_banner_does_not_offer_track_while_a_strategy_test_runs() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_placing_seed();
+        state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        state.set_mode(Mode::ViewOnly);
+        state.start_strategy_benchmark();
+        assert_eq!(
+            state.banner_text(),
+            "Seed placed. Track is available when the strategy test finishes."
+        );
+
+        poll_until_idle(&mut state);
+        assert!(state.banner_text().starts_with("Ready to track."));
+    }
 }
