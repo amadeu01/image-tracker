@@ -109,18 +109,27 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                     // forever instead of advancing to where the session had
                     // actually paused.
                     let video_frame_index = seed_frame_index + session.frame_index();
+                    // A sample older than the current frame means a gap is
+                    // open: this frame is being coasted over, so say so
+                    // rather than repeating the old sample's `Tracked`. The
+                    // position stays at that last sample.
+                    let source = if last.frame_index < session.frame_index() {
+                        SampleSource::Interpolated
+                    } else {
+                        last.source
+                    };
                     tracing::trace!(
                         video_frame_index,
                         x = last.position.x,
                         y = last.position.y,
-                        source = ?last.source,
+                        source = ?source,
                         state = ?session.state(),
                         "frame processed"
                     );
                     let _ = tx.send(TrackingMessage::Progress {
                         video_frame_index,
                         position: last.position,
-                        source: last.source,
+                        source,
                         state: session.state(),
                     });
                 }
@@ -293,6 +302,132 @@ mod tests {
             data.extend(synthetic_frame_bytes(width, height, i.wrapping_add(1)));
         }
         FfmpegFrameSource::from_reader(Cursor::new(data), width, height)
+    }
+
+    /// Runs the loop over `frames` frames with a tracker that misses on the
+    /// step calls in `miss_range`, returning every message it sent. The reseed
+    /// channel is closed, so a `NeedsReseed` pause ends the run.
+    fn messages_with_misses(frames: u8, miss_range: (u64, u64)) -> Vec<TrackingMessage> {
+        let mut source = frame_source_with(2, 2, frames);
+        let tracker = ScriptedTracker {
+            miss_range: Some(miss_range),
+            low_confidence_range: None,
+            frames_seen: 0,
+            position: Point::new(1.0, 1.0),
+        };
+        let mut session = TrackingSession::new(
+            tracker,
+            0,
+            Point::new(1.0, 1.0),
+            session_config(TrackerTuning::default()),
+        );
+        let (tx, rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        drop(reseed_tx);
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+        rx.try_iter().collect()
+    }
+
+    /// Misses on two separate stretches of step calls: frames 4..=7 (short
+    /// enough to coast) and frames 10..=15 (long enough to pause).
+    struct TwoGapTracker {
+        calls: u64,
+    }
+
+    impl Tracker for TwoGapTracker {
+        fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            let call = self.calls;
+            self.calls += 1;
+            if (3..=6).contains(&call) || (9..=14).contains(&call) {
+                StepOutcome::Miss
+            } else {
+                StepOutcome::Found {
+                    position: Point::new(1.0, 1.0),
+                    score: 1.0,
+                    identity_confidence: 1.0,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_counts_match_the_path_after_a_coasted_gap_and_a_manual_reseed() {
+        let mut source = frame_source_with(2, 2, 20);
+        let mut session = TrackingSession::new(
+            TwoGapTracker { calls: 0 },
+            0,
+            Point::new(1.0, 1.0),
+            session_config(TrackerTuning::default()),
+        );
+        let (tx, rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        reseed_tx
+            .send(ReseedCommand {
+                video_frame_index: 15,
+                position: Point::new(1.0, 1.0),
+            })
+            .unwrap();
+
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+
+        let mut run = TrackingRunState::started();
+        for message in rx.try_iter() {
+            run.apply(message);
+            // The GUI clears the pause as soon as it sends the reseed, before
+            // the worker's answer arrives. That must not hide the reseed.
+            if run.session_state == Some(SessionState::NeedsReseed) {
+                run.session_state = Some(SessionState::Tracking);
+            }
+        }
+        assert_eq!(session.gaps().len(), 2);
+        assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+    }
+
+    #[test]
+    fn coasted_frames_are_reported_as_interpolated() {
+        // Step calls 3..=6 are frames 4..=7: a gap short enough to coast.
+        let reported: Vec<(u64, SampleSource)> = messages_with_misses(9, (3, 6))
+            .iter()
+            .filter_map(|m| match m {
+                TrackingMessage::Progress {
+                    video_frame_index,
+                    source,
+                    ..
+                } => Some((*video_frame_index, *source)),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = (1..=9)
+            .map(|frame| {
+                let source = if (4..=7).contains(&frame) {
+                    SampleSource::Interpolated
+                } else {
+                    SampleSource::Tracked
+                };
+                (frame, source)
+            })
+            .collect();
+        assert_eq!(reported, expected);
     }
 
     // -- PLAN 10.1 regression: worker must terminate at decode EOF ---------
