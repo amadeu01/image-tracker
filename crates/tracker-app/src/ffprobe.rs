@@ -12,6 +12,10 @@ use crate::timeline;
 
 /// Width/height/fps/frame-count read from a video file via ffprobe.
 ///
+/// fps is the rate frame indices are counted at (`timeline::chosen_rate`):
+/// usually the stream's `r_frame_rate`, or its average rate when the former
+/// is only the container clock.
+///
 /// fps is kept as a rational (`fps_num`/`fps_den`) rather than an `f64`
 /// because real footage reports odd rates like `600/19`; callers build a
 /// `tracker_core::bar_path::Timebase` from these parts.
@@ -114,6 +118,7 @@ struct FfprobeStream {
     width: Option<u32>,
     height: Option<u32>,
     r_frame_rate: Option<String>,
+    avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
     #[serde(default)]
     side_data_list: Vec<FfprobeSideData>,
@@ -139,7 +144,13 @@ pub fn parse_ffprobe_json(json: &str) -> Result<VideoMetadata, ProbeError> {
         .r_frame_rate
         .as_deref()
         .ok_or(ProbeError::NoVideoStream)?;
-    let (fps_num, fps_den) = timeline::chosen_rate(parse_rational_rate(rate_raw)?);
+    // An average that is absent or "0/0" is simply not used; only the base
+    // rate has to parse.
+    let average = stream
+        .avg_frame_rate
+        .as_deref()
+        .and_then(|raw| parse_rational_rate(raw).ok());
+    let (fps_num, fps_den) = timeline::chosen_rate(parse_rational_rate(rate_raw)?, average);
 
     let frame_count = timeline::frame_count(stream.nb_frames.as_deref());
 
@@ -183,7 +194,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .arg("-select_streams")
         .arg("v:0")
         .arg("-show_entries")
-        .arg("stream=width,height,r_frame_rate,nb_frames:stream_side_data=rotation")
+        .arg("stream=width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation")
         .arg("-of")
         .arg("json")
         .arg(path)
@@ -322,6 +333,37 @@ mod tests {
         assert_eq!(meta.fps_num, 60000);
         assert_eq!(meta.fps_den, 1001);
         assert_eq!(meta.frame_count, Some(3778));
+    }
+
+    #[test]
+    fn a_container_clock_base_rate_gives_way_to_the_average_rate() {
+        // A variable-rate phone clip: 180 frames in 6 s, `r_frame_rate` 90000/1.
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"90000/1","avg_frame_rate":"810000/27073"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (810000, 27073));
+    }
+
+    #[test]
+    fn a_real_high_frame_rate_is_kept() {
+        let json = r#"{"streams":[{"width":160,"height":120,
+            "r_frame_rate":"240/1","avg_frame_rate":"240/1"}]}"#;
+
+        let meta = parse_ffprobe_json(json).expect("should parse");
+        assert_eq!((meta.fps_num, meta.fps_den), (240, 1));
+    }
+
+    #[test]
+    fn without_a_usable_average_rate_the_base_rate_is_kept() {
+        for average in ["", r#","avg_frame_rate":"0/0""#] {
+            let json = format!(
+                r#"{{"streams":[{{"width":160,"height":120,"r_frame_rate":"90000/1"{average}}}]}}"#
+            );
+
+            let meta = parse_ffprobe_json(&json).expect("should parse");
+            assert_eq!((meta.fps_num, meta.fps_den), (90000, 1));
+        }
     }
 
     #[test]

@@ -34,9 +34,28 @@ pub fn frame_count(nb_frames: Option<&str>) -> Option<u64> {
 }
 
 /// The rational frame rate that frame indices are counted at, given the
-/// stream's `r_frame_rate`.
-pub fn chosen_rate(r_frame_rate: (u64, u64)) -> (u64, u64) {
-    r_frame_rate
+/// stream's `r_frame_rate` and, when it reports a usable one, its
+/// `avg_frame_rate`.
+///
+/// `r_frame_rate` is the finest rate that can express every timestamp, so for
+/// a variable-rate clip it can be the container clock (90000/1) rather than
+/// anything like the rate of the pictures. ffmpeg's own rule: a base rate
+/// above 210 that is also more than twice the average gives way to the
+/// average.
+pub fn chosen_rate(r_frame_rate: (u64, u64), avg_frame_rate: Option<(u64, u64)>) -> (u64, u64) {
+    let (r_num, r_den) = r_frame_rate;
+    match avg_frame_rate {
+        Some((num, den))
+            if num > 0
+                && den > 0
+                && u128::from(r_num) > 210 * u128::from(r_den)
+                && u128::from(r_num) * u128::from(den)
+                    > 2 * u128::from(num) * u128::from(r_den) =>
+        {
+            (num, den)
+        }
+        _ => r_frame_rate,
+    }
 }
 
 const RAW_RGB_TO_STDOUT: [&str; 5] = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
@@ -118,6 +137,6 @@ mod tests {
 
     #[test]
     fn chosen_rate_is_the_streams_base_rate() {
-        assert_eq!(chosen_rate((600, 19)), (600, 19));
+        assert_eq!(chosen_rate((600, 19), Some((600, 19))), (600, 19));
     }
 }
