@@ -672,6 +672,7 @@ impl AppState {
         self.status.clear();
         self.events.clear();
         self.exported_files.clear();
+        self.benchmark_rows = None;
         tracing::info!("new session started");
         self.push_event(EventLevel::Info, "new session started".to_string());
     }
@@ -843,6 +844,14 @@ mod tests {
         // was pushed after clearing, so exactly one remains.
         assert_eq!(state.events.len(), 1);
         assert!(state.events.back().unwrap().message.contains("new session"));
+    }
+
+    #[test]
+    fn new_session_drops_the_previous_benchmark_rows() {
+        let mut state = test_support::state_in_review();
+        state.benchmark_rows = Some(Vec::new());
+        state.start_new_session();
+        assert!(state.benchmark_rows().is_none());
     }
 
     #[test]
