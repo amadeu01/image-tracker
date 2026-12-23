@@ -127,6 +127,7 @@ impl<W: Write> FfmpegVideoSink<W> {
     /// The child stopped reading. Its stderr says why, which "Broken pipe"
     /// does not: reap it and report that instead.
     fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
+        // Close stdin first, so a child still reading sees the end of it.
         self.writer.take();
         let Some(mut child) = self.child.take() else {
             return broken_pipe.into();
@@ -232,7 +233,13 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
     type Error = FfmpegEncodeError;
 
     fn write_frame(&mut self, frame: &Frame) -> Result<(), Self::Error> {
-        self.write_frame_bytes(frame)
+        let written = self.write_frame_bytes(frame);
+        if written.is_err() {
+            // A video missing a frame must never be committed: with the
+            // writer gone, `finish` fails.
+            self.writer.take();
+        }
+        written
     }
 
     fn finish(mut self) -> Result<(), Self::Error> {
@@ -479,6 +486,46 @@ mod tests {
 
         assert_eq!(crate::ffprobe::probe(&out).expect("probe").width, 64);
         assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+    }
+
+    /// Fails its first write with an error other than a broken pipe, then
+    /// accepts everything.
+    #[derive(Default)]
+    struct FailsOnce(bool);
+
+    impl Write for FailsOnce {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                Ok(buf.len())
+            } else {
+                Err(io::Error::other("disk on fire"))
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn after_any_failed_write_finish_fails_and_the_previous_export_stays() {
+        let dir = TempDir::new("failed-write");
+        let out = dir.path().join("clip.overlay.mp4");
+        // The frame that cannot be written: refused by the pipe, or the wrong
+        // size.
+        for bad in [synthetic_frame(4, 3, 0), synthetic_frame(2, 2, 0)] {
+            std::fs::write(&out, b"the last good export").expect("write");
+            let output = PartialFile::new(&out);
+            std::fs::write(output.path(), b"a short video").expect("write");
+            let mut sink = FfmpegVideoSink::from_writer(FailsOnce::default(), 4, 3);
+            sink.output = Some(output);
+
+            assert!(sink.write_frame(&bad).is_err());
+
+            assert!(sink.finish().is_err());
+            assert_eq!(std::fs::read(&out).expect("read"), b"the last good export");
+            assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+        }
     }
 
     fn files_in(dir: &Path) -> Vec<String> {
