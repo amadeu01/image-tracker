@@ -8,13 +8,13 @@
 //! scrub bar over a ~2000 frame video: see `frame_cache.rs` for the memory
 //! math that ruled out full-video caching.
 
-use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use tracker_core::Frame;
 
 use crate::frame_cache::FrameDecoder;
+use crate::stderr_tail;
 use crate::timeline;
 
 /// Everything that can go wrong seeking to and decoding a single frame.
@@ -85,6 +85,18 @@ impl SeekingFrameDecoder {
     }
 }
 
+/// Runs `command` to completion with no stdin, collecting what it writes.
+fn run(mut command: Command) -> Result<Output, SeekError> {
+    command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => SeekError::FfmpegNotFound,
+            // Spawned, or present but not runnable: say what happened.
+            _ => SeekError::Io(e),
+        })
+}
+
 impl FrameDecoder for SeekingFrameDecoder {
     type Error = SeekError;
     type Frame = Frame;
@@ -92,31 +104,23 @@ impl FrameDecoder for SeekingFrameDecoder {
     fn decode_frame(&mut self, index: u64) -> Result<Frame, SeekError> {
         let frame_len = self.width as usize * self.height as usize * 3;
 
-        let mut child = Command::new("ffmpeg")
-            .args(timeline::seek_args(
-                &self.path,
-                self.fps_num,
-                self.fps_den,
-                index,
-            ))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| SeekError::FfmpegNotFound)?;
+        // `output` reads stdout and stderr together, so neither can fill and
+        // stall ffmpeg while the other is being waited on.
+        let mut command = Command::new("ffmpeg");
+        command.args(timeline::seek_args(
+            &self.path,
+            self.fps_num,
+            self.fps_den,
+            index,
+        ));
+        let output = run(command)?;
 
-        let mut stdout = child.stdout.take().ok_or(SeekError::NoFrameDecoded)?;
-        let mut buf = Vec::with_capacity(frame_len);
-        stdout.read_to_end(&mut buf)?;
-
-        let mut stderr_buf = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut stderr_buf);
+        if !output.status.success() {
+            return Err(SeekError::ProcessFailed {
+                stderr: stderr_tail::tail(&output.stderr),
+            });
         }
-        let status = child.wait()?;
-        if !status.success() {
-            return Err(SeekError::ProcessFailed { stderr: stderr_buf });
-        }
+        let buf = output.stdout;
 
         if buf.is_empty() {
             return Err(SeekError::NoFrameDecoded);
@@ -230,5 +234,19 @@ mod tests {
         assert_eq!(sequential.len(), 30);
         let mut dec = SeekingFrameDecoder::new(clip, 64, 48, 30, 1);
         assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_missing_binary_is_reported_as_ffmpeg_not_found() {
+        let err = run(Command::new("/nonexistent/ffmpeg")).unwrap_err();
+        assert!(matches!(err, SeekError::FfmpegNotFound), "got {err}");
+    }
+
+    /// Any other failure to run it: here, a file that may not be executed.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_other_than_a_missing_binary_is_an_io_error() {
+        let err = run(Command::new("/dev/null")).unwrap_err();
+        assert!(matches!(err, SeekError::Io(_)), "got {err}");
     }
 }

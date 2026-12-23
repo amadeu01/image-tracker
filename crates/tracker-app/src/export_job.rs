@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
+use crate::partial_file::PartialFile;
 use crate::timeline;
 use tracker_core::{
     export_csv, export_json, export_reps_csv, export_reps_json, BarPath, Calibration, Rep,
@@ -326,13 +327,17 @@ fn run_rep_clip_stream_copy(
     bounds: (u64, u64),
 ) -> Result<(), String> {
     let (start_s, end_s) = clip_time_range(bounds, job.fps_num, job.fps_den);
-    let args = rep_clip_ffmpeg_args(&job.video_path, out_path, start_s, end_s);
+    // Dropped without `commit` on any early return, leaving `out_path` alone.
+    let partial = PartialFile::new(out_path);
+    let args = rep_clip_ffmpeg_args(&job.video_path, partial.path(), start_s, end_s);
     let output = std::process::Command::new("ffmpeg")
         .args(&args)
         .output()
         .map_err(|e| format!("failed to run ffmpeg for {}: {e}", out_path.display()))?;
     if output.status.success() {
-        Ok(())
+        partial
+            .commit()
+            .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail = stderr.lines().last().unwrap_or("unknown ffmpeg error");
@@ -343,6 +348,7 @@ fn run_rep_clip_stream_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
     fn output_paths_are_named_after_the_video_stem_next_to_it() {
@@ -412,5 +418,37 @@ mod tests {
                 "file:/v/in.rep01.mp4",
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_stream_copy_leaves_the_previous_clip_untouched() {
+        let dir = TempDir::new("failed-copy");
+        // MP4 cannot hold huffyuv, so ffmpeg fails with the output already open.
+        let video = dir.path().join("in.mkv");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+                "-c:v",
+                "huffyuv",
+            ],
+            &video,
+        );
+        let out = dir.path().join("in.rep01.mp4");
+        std::fs::write(&out, b"the last good clip").expect("write");
+        let job = RepClipJob {
+            video_path: video,
+            fps_num: 30,
+            fps_den: 1,
+            bounds: vec![(0, 15)],
+            overlay: None,
+        };
+
+        assert!(run_rep_clip_stream_copy(&job, &out, (0, 15)).is_err());
+
+        assert_eq!(std::fs::read(&out).expect("read"), b"the last good clip");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("read dir").count(), 2);
     }
 }

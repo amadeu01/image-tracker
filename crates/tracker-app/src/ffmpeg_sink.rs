@@ -10,12 +10,14 @@
 //! without spawning a real process (mirrors `FfmpegFrameSource<R>` in
 //! `ffmpeg_source.rs` on the decode side).
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::partial_file::PartialFile;
+use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
 /// Everything that can go wrong encoding a video via ffmpeg.
@@ -81,6 +83,11 @@ pub struct FfmpegVideoSink<W: Write> {
     /// Held only to close stdin and reap/kill the child; `None` when
     /// constructed directly from an in-memory writer (tests).
     child: Option<Child>,
+    /// The child's stderr, drained as it runs.
+    log: StderrTail,
+    /// The file the child writes until `finish` gives it the real name;
+    /// `None` when not writing to a file (tests).
+    output: Option<PartialFile>,
 }
 
 impl<W: Write> FfmpegVideoSink<W> {
@@ -93,6 +100,8 @@ impl<W: Write> FfmpegVideoSink<W> {
             width,
             height,
             child: None,
+            log: StderrTail::drain(None),
+            output: None,
         }
     }
 
@@ -105,19 +114,39 @@ impl<W: Write> FfmpegVideoSink<W> {
                 actual_height: frame.height(),
             });
         }
-        let writer = self
-            .writer
-            .as_mut()
-            .expect("writer only taken on finish, which consumes self");
-        writer.write_all(frame.rgb())?;
-        Ok(())
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(FfmpegEncodeError::Io(io::ErrorKind::BrokenPipe.into()));
+        };
+        match writer.write_all(frame.rgb()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Err(self.why_it_stopped(e)),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The child stopped reading. Its stderr says why, which "Broken pipe"
+    /// does not: reap it and report that instead.
+    fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
+        // Close stdin first, so a child still reading sees the end of it.
+        self.writer.take();
+        let Some(mut child) = self.child.take() else {
+            return broken_pipe.into();
+        };
+        if let Err(e) = child.wait() {
+            return e.into();
+        }
+        let stderr = self.log.join();
+        tracing::error!(stderr = %stderr, "ffmpeg encode process stopped taking frames");
+        FfmpegEncodeError::ProcessFailed { stderr }
     }
 }
 
 impl FfmpegVideoSink<ChildStdin> {
     /// Spawns `ffmpeg -v error -f rawvideo -pix_fmt rgb24 -s WxH -r <fps>
-    /// -i - -c:v libx264 -pix_fmt yuv420p -movflags +faststart <out>` and
-    /// streams frames to its stdin.
+    /// -i - -vf pad=... -c:v libx264 -pix_fmt yuv420p -movflags +faststart
+    /// <out>` and streams frames to its stdin. An odd width or height comes
+    /// out one pixel larger. `out_path` is only replaced once `finish`
+    /// succeeds.
     ///
     /// `fps_num`/`fps_den` are passed through as a rational (`"num/den"`)
     /// rather than collapsed to a float, since source videos can have odd
@@ -140,7 +169,9 @@ impl FfmpegVideoSink<ChildStdin> {
             "spawning ffmpeg encode process"
         );
 
-        let mut child = Command::new("ffmpeg")
+        let output = PartialFile::new(out_path);
+        let mut command = Command::new("ffmpeg");
+        command
             .arg("-v")
             .arg("error")
             .arg("-y")
@@ -154,13 +185,30 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg(&fps)
             .arg("-i")
             .arg("-")
+            // yuv420p halves both sides for chroma, so an odd one is padded
+            // by a pixel; even sizes pass through unchanged.
+            .arg("-vf")
+            .arg("pad=ceil(iw/2)*2:ceil(ih/2)*2")
             .arg("-c:v")
             .arg("libx264")
             .arg("-pix_fmt")
             .arg("yuv420p")
             .arg("-movflags")
             .arg("+faststart")
-            .arg(timeline::file_arg(out_path))
+            .arg(timeline::file_arg(output.path()));
+        let mut sink = Self::from_command(command, width, height)?;
+        sink.output = Some(output);
+        Ok(sink)
+    }
+
+    /// Spawns `command`, which must read raw RGB24 frames of
+    /// `width x height` from stdin.
+    fn from_command(
+        mut command: Command,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FfmpegEncodeError> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -168,12 +216,15 @@ impl FfmpegVideoSink<ChildStdin> {
             .map_err(|_| FfmpegEncodeError::FfmpegNotFound)?;
 
         let stdin = child.stdin.take().ok_or(FfmpegEncodeError::NoStdin)?;
+        let log = StderrTail::drain(child.stderr.take());
 
         Ok(Self {
             writer: Some(stdin),
             width,
             height,
             child: Some(child),
+            log,
+            output: None,
         })
     }
 }
@@ -182,25 +233,34 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
     type Error = FfmpegEncodeError;
 
     fn write_frame(&mut self, frame: &Frame) -> Result<(), Self::Error> {
-        self.write_frame_bytes(frame)
+        let written = self.write_frame_bytes(frame);
+        if written.is_err() {
+            // A video missing a frame must never be committed: with the
+            // writer gone, `finish` fails.
+            self.writer.take();
+        }
+        written
     }
 
     fn finish(mut self) -> Result<(), Self::Error> {
         // Drop the writer to close stdin (EOF signal to ffmpeg), then, if
         // this is a real spawned process, wait for it to finish encoding
-        // and surface a non-zero exit.
-        self.writer.take();
+        // and surface a non-zero exit. No writer means a write already
+        // failed, so there is no finished video to report.
+        if self.writer.take().is_none() {
+            return Err(FfmpegEncodeError::Io(io::ErrorKind::BrokenPipe.into()));
+        }
 
         if let Some(mut child) = self.child.take() {
-            let mut stderr_buf = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut stderr_buf);
-            }
             let status = child.wait()?;
+            let stderr_buf = self.log.join();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
                 return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
             }
+        }
+        if let Some(output) = self.output.take() {
+            output.commit()?;
         }
         Ok(())
     }
@@ -209,7 +269,8 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
 impl<W: Write> Drop for FfmpegVideoSink<W> {
     /// If `finish` was never called (e.g. an error path unwound early),
     /// kill the child rather than leave a dangling ffmpeg process waiting
-    /// on stdin that will never come.
+    /// on stdin that will never come. The unfinished output is deleted after
+    /// this, when the fields drop, so the child is gone by then.
     fn drop(&mut self) {
         self.writer.take();
         if let Some(mut child) = self.child.take() {
@@ -222,6 +283,7 @@ impl<W: Write> Drop for FfmpegVideoSink<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::TempDir;
 
     fn synthetic_frame(width: u32, height: u32, fill: u8) -> Frame {
         Frame::new(
@@ -327,5 +389,157 @@ mod tests {
         assert_eq!(parts[2], frame_count.to_string());
 
         let _ = std::fs::remove_file(&out_path);
+    }
+
+    /// A shell standing in for ffmpeg: more on stderr than a pipe holds,
+    /// before it reads any of stdin.
+    #[cfg(unix)]
+    #[test]
+    fn an_encoder_that_logs_more_than_a_pipe_holds_still_takes_its_frames() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r"head -c 200000 /dev/zero | tr '\0' x >&2; cat >/dev/null",
+        ]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sink = FfmpegVideoSink::from_command(command, 64, 48).expect("spawn");
+            for _ in 0..40 {
+                sink.write_frame(&synthetic_frame(64, 48, 0))
+                    .expect("write");
+            }
+            let _ = tx.send(sink.finish().is_ok());
+        });
+
+        let finished = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("encoder hung on its child's stderr");
+        assert!(finished);
+    }
+
+    #[test]
+    fn an_odd_sized_video_is_encoded_padded_to_even_sides() {
+        let dir = TempDir::new("odd-size");
+        let out = dir.path().join("odd.mp4");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 161, 121, 30, 1).expect("spawn");
+        for i in 0..5 {
+            sink.write_frame(&synthetic_frame(161, 121, i * 40))
+                .expect("write");
+        }
+        sink.finish().expect("encode");
+
+        let meta = crate::ffprobe::probe(&out).expect("probe");
+        assert_eq!((meta.width, meta.height), (162, 122));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_encoder_that_quits_early_reports_what_it_said() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo 'no such encoder' >&2; exit 1"]);
+        let mut sink = FfmpegVideoSink::from_command(command, 64, 48).expect("spawn");
+
+        // Frames go into the pipe until the child is gone.
+        let err = std::iter::repeat_with(|| sink.write_frame(&synthetic_frame(64, 48, 0)))
+            .take(10_000)
+            .find_map(Result::err)
+            .expect("writing to an exited child should fail");
+
+        assert!(
+            matches!(&err, FfmpegEncodeError::ProcessFailed { stderr } if stderr.contains("no such encoder")),
+            "got {err}"
+        );
+        // The sink is spent: neither another frame nor `finish` can succeed.
+        assert!(sink.write_frame(&synthetic_frame(64, 48, 0)).is_err());
+        assert!(sink.finish().is_err());
+    }
+
+    #[test]
+    fn an_abandoned_encode_leaves_the_previous_export_untouched() {
+        let dir = TempDir::new("abandoned-encode");
+        let out = dir.path().join("clip.overlay.mp4");
+        std::fs::write(&out, b"the last good export").expect("write");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        // Far more than the pipe holds, so ffmpeg is well under way.
+        for i in 0..100 {
+            sink.write_frame(&synthetic_frame(64, 48, i))
+                .expect("write");
+        }
+        drop(sink);
+
+        assert_eq!(std::fs::read(&out).expect("read"), b"the last good export");
+        assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+    }
+
+    #[test]
+    fn a_finished_encode_replaces_the_previous_export() {
+        let dir = TempDir::new("finished-encode");
+        let out = dir.path().join("clip.overlay.mp4");
+        std::fs::write(&out, b"the last good export").expect("write");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        sink.write_frame(&synthetic_frame(64, 48, 7))
+            .expect("write");
+        sink.finish().expect("encode");
+
+        assert_eq!(crate::ffprobe::probe(&out).expect("probe").width, 64);
+        assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+    }
+
+    /// Fails its first write with an error other than a broken pipe, then
+    /// accepts everything.
+    #[derive(Default)]
+    struct FailsOnce(bool);
+
+    impl Write for FailsOnce {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                Ok(buf.len())
+            } else {
+                Err(io::Error::other("disk on fire"))
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn after_any_failed_write_finish_fails_and_the_previous_export_stays() {
+        let dir = TempDir::new("failed-write");
+        let out = dir.path().join("clip.overlay.mp4");
+        // The frame that cannot be written: refused by the pipe, or the wrong
+        // size.
+        for bad in [synthetic_frame(4, 3, 0), synthetic_frame(2, 2, 0)] {
+            std::fs::write(&out, b"the last good export").expect("write");
+            let output = PartialFile::new(&out);
+            std::fs::write(output.path(), b"a short video").expect("write");
+            let mut sink = FfmpegVideoSink::from_writer(FailsOnce::default(), 4, 3);
+            sink.output = Some(output);
+
+            assert!(sink.write_frame(&bad).is_err());
+
+            assert!(sink.finish().is_err());
+            assert_eq!(std::fs::read(&out).expect("read"), b"the last good export");
+            assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
+        }
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
     }
 }
