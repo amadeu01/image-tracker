@@ -317,7 +317,7 @@ up); `rep_metrics` aggregates each concentric phase, which runs from
 the bottom is not counted as ascent time:
 
 - **Mean velocity** = concentric displacement ÷ concentric duration (the VBT default)
-- **Peak velocity** = max `speed` in the phase
+- **Peak velocity** = max `|vy|` in the phase
 - **Velocity loss** = drop from rep 1's mean to the worst rep (fatigue proxy)
 
 ```mermaid

@@ -38,10 +38,11 @@
 //!
 //! ## Honest numbers (per CONTEXT.md's "Gap" term)
 //! Samples with `from_interpolated: true` (a velocity sample derived across
-//! a coasted-over Gap) are excluded from `peak_concentric_speed`; how many
-//! were excluded is reported in `excluded_interpolated_samples` so callers
-//! can judge how much of the concentric phase was fabricated motion rather
-//! than tracked. `mean_concentric_velocity` is unaffected by this exclusion
+//! a coasted-over Gap, or across frames missing after a reseed) are excluded
+//! from `peak_concentric_speed`; how many were excluded is reported in
+//! `excluded_interpolated_samples` so callers can judge how much of the
+//! concentric phase was fabricated motion rather than tracked.
+//! `mean_concentric_velocity` is unaffected by this exclusion
 //! (it only ever looks at the two endpoint positions), but if either
 //! endpoint itself is `Source::Interpolated` the resulting mean velocity is
 //! honest.
@@ -386,7 +387,8 @@ mod tests {
         }
         // Against touch-and-go the margin is wider: smoothing spreads the
         // start of the ascent into the last still frames of a pause, so the
-        // ascending run begins up to two frames early (2 in 30 frames here).
+        // ascending run begins two or three frames early (2 in 30 here). The
+        // shorter the ascent, the larger that share.
         let touch_and_go = mean_after_bottom_pause(0);
         assert!(
             (half_second - touch_and_go).abs() <= 0.07 * touch_and_go,
