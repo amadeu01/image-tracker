@@ -432,6 +432,19 @@ impl AppState {
         });
     }
 
+    /// Forgets everything the previous run produced, so none of it can be
+    /// shown beside (or selected against) a different run.
+    fn clear_run_outputs(&mut self) {
+        self.tracking_run = TrackingRunState::default();
+        self.bar_path = None;
+        self.results = None;
+        self.export_errors.clear();
+        self.live_reps = None;
+        self.live_summary = None;
+        self.selected_rep = None;
+        self.rep_clip = None;
+    }
+
     /// The workflow step the guide should currently highlight (task 7.2):
     /// no Seed yet → `PlaceSeed`; Seed placed, no active/finished run →
     /// `Calibrate` (optional — needed only for m/s output); a run
@@ -653,19 +666,12 @@ impl AppState {
         self.last_calibration_segment = None;
         self.suggested_tracker = None;
         self.job = Job::Idle;
-        self.tracking_run = TrackingRunState::default();
-        self.bar_path = None;
-        self.results = None;
-        self.live_reps = None;
-        self.live_summary = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
+        self.clear_run_outputs();
         self.mode = Mode::ViewOnly;
         self.display_mode = DisplayMode::Results;
         self.status.clear();
         self.events.clear();
         self.exported_files.clear();
-        self.export_errors.clear();
         tracing::info!("new session started");
         self.push_event(EventLevel::Info, "new session started".to_string());
     }
@@ -683,13 +689,6 @@ impl AppState {
         if !self.can_retrack() {
             return;
         }
-        self.bar_path = None;
-        self.results = None;
-        self.job = Job::Idle;
-        self.selected_rep = None;
-        self.rep_clip = None;
-        self.export_errors.clear();
-        self.tracking_run = TrackingRunState::default();
         tracing::info!("re-track started");
         self.push_event(EventLevel::Info, "re-track started".to_string());
         self.start_tracking();

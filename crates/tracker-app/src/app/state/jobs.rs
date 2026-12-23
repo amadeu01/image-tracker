@@ -210,14 +210,8 @@ impl AppState {
             handle,
             paused: false,
         };
+        self.clear_run_outputs();
         self.tracking_run = TrackingRunState::started();
-        self.bar_path = None;
-        self.results = None;
-        self.export_errors.clear();
-        self.live_reps = None;
-        self.live_summary = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
         self.mode = Mode::ViewOnly;
@@ -763,14 +757,7 @@ impl AppState {
             handle.stop();
         }
         self.job = Job::Idle;
-        self.tracking_run = TrackingRunState::default();
-        self.bar_path = None;
-        self.results = None;
-        self.live_reps = None;
-        self.live_summary = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
-        self.export_errors.clear();
+        self.clear_run_outputs();
         self.mode = Mode::PlacingSeed;
         self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
