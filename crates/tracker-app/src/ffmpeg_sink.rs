@@ -109,19 +109,37 @@ impl<W: Write> FfmpegVideoSink<W> {
                 actual_height: frame.height(),
             });
         }
-        let writer = self
-            .writer
-            .as_mut()
-            .expect("writer only taken on finish, which consumes self");
-        writer.write_all(frame.rgb())?;
-        Ok(())
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(FfmpegEncodeError::Io(io::ErrorKind::BrokenPipe.into()));
+        };
+        match writer.write_all(frame.rgb()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Err(self.why_it_stopped(e)),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The child stopped reading. Its stderr says why, which "Broken pipe"
+    /// does not: reap it and report that instead.
+    fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
+        self.writer.take();
+        let Some(mut child) = self.child.take() else {
+            return broken_pipe.into();
+        };
+        if let Err(e) = child.wait() {
+            return e.into();
+        }
+        let stderr = self.log.join();
+        tracing::error!(stderr = %stderr, "ffmpeg encode process stopped taking frames");
+        FfmpegEncodeError::ProcessFailed { stderr }
     }
 }
 
 impl FfmpegVideoSink<ChildStdin> {
     /// Spawns `ffmpeg -v error -f rawvideo -pix_fmt rgb24 -s WxH -r <fps>
-    /// -i - -c:v libx264 -pix_fmt yuv420p -movflags +faststart <out>` and
-    /// streams frames to its stdin.
+    /// -i - -vf pad=... -c:v libx264 -pix_fmt yuv420p -movflags +faststart
+    /// <out>` and streams frames to its stdin. An odd width or height comes
+    /// out one pixel larger.
     ///
     /// `fps_num`/`fps_den` are passed through as a rational (`"num/den"`)
     /// rather than collapsed to a float, since source videos can have odd
@@ -159,6 +177,10 @@ impl FfmpegVideoSink<ChildStdin> {
             .arg(&fps)
             .arg("-i")
             .arg("-")
+            // yuv420p halves both sides for chroma, so an odd one is padded
+            // by a pixel; even sizes pass through unchanged.
+            .arg("-vf")
+            .arg("pad=ceil(iw/2)*2:ceil(ih/2)*2")
             .arg("-c:v")
             .arg("libx264")
             .arg("-pix_fmt")
@@ -206,8 +228,11 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
     fn finish(mut self) -> Result<(), Self::Error> {
         // Drop the writer to close stdin (EOF signal to ffmpeg), then, if
         // this is a real spawned process, wait for it to finish encoding
-        // and surface a non-zero exit.
-        self.writer.take();
+        // and surface a non-zero exit. No writer means a write already
+        // failed, so there is no finished video to report.
+        if self.writer.take().is_none() {
+            return Err(FfmpegEncodeError::Io(io::ErrorKind::BrokenPipe.into()));
+        }
 
         if let Some(mut child) = self.child.take() {
             let status = child.wait()?;
@@ -237,6 +262,7 @@ impl<W: Write> Drop for FfmpegVideoSink<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::TempDir;
 
     fn synthetic_frame(width: u32, height: u32, fill: u8) -> Frame {
         Frame::new(
@@ -368,5 +394,43 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("encoder hung on its child's stderr");
         assert!(finished);
+    }
+
+    #[test]
+    fn an_odd_sized_video_is_encoded_padded_to_even_sides() {
+        let dir = TempDir::new("odd-size");
+        let out = dir.path().join("odd.mp4");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 161, 121, 30, 1).expect("spawn");
+        for i in 0..5 {
+            sink.write_frame(&synthetic_frame(161, 121, i * 40))
+                .expect("write");
+        }
+        sink.finish().expect("encode");
+
+        let meta = crate::ffprobe::probe(&out).expect("probe");
+        assert_eq!((meta.width, meta.height), (162, 122));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_encoder_that_quits_early_reports_what_it_said() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo 'no such encoder' >&2; exit 1"]);
+        let mut sink = FfmpegVideoSink::from_command(command, 64, 48).expect("spawn");
+
+        // Frames go into the pipe until the child is gone.
+        let err = std::iter::repeat_with(|| sink.write_frame(&synthetic_frame(64, 48, 0)))
+            .take(10_000)
+            .find_map(Result::err)
+            .expect("writing to an exited child should fail");
+
+        assert!(
+            matches!(&err, FfmpegEncodeError::ProcessFailed { stderr } if stderr.contains("no such encoder")),
+            "got {err}"
+        );
+        // The sink is spent: neither another frame nor `finish` can succeed.
+        assert!(sink.write_frame(&synthetic_frame(64, 48, 0)).is_err());
+        assert!(sink.finish().is_err());
     }
 }
