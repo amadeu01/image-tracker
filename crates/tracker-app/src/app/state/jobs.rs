@@ -3,8 +3,10 @@
 //! benchmark, plus the `can_*` predicates and lifecycle controls
 //! (Pause/Resume/Finish/Discard).
 //!
-//! `Job` enforces at compile time that at most one background worker runs at a
-//! time (idle, tracking, exporting, or benchmarking). Persistent run outputs
+//! `Job` holds the handle of at most one background worker (tracking,
+//! exporting, or benchmarking). That does not end a replaced worker's thread,
+//! so everything that starts a job first requires `AppState::is_idle`.
+//! Persistent run outputs
 //! (`tracking_run`, `bar_path`, `results`, `benchmark_rows`, `exported_files`,
 //! `export_errors`) stay on `AppState` because the UI reads them after `job`
 //! returns to `Job::Idle`.

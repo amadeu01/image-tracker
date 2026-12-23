@@ -242,10 +242,27 @@ enum Job {
 }
 ```
 
-Mutual exclusion is a compile-time fact — there is exactly one `job` field,
-and its variant *is* which job (if any) is active — so "start X while Y
-runs" is a match arm that doesn't exist rather than a guarded-against field
-combination. `TrackingRunState` (the tracking reducer's accumulated
+The enum makes the *field* exclusive, not the thread. There is exactly one
+`job` field, and its variant says which job `AppState` is listening to, but
+replacing the variant only drops a handle: the thread behind it runs on. One
+job at a time is therefore a rule kept at run time:
+
+- Every `can_*` predicate that leads to a new job, and `can_start_new_session`,
+  requires `is_idle()`. Nothing cancels a running job to make room; the
+  toolbar disables Track, Re-track and New session and says what they are
+  waiting for.
+- Dropping a `TrackingHandle` sends Stop, so a run nobody can reach any more
+  (another video was opened) ends with its ffmpeg. The worker looks for Stop
+  between frames of the run, so one still decoding up to the Seed's frame
+  finishes that first. A benchmark whose handle is gone finishes the strategy
+  it is on and starts no other.
+- An export cannot be cancelled. Opening another video drops its handle, and it
+  writes its files to the end, unreported. The new session starts idle, so
+  reopening the same video meanwhile can run a second export to the same
+  paths: each is written to its own temporary file and renamed, so the files
+  stay whole, but whichever finishes last wins.
+
+`TrackingRunState` (the tracking reducer's accumulated
 state — last frame, error, gap count) deliberately stays a top-level
 `AppState` field rather than a `Job::Tracking` payload: several call sites
 (the bottom status bar's error/paused line) read it *after* the job has
