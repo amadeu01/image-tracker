@@ -1146,4 +1146,96 @@ mod tests {
             "failed frame must not trigger an infinite retry loop"
         );
     }
+
+    const VIDEO_SCREEN: [f32; 2] = [800.0, 600.0];
+
+    /// One frame of the video panel alone, returning the strings it painted.
+    fn run_video_frame(
+        ctx: &egui::Context,
+        app: &mut TrackerApp,
+        events: Vec<egui::Event>,
+    ) -> Vec<String> {
+        let mut raw = raw_input(VIDEO_SCREEN[0], VIDEO_SCREEN[1]);
+        raw.events = events;
+        let out = ctx.run(raw, |ctx| video_panel::show(app, ctx));
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Clicks the middle of the video, which is the middle of the picture.
+    fn click_video_center(ctx: &egui::Context, app: &mut TrackerApp) {
+        let pos = egui::pos2(VIDEO_SCREEN[0] / 2.0, VIDEO_SCREEN[1] / 2.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_video_frame(ctx, app, vec![]);
+        run_video_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        run_video_frame(ctx, app, vec![button(true)]);
+        run_video_frame(ctx, app, vec![button(false)]);
+    }
+
+    #[test]
+    fn seed_click_is_refused_while_the_picture_shows_another_frame() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_placing_seed();
+        // The picture still shows frame 0.
+        state.set_frame(40);
+
+        click_video_center(&ctx, &mut app);
+        let state = app.state.as_ref().unwrap();
+        assert_eq!(state.seed, None);
+        assert_eq!(
+            state.status(),
+            "This frame's picture is still loading. Click again when it shows."
+        );
+
+        app.texture_frame = Some(40);
+        click_video_center(&ctx, &mut app);
+        let seed = app.state.as_ref().unwrap().seed;
+        assert_eq!(seed.map(|s| s.frame_index), Some(40));
+    }
+
+    #[test]
+    fn a_refused_seed_click_keeps_the_decode_error_on_screen() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_placing_seed();
+        state.set_frame(40);
+        state.set_status("failed to decode frame 40: broken");
+        app.failed_decode_frame = Some(40);
+
+        click_video_center(&ctx, &mut app);
+        let state = app.state.as_ref().unwrap();
+        assert_eq!(state.seed, None);
+        assert_eq!(state.status(), "failed to decode frame 40: broken");
+    }
+
+    #[test]
+    fn calibration_clicks_do_not_wait_for_the_picture() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_calibrating();
+        state.set_frame(40);
+
+        click_video_center(&ctx, &mut app);
+        assert!(matches!(
+            app.state.as_ref().unwrap().mode(),
+            Mode::Calibrating {
+                first_point: Some(_),
+                ..
+            }
+        ));
+    }
 }

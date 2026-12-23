@@ -198,7 +198,16 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             state.metadata.display_width(),
                             state.metadata.display_height(),
                         ) {
-                            if placing_seed {
+                            if placing_seed && app.texture_frame != Some(state.current_frame) {
+                                // The click was aimed at another frame's picture.
+                                // A failed decode already says why on screen.
+                                if app.failed_decode_frame != Some(state.current_frame) {
+                                    state.set_status(
+                                        "This frame's picture is still loading. \
+                                         Click again when it shows.",
+                                    );
+                                }
+                            } else if placing_seed {
                                 state.place_seed(image_px);
                                 if let Some(seed) = state.seed {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
