@@ -450,7 +450,7 @@ vetoes an identity change (the rack).
 every frame, gap open or not (audit F2).
 
 **How it's transformed & checked** (`motion.rs`): a `Track` carries position +
-velocity + an uncertainty radius. Two pieces:
+velocity + an uncertainty radius + the last real observation. Two pieces:
 
 ```rust
 // the search CENTERS on the prediction, not the last position (audit F1):
@@ -476,7 +476,9 @@ _   => Miss,     // too far to be physically real → rejected regardless of sco
 ```
 
 **How the state evolves:** on a `Found`, `Track::observed` re-derives velocity
-from the displacement and resets uncertainty to 0. On a `Miss`, `Track::coasted`
+from the displacement since the last real observation (over all the time since
+it, so coasted frames count and the coasted guess does not) and resets
+uncertainty to 0. On a `Miss`, `Track::coasted`
 moves along the prediction and *grows* uncertainty (`growth_per_second · dt`) —
 so the longer the bar is unseen, the wider the gate opens for reacquisition.
 `max_velocity` default is 3000 px/s. Note it's a *velocity* bound, not

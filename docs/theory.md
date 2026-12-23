@@ -1642,17 +1642,23 @@ Keeping them separate is why a *cheap* tracker works: the motion model narrows
 
 ### 11.1 WHERE: the constant-velocity prediction
 
-`Track` (`motion.rs`) is deliberately tiny — three numbers: `position`,
-`velocity` (px/**second**, so it composes with `dt` at any frame rate), and a
-single scalar `uncertainty`. It is **not a Kalman filter** (PLAN 17.2):
+`Track` (`motion.rs`) is deliberately tiny: `position`, `velocity`
+(px/**second**, so it composes with `dt` at any frame rate), a single scalar
+`uncertainty`, and the last real observation (`last_observed`, plus `unseen_for`
+seconds since it). It is **not a Kalman filter** (PLAN 17.2):
 `uncertainty` is a growing radius, not a covariance matrix. Four operations:
 
 ```rust
 predicted(dt)  -> position + velocity*dt     // the guess the search centers on
-observed(p,dt) -> velocity = (p - position)/dt;  uncertainty = 0   // a real hit
-coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt   // a miss: coast + widen
+observed(p,dt) -> velocity = (p - last_observed)/(unseen_for + dt);  uncertainty = 0   // a real hit
+coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt;  unseen_for += dt   // a miss: coast + widen
 new(p)         -> velocity = 0;  uncertainty = 0                    // seed / reseed
 ```
+
+After a gap, velocity is the displacement between the two real observations
+divided by all the time between them. `position` is only a guess while coasting,
+and differencing against it can even flip the sign: a bar moving at +3 px/frame
+whose guess ran ahead would read as moving backwards.
 
 Three decisions worth understanding:
 
