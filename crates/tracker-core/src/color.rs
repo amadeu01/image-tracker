@@ -78,9 +78,10 @@ impl Default for ColorModelConfig {
     }
 }
 
-/// A learned color signature: median hue/saturation/value ± tolerance,
-/// sampled from a seed patch. `matches` is a cheap per-pixel check
-/// intended for use in a per-frame search-window scan (milestone 4.2).
+/// A learned color signature ± tolerance, sampled from a seed patch: the
+/// saturation-weighted circular mean hue, and the median saturation and value.
+/// `matches` is a cheap per-pixel check intended for use in a per-frame
+/// search-window scan (milestone 4.2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorModel {
     hue: f64,
@@ -119,9 +120,6 @@ impl ColorModel {
         let mut hues = Vec::new();
         let mut sats = Vec::new();
         let mut vals = Vec::new();
-        // Cartesian components of hue, to average around the circle
-        // correctly (median-of-angle handled via a representative sample
-        // below; see median_angle_deg for the wraparound-safe approach).
         for y in min_y..=max_y {
             for x in min_x..=max_x {
                 // Bounds already checked above; frame.pixel cannot fail here.
@@ -134,7 +132,7 @@ impl ColorModel {
             }
         }
 
-        let hue = median_angle_deg(&hues);
+        let hue = weighted_mean_angle_deg(&hues, &sats);
         let sat = median(&mut sats);
         let val = median(&mut vals);
 
@@ -203,18 +201,15 @@ fn hue_distance_deg(a: f64, b: f64) -> f64 {
     }
 }
 
-/// A wraparound-safe "median" of angles in degrees `[0, 360)`: converts each
-/// angle to a unit vector, sums them, and takes the angle of the mean
-/// vector. This is the circular mean, which behaves sensibly for near-0/360
-/// clusters (e.g. reds) where a naive numeric median would be pulled toward
-/// 180.
-fn median_angle_deg(hues: &[f64]) -> f64 {
-    if hues.is_empty() {
-        return 0.0;
-    }
-    let (sum_sin, sum_cos) = hues.iter().fold((0.0, 0.0), |(s, c), h| {
+/// The wraparound-safe (circular) mean of angles in degrees `[0, 360)`: sums
+/// one vector per angle, `weights[i]` long, and takes the angle of the sum, so
+/// reds near 0/360 are not pulled toward 180. Learning weighs each hue by its
+/// saturation, so a grey pixel (saturation 0, hue reported as 0) casts no vote
+/// for red. Returns 0 when every weight is 0.
+fn weighted_mean_angle_deg(hues: &[f64], weights: &[f64]) -> f64 {
+    let (sum_sin, sum_cos) = hues.iter().zip(weights).fold((0.0, 0.0), |(s, c), (h, w)| {
         let rad = h.to_radians();
-        (s + rad.sin(), c + rad.cos())
+        (s + w * rad.sin(), c + w * rad.cos())
     });
     let mean = sum_sin.atan2(sum_cos).to_degrees();
     mean.rem_euclid(360.0)
@@ -343,6 +338,24 @@ mod tests {
             (g1 * 255.0).round() as u8,
             (b1 * 255.0).round() as u8,
         ]
+    }
+
+    #[test]
+    fn learn_ignores_grey_pixels_when_taking_the_hue() {
+        // 4 grey columns of 11: the marker still covers most of the patch.
+        let (grey, marker) = ([128, 128, 128], [0, 0, 255]);
+        let mut rgb = Vec::new();
+        for _y in 0..11u32 {
+            for x in 0..11u32 {
+                rgb.extend_from_slice(if x < 4 { &grey } else { &marker });
+            }
+        }
+        let frame = Frame::new(11, 11, rgb).unwrap();
+        let model = ColorModel::learn(&frame, Point::new(5.0, 5.0), 5, ColorModelConfig::default())
+            .unwrap();
+        let dist = hue_distance_deg(model.hue(), 240.0);
+        assert!(dist < 5.0, "expected hue near 240, got {}", model.hue());
+        assert!(model.matches(marker));
     }
 
     // --- ColorModel::matches ---
