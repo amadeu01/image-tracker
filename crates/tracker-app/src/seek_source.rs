@@ -9,7 +9,7 @@
 //! math that ruled out full-video caching.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use tracker_core::Frame;
 
@@ -85,6 +85,18 @@ impl SeekingFrameDecoder {
     }
 }
 
+/// Runs `command` to completion with no stdin, collecting what it writes.
+fn run(mut command: Command) -> Result<Output, SeekError> {
+    command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => SeekError::FfmpegNotFound,
+            // Spawned, or present but not runnable: say what happened.
+            _ => SeekError::Io(e),
+        })
+}
+
 impl FrameDecoder for SeekingFrameDecoder {
     type Error = SeekError;
     type Frame = Frame;
@@ -94,16 +106,14 @@ impl FrameDecoder for SeekingFrameDecoder {
 
         // `output` reads stdout and stderr together, so neither can fill and
         // stall ffmpeg while the other is being waited on.
-        let output = Command::new("ffmpeg")
-            .args(timeline::seek_args(
-                &self.path,
-                self.fps_num,
-                self.fps_den,
-                index,
-            ))
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| SeekError::FfmpegNotFound)?;
+        let mut command = Command::new("ffmpeg");
+        command.args(timeline::seek_args(
+            &self.path,
+            self.fps_num,
+            self.fps_den,
+            index,
+        ));
+        let output = run(command)?;
 
         if !output.status.success() {
             return Err(SeekError::ProcessFailed {
@@ -224,5 +234,19 @@ mod tests {
         assert_eq!(sequential.len(), 30);
         let mut dec = SeekingFrameDecoder::new(clip, 64, 48, 30, 1);
         assert_eq!(disagreements(&mut dec, &sequential), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_missing_binary_is_reported_as_ffmpeg_not_found() {
+        let err = run(Command::new("/nonexistent/ffmpeg")).unwrap_err();
+        assert!(matches!(err, SeekError::FfmpegNotFound), "got {err}");
+    }
+
+    /// Any other failure to run it: here, a file that may not be executed.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_other_than_a_missing_binary_is_an_io_error() {
+        let err = run(Command::new("/dev/null")).unwrap_err();
+        assert!(matches!(err, SeekError::Io(_)), "got {err}");
     }
 }
