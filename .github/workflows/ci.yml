@@ -50,6 +50,11 @@ jobs:
       - name: cargo build --release
         run: cargo build --workspace --release
 
+      # The smoke job below runs only on pushes to main, so its accuracy gate
+      # is tested here, on every push and pull request.
+      - name: Test the smoke accuracy gate
+        run: ./scripts/test-smoke-gate.sh
+
   smoke:
     name: smoke — accuracy vs ground truth (main only)
     runs-on: ubuntu-latest
