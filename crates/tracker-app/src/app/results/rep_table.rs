@@ -317,7 +317,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             state.settings().burn_overlay_in_rep_clips,
         );
     }
-    if ui
+    let button = ui
         .add_enabled(
             state.can_export_rep_clips(),
             egui::Button::new("Export all rep clips"),
@@ -325,9 +325,8 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         .on_hover_text(
             "write one <video>.repNN.mp4 per rep next to the video \
              (ffmpeg, in the background)",
-        )
-        .clicked()
-    {
+        );
+    if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
         state.start_rep_clip_export();
     }
 }

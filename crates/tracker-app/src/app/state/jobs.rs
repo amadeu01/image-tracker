@@ -1342,10 +1342,11 @@ mod tests {
         assert_everything_can_start(&state);
     }
 
-    /// One frame of the toolbar: each painted string and where its middle is.
-    fn toolbar_frame(
+    /// One frame of whatever `draw` shows: each painted string and where its
+    /// middle is.
+    fn paint(
         ctx: &egui::Context,
-        app: &mut crate::app::TrackerApp,
+        draw: &mut impl FnMut(&egui::Context),
         events: Vec<egui::Event>,
     ) -> Vec<(String, egui::Pos2)> {
         fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
@@ -1366,40 +1367,68 @@ mod tests {
             events,
             ..Default::default()
         };
-        let out = ctx.run(input, |ctx| crate::app::toolbar::show(ctx, app));
+        let out = ctx.run(input, |ctx| draw(ctx));
         let mut painted = Vec::new();
         out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
         painted
     }
 
+    /// Hovers `button` and expects to read that it waits for the export.
+    fn assert_hover_says_it_waits(button: &str, mut draw: impl FnMut(&egui::Context)) {
+        const WHY: &str = "available when the export finishes";
+        let ctx = egui::Context::default();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        paint(&ctx, &mut draw, vec![]);
+        let painted = paint(&ctx, &mut draw, vec![]);
+        let (_, at) = painted
+            .iter()
+            .find(|(text, _)| text == button)
+            .unwrap_or_else(|| panic!("no {button:?} in {painted:?}"));
+        paint(&ctx, &mut draw, vec![egui::Event::PointerMoved(*at)]);
+        paint(&ctx, &mut draw, vec![]);
+        let painted = paint(&ctx, &mut draw, vec![]);
+        assert!(
+            painted.iter().any(|(text, _)| text == WHY),
+            "{button}: {painted:?}"
+        );
+    }
+
+    fn state_exporting_clips() -> AppState {
+        let mut state = state_in_review();
+        state.start_rep_clip_export();
+        state
+    }
+
     #[test]
     fn the_toolbar_keeps_its_review_buttons_during_an_export_and_says_why_they_wait() {
-        const WHY: &str = "available when the export finishes";
         for button in ["Track", "Re-track", "New session"] {
-            let ctx = egui::Context::default();
-            ctx.style_mut(|s| {
-                s.interaction.tooltip_delay = 0.0;
-                s.interaction.show_tooltips_only_when_still = false;
-            });
             let mut app = crate::app::TrackerApp::empty();
-            let mut state = state_in_review();
-            state.start_rep_clip_export();
-            app.state = Some(state);
-
-            toolbar_frame(&ctx, &mut app, vec![]);
-            let painted = toolbar_frame(&ctx, &mut app, vec![]);
-            let (_, at) = painted
-                .iter()
-                .find(|(text, _)| text == button)
-                .unwrap_or_else(|| panic!("no {button:?} in {painted:?}"));
-            toolbar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(*at)]);
-            toolbar_frame(&ctx, &mut app, vec![]);
-            let painted = toolbar_frame(&ctx, &mut app, vec![]);
-            assert!(
-                painted.iter().any(|(text, _)| text == WHY),
-                "{button}: {painted:?}"
-            );
+            app.state = Some(state_exporting_clips());
+            assert_hover_says_it_waits(button, |ctx| crate::app::toolbar::show(ctx, &mut app));
         }
+    }
+
+    #[test]
+    fn test_strategies_says_why_it_waits() {
+        let mut state = state_exporting_clips();
+        assert_hover_says_it_waits("Test strategies", |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::app::settings_section::strategy_benchmark_section(ui, &mut state);
+            });
+        });
+    }
+
+    #[test]
+    fn export_all_rep_clips_says_why_it_waits() {
+        let mut state = state_exporting_clips();
+        assert_hover_says_it_waits("Export all rep clips", |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::app::results::rep_table(ui, &mut state);
+            });
+        });
     }
 
     // -- A worker that dies without saying so --------------------------------

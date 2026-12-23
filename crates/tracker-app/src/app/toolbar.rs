@@ -299,13 +299,21 @@ fn job_button(
     label: &str,
     hover: &str,
 ) -> bool {
-    let mut response = ui
+    let response = ui
         .add_enabled(enabled, egui::Button::new(label))
         .on_hover_text(hover);
-    if let Some(why) = state.busy_hint() {
-        response = response.on_disabled_hover_text(why);
+    say_why_it_waits(response, state).clicked()
+}
+
+/// Gives a button disabled by a running job the reason as its hover text.
+pub(super) fn say_why_it_waits(
+    response: egui::Response,
+    state: &super::state::AppState,
+) -> egui::Response {
+    match state.busy_hint() {
+        Some(why) => response.on_disabled_hover_text(why),
+        None => response,
     }
-    response.clicked()
 }
 
 /// Finish/Discard controls for an active run (task 15.4): shown both in the
