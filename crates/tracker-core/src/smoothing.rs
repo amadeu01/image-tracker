@@ -9,6 +9,10 @@
 //! Edges shrink the window rather than padding with phantom points: the
 //! first and last points of the series are averaged over fewer neighbors
 //! than the interior, never over data that doesn't exist.
+//!
+//! A jump in `frame_index` (the hole a reseed leaves) is an edge too: the
+//! window never reaches across it, since points on the far side are not
+//! neighbors in time.
 
 use crate::bar_path::PathPoint;
 use crate::geometry::Point;
@@ -28,7 +32,9 @@ pub enum SmoothingError {
 /// both sides (e.g. the very first/last point averages just itself) — no
 /// padding, no reuse of a neighbor from only one side to compensate for a
 /// missing one on the other. This keeps the average centered on the point,
-/// which is what makes a linear ramp reproduce exactly everywhere.
+/// which is what makes a linear ramp reproduce exactly everywhere. The same
+/// shrinking applies next to a jump in `frame_index`: every averaged window
+/// covers consecutive frames only.
 ///
 /// Returns a new `Vec<PathPoint>` of the same length, with `frame_index`,
 /// `t_seconds`, and `source` copied unchanged from the input and only
@@ -48,7 +54,17 @@ pub fn smooth_positions(
     let n = points.len();
     let smoothed = (0..n)
         .map(|i| {
-            let reach = half.min(i).min(n - 1 - i);
+            let mut reach = half.min(i).min(n - 1 - i);
+            // `frame_index` is strictly increasing, so the window holds
+            // only consecutive frames iff it spans exactly `2 * reach`.
+            while reach > 0
+                && points[i + reach]
+                    .frame_index
+                    .saturating_sub(points[i - reach].frame_index)
+                    != 2 * reach as u64
+            {
+                reach -= 1;
+            }
             let lo = i - reach;
             let hi = i + reach;
             let count = hi - lo + 1;

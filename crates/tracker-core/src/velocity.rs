@@ -36,10 +36,13 @@
 //! A velocity sample is derived from the two `PathPoint`s bracketing it (for
 //! central differences) or from itself and one neighbor (for one-sided
 //! differences at the ends). If *either* of those source points has
-//! `Source::Interpolated`, the resulting `VelocitySample` is flagged
-//! `from_interpolated: true` so metrics (5.4) can exclude coasted-over gaps
-//! from honest peak/mean velocity figures rather than silently averaging in
-//! fabricated motion.
+//! `Source::Interpolated`, or the difference spans a missing frame (the hole
+//! a reseed leaves, where no point exists at all), the resulting
+//! `VelocitySample` is flagged `from_interpolated: true` so metrics (5.4)
+//! can exclude gaps from honest peak velocity figures rather than silently
+//! taking unobserved motion as measured. The divisor is always the real
+//! elapsed time, so a flagged sample is still the average velocity across
+//! the hole.
 
 use crate::bar_path::PathPoint;
 use crate::calibration::Calibration;
@@ -69,8 +72,9 @@ pub struct VelocitySample {
     pub speed: f64,
     pub unit: VelocityUnit,
     /// `true` if either point used to compute this sample was
-    /// `Source::Interpolated` (coasted over a Gap) — metrics should
-    /// generally exclude these from honest peak/mean figures.
+    /// `Source::Interpolated` (coasted over a Gap), or a frame is missing
+    /// between them (a reseed hole) — metrics should generally exclude
+    /// these from honest peak/mean figures.
     pub from_interpolated: bool,
 }
 
@@ -153,8 +157,11 @@ pub fn velocity_series(
             let vx = scale(dx) / dt;
             let vy = scale(dy) / dt;
             let speed = (vx * vx + vy * vy).sqrt();
+            let spans_missing_frame =
+                smoothed[hi].frame_index - smoothed[lo].frame_index > (hi - lo) as u64;
             let from_interpolated = smoothed[lo].source == Source::Interpolated
-                || smoothed[hi].source == Source::Interpolated;
+                || smoothed[hi].source == Source::Interpolated
+                || spans_missing_frame;
             VelocitySample {
                 frame_index: smoothed[i].frame_index,
                 t_seconds: smoothed[i].t_seconds,
@@ -294,6 +301,36 @@ mod tests {
         assert!(!series[1].from_interpolated);
         // Sample 2: uses points [1,2] -> touches interpolated point 1.
         assert!(series[2].from_interpolated);
+    }
+
+    #[test]
+    fn a_reseed_hole_never_produces_an_unflagged_spike() {
+        // A bar moving down at a constant 180 px/s (6 px per 30fps frame),
+        // with frames 10..15 missing entirely, as a reseed leaves them.
+        let pts: Vec<PathPoint> = (0..25u64)
+            .filter(|i| !(10..15).contains(i))
+            .map(|i| point(i, i as f64 / 30.0, 0.0, 6.0 * i as f64, Source::Tracked))
+            .collect();
+        let velocity = velocity_series(&pts, 5, None).unwrap();
+
+        for s in velocity.iter().filter(|s| !s.from_interpolated) {
+            assert!(
+                s.vy <= 180.0 + 1e-6,
+                "unflagged {} px/s at frame {}",
+                s.vy,
+                s.frame_index
+            );
+        }
+        let flagged: Vec<u64> = velocity
+            .iter()
+            .filter(|s| s.from_interpolated)
+            .map(|s| s.frame_index)
+            .collect();
+        assert_eq!(
+            flagged,
+            vec![9, 15],
+            "only the differences spanning the hole"
+        );
     }
 
     #[test]
