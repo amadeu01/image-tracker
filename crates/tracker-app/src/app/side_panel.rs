@@ -612,6 +612,11 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
             .wrap(),
         );
     }
+    if state.exports_predate_calibration() {
+        let note =
+            "The calibration changed after these files were written. Re-track to update them.";
+        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
+    }
     for path in state.exported_files() {
         let name = path
             .file_name()

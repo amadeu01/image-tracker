@@ -343,14 +343,7 @@ impl AppState {
                         }
                     }
                     self.start_export(&results);
-                    self.live_reps = Some(results.reps.len());
-                    if let Ok(timebase) =
-                        tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
-                    {
-                        self.live_summary =
-                            self.tracking_run.live_summary(timebase, self.calibration);
-                    }
-                    self.results = Some(results);
+                    self.set_results(results);
                     // Results just became available — flip the pill back
                     // (task 13.1) so the toolbar reflects the state a
                     // finished run naturally lands in.
@@ -526,6 +519,7 @@ impl AppState {
         };
         self.exported_files.clear();
         self.export_errors.clear();
+        self.exported_calibration = self.calibration;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_export(job),
@@ -1245,5 +1239,22 @@ mod tests {
             !state.is_tracking(),
             "tracking and exporting are mutually exclusive"
         );
+    }
+
+    #[test]
+    fn auto_export_remembers_the_calibration_it_wrote() {
+        let mut state = super::super::test_support::state_in_review();
+        let results = state.results.clone().unwrap();
+        state.start_export(&results);
+        assert!(!state.exports_predate_calibration());
+
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        state.set_calibration_length(0.5);
+        assert!(state.exports_predate_calibration());
+        // Back to the exported calibration: nothing is out of date.
+        state.set_calibration_length(1.0);
+        assert!(!state.exports_predate_calibration());
     }
 }

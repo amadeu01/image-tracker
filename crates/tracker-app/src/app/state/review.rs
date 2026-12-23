@@ -221,6 +221,48 @@ pub fn format_clip_time(frame: u64, fps_num: u64, fps_den: u64) -> String {
 }
 
 impl AppState {
+    /// Stores `results` along with what is derived from them. The selected rep
+    /// and armed clip survive only if every rep keeps its frame bounds.
+    pub(super) fn set_results(&mut self, results: SessionResults) {
+        let bounds = |r: &SessionResults| -> Vec<_> {
+            (0..r.reps.len()).map(|i| r.rep_frame_bounds(i)).collect()
+        };
+        if self
+            .results
+            .as_ref()
+            .is_some_and(|old| bounds(old) != bounds(&results))
+        {
+            self.selected_rep = None;
+            self.rep_clip = None;
+        }
+        self.live_reps = Some(results.reps.len());
+        if let Ok(timebase) =
+            tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
+        {
+            self.live_summary = self.tracking_run.live_summary(timebase, self.calibration);
+        }
+        self.results = Some(results);
+    }
+
+    /// Recomputes the results under the current Calibration. No-op without
+    /// results.
+    pub(super) fn rebuild_results(&mut self) {
+        let (Some(bar_path), Some(old)) = (&self.bar_path, &self.results) else {
+            return;
+        };
+        let reseed_count = old.quality.reseed_count;
+        let results = SessionResults::build(bar_path.clone(), self.calibration, reseed_count);
+        self.set_results(results);
+    }
+
+    /// Whether the files listed were written under a different Calibration
+    /// from the one the results now use.
+    pub fn exports_predate_calibration(&self) -> bool {
+        let exported = self.exporting_kind() == Some(super::ExportKind::Auto)
+            || !self.exported_files.is_empty();
+        self.results.is_some() && exported && self.calibration != self.exported_calibration
+    }
+
     pub fn display_mode(&self) -> DisplayMode {
         self.display_mode
     }
@@ -404,7 +446,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        meta, one_rep_bar_path, sample, state_in_review, two_rep_bar_path,
+        meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
     };
     use super::*;
     use crate::app::state::AppState;
@@ -751,5 +793,85 @@ mod tests {
     fn results_quality_interpolated_percent_is_zero_for_empty_path() {
         let q = ResultsQuality::default();
         assert_eq!(q.interpolated_percent(), 0.0);
+    }
+
+    /// A finished, uncalibrated two-rep run that was reseeded once.
+    fn uncalibrated_two_rep_review() -> AppState {
+        let mut state = state_in_review();
+        state.calibration = None;
+        let bar_path = two_rep_bar_path();
+        for point in bar_path.points() {
+            state
+                .tracking_run
+                .apply(tracking::TrackingMessage::Progress {
+                    video_frame_index: point.frame_index,
+                    position: point.position,
+                    source: point.source,
+                    state: tracker_core::SessionState::Tracking,
+                });
+        }
+        state.bar_path = Some(bar_path.clone());
+        state.results = Some(SessionResults::build(bar_path, None, 1));
+        state.metadata.frame_count = Some(100);
+        state
+    }
+
+    fn calibrate_100_px(state: &mut AppState) {
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+    }
+
+    #[test]
+    fn calibrating_in_review_rebuilds_results() {
+        let mut state = uncalibrated_two_rep_review();
+        state.select_rep(1);
+        state.toggle_rep_clip(1);
+
+        calibrate_100_px(&mut state);
+        let results = state.results.as_ref().unwrap();
+        assert_eq!(
+            results.unit,
+            Some(tracker_core::VelocityUnit::MetersPerSecond)
+        );
+        assert_eq!(results.quality.reseed_count, 1);
+        assert_eq!(state.live_reps(), Some(2));
+        assert!(state.live_summary().is_some_and(|s| s.calibrated));
+        // Same rep bounds, so the selection and the clip stay.
+        assert_eq!((state.selected_rep, state.rep_clip()), (Some(1), Some(1)));
+
+        // 100 px is now 5 cm: too small a movement to count as a rep.
+        state.set_calibration_length(0.05);
+        assert!(state.results.as_ref().unwrap().reps.is_empty());
+        assert_eq!(state.live_reps(), Some(0));
+        assert_eq!((state.selected_rep, state.rep_clip()), (None, None));
+    }
+
+    #[test]
+    fn calibrating_in_review_shows_the_calibration_banner() {
+        let mut state = uncalibrated_two_rep_review();
+        state.toggle_calibrating();
+        let texts = rendered_text(&mut state);
+        assert!(
+            texts.iter().any(|t| t.contains("0 of 2 points placed")),
+            "{texts:?}"
+        );
+        // Seed placement keeps the finished-run banner.
+        state.toggle_placing_seed();
+        assert!(state.banner_text().starts_with("Done"));
+    }
+
+    #[test]
+    fn files_say_when_they_predate_the_calibration() {
+        const NOTE: &str = "The calibration changed after these files were written. \
+                            Re-track to update them.";
+        let mut state = uncalibrated_two_rep_review();
+        // What the auto-export of this px/s run leaves behind.
+        state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];
+        assert!(!rendered_text(&mut state).iter().any(|t| t == NOTE));
+
+        calibrate_100_px(&mut state);
+        let texts = rendered_text(&mut state);
+        assert!(texts.iter().any(|t| t == NOTE), "{texts:?}");
     }
 }

@@ -131,9 +131,14 @@ impl AppState {
         };
         // No event: this runs on every step of the length field.
         if let Ok(cal) = tracker_core::Calibration::new(a, b, meters) {
-            self.calibration = Some(cal);
-            self.status.clear();
+            self.set_calibration(cal);
         }
+    }
+
+    fn set_calibration(&mut self, calibration: tracker_core::Calibration) {
+        self.calibration = Some(calibration);
+        self.status.clear();
+        self.rebuild_results();
     }
 
     /// Record a Seed at the given image-pixel position on the current frame.
@@ -205,8 +210,7 @@ impl AppState {
                             EventLevel::Info,
                             format!("calibration set: {:.1} px/m", cal.px_per_meter()),
                         );
-                        self.calibration = Some(cal);
-                        self.status.clear();
+                        self.set_calibration(cal);
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "calibration failed");
