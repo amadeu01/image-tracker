@@ -53,9 +53,9 @@ pub enum Preprocessor {
     /// region stays exactly flat and a real border pixel isn't pulled
     /// toward black.
     GaussianBlur { sigma: f64 },
-    /// Median filter over a `k x k` neighborhood (`k` odd; an even `k` is
-    /// treated as `k - 1`, i.e. only the integer neighborhood radius
-    /// `k / 2` is ever used). Edge handling: clamp-to-edge, same
+    /// Median filter over a `k x k` neighborhood (`k` odd). Only the integer
+    /// radius `k / 2` is used and the window is `2 * radius + 1` wide, so an
+    /// even `k` is treated as `k + 1`. Edge handling: clamp-to-edge, same
     /// rationale as `GaussianBlur`.
     Median { k: u32 },
 }
@@ -426,6 +426,7 @@ mod tests {
         assert_eq!(Preprocessor::GaussianBlur { sigma: 1.5 }.kernel_radius(), 5);
         assert_eq!(Preprocessor::GaussianBlur { sigma: 0.1 }.kernel_radius(), 1);
         assert_eq!(Preprocessor::Median { k: 3 }.kernel_radius(), 1);
+        assert_eq!(Preprocessor::Median { k: 4 }.kernel_radius(), 2);
         assert_eq!(Preprocessor::Median { k: 5 }.kernel_radius(), 2);
 
         let empty = PreprocessorChain::new();

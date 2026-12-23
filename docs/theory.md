@@ -1102,9 +1102,9 @@ them up from darkest to brightest, and keep the one in the middle — so one
 crazy bright speck gets outvoted by its normal neighbors.
 
 **Engineer.** A nonlinear order-statistic filter: each output pixel is the
-median of the `k × k` input neighborhood around it (`k` odd; an even `k`
-degrades to `k−1` since only the integer radius `k/2` is used),
-clamp-to-edge at borders:
+median of the `k × k` input neighborhood around it (`k` odd; only the integer
+radius `⌊k/2⌋` is used, so an even `k` acts as `k+1`), clamp-to-edge at
+borders:
 
 ```
 out(x, y) = median{ in(x+dx, y+dy) : |dx|, |dy| ≤ ⌊k/2⌋ }
