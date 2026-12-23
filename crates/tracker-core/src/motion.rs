@@ -15,8 +15,8 @@
 
 use crate::geometry::Point;
 
-/// Motion state for one tracked object: last known position, its estimated
-/// velocity, and a scalar uncertainty radius.
+/// Motion state for one tracked object: the current position estimate, its
+/// velocity, a scalar uncertainty radius, and the last real observation.
 ///
 /// `velocity` is in pixels per second (not per frame), so it composes
 /// directly with `dt` regardless of frame rate. `uncertainty` starts at
@@ -24,11 +24,19 @@ use crate::geometry::Point;
 /// `0.0` on the next real observation (`observed`) — a rough stand-in for a
 /// covariance matrix, sized to widen the gate and the search window the
 /// longer the object has gone unseen.
+///
+/// While coasting, `position` is only a guess. Velocity is therefore never
+/// measured against it: `last_observed` and `unseen_for` keep the point and
+/// the age of the last real observation, and `observed` measures from there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Track {
     pub position: Point,
     pub velocity: Point,
     pub uncertainty: f64,
+    /// Where the object was last actually observed (or seeded).
+    pub last_observed: Point,
+    /// Seconds coasted since `last_observed`.
+    pub unseen_for: f64,
 }
 
 impl Track {
@@ -40,6 +48,8 @@ impl Track {
             position,
             velocity: Point::new(0.0, 0.0),
             uncertainty: 0.0,
+            last_observed: position,
+            unseen_for: 0.0,
         }
     }
 
@@ -54,24 +64,26 @@ impl Track {
     }
 
     /// The next track state after a real (`Found`) observation `dt` seconds
-    /// later: velocity is re-derived from the displacement, and uncertainty
-    /// resets to `0.0` since we're no longer coasting blind.
+    /// later: velocity is re-derived from the displacement since the last
+    /// real observation over the whole time since it (coasted time
+    /// included), and uncertainty resets to `0.0` since we're no longer
+    /// coasting blind.
     pub fn observed(&self, position: Point, dt: f64) -> Track {
-        let velocity = if dt > 0.0 {
+        let elapsed = self.unseen_for + dt;
+        let velocity = if elapsed > 0.0 {
             Point::new(
-                (position.x - self.position.x) / dt,
-                (position.y - self.position.y) / dt,
+                (position.x - self.last_observed.x) / elapsed,
+                (position.y - self.last_observed.y) / elapsed,
             )
         } else {
-            // A non-positive dt (shouldn't happen for a well-formed frame
+            // A non-positive elapsed time (shouldn't happen for a well-formed frame
             // sequence) can't support a velocity estimate; keep the prior
             // one rather than divide by zero.
             self.velocity
         };
         Track {
-            position,
             velocity,
-            uncertainty: 0.0,
+            ..Track::new(position)
         }
     }
 
@@ -86,6 +98,8 @@ impl Track {
             position: self.predicted(dt),
             velocity: self.velocity,
             uncertainty: self.uncertainty + growth_per_second * dt,
+            last_observed: self.last_observed,
+            unseen_for: self.unseen_for + dt,
         }
     }
 }
@@ -133,6 +147,7 @@ mod tests {
             position: Point::new(10.0, 20.0),
             velocity: Point::new(4.0, -2.0),
             uncertainty: 0.0,
+            ..Track::new(Point::new(10.0, 20.0))
         };
         assert_eq!(track.predicted(0.5), Point::new(12.0, 19.0));
     }
@@ -150,11 +165,26 @@ mod tests {
             position: Point::new(0.0, 0.0),
             velocity: Point::new(0.0, 0.0),
             uncertainty: 12.0,
+            ..Track::new(Point::new(0.0, 0.0))
         };
         let next = track.observed(Point::new(10.0, 0.0), 0.5);
         assert_eq!(next.position, Point::new(10.0, 0.0));
         assert_eq!(next.velocity, Point::new(20.0, 0.0));
         assert_eq!(next.uncertainty, 0.0);
+    }
+
+    /// Velocity after a gap is measured between two real observations over
+    /// the whole time between them, never against the coasted guess.
+    #[test]
+    fn observed_after_coasting_measures_from_the_last_real_observation() {
+        let mut track = Track::new(Point::new(0.0, 0.0)).observed(Point::new(6.0, 0.0), 1.0);
+        for _ in 0..3 {
+            track = track.coasted(1.0, 0.0);
+        }
+        // 12px over 4 frames since the last real point. The coasted guess
+        // sits at 24, ahead of the observation.
+        let next = track.observed(Point::new(18.0, 0.0), 1.0);
+        assert_eq!(next.velocity, Point::new(3.0, 0.0));
     }
 
     #[test]
@@ -163,6 +193,7 @@ mod tests {
             position: Point::new(0.0, 0.0),
             velocity: Point::new(10.0, 0.0),
             uncertainty: 0.0,
+            ..Track::new(Point::new(0.0, 0.0))
         };
         let next = track.coasted(0.5, 4.0);
         assert_eq!(next.position, Point::new(5.0, 0.0));
@@ -176,6 +207,7 @@ mod tests {
             position: Point::new(0.0, 0.0),
             velocity: Point::new(0.0, 0.0),
             uncertainty: 5.0,
+            ..Track::new(Point::new(0.0, 0.0))
         };
         // max_velocity * dt + uncertainty = 100 * 0.5 + 5.0 = 55.0
         assert_eq!(gate_radius(&track, 100.0, 0.5), 55.0);
