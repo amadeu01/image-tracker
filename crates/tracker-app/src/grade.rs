@@ -104,6 +104,12 @@ pub fn parse_grade_args(args: &[String]) -> Result<GradeArgs, GradeError> {
     })
 }
 
+/// A position that can be measured from. `NaN` and `inf` parse as numbers, but
+/// an error measured from them means nothing, and would pass as one more miss.
+fn finite(x: f64, y: f64) -> Option<Point> {
+    (x.is_finite() && y.is_finite()).then(|| Point::new(x, y))
+}
+
 /// Reads an exported points CSV into `Sample`s.
 pub fn read_points(path: &Path) -> Result<Vec<Sample>, GradeError> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -132,12 +138,20 @@ pub fn read_points(path: &Path) -> Result<Vec<Sample>, GradeError> {
         let (Ok(x), Ok(y)) = (get(xi).parse::<f64>(), get(yi).parse::<f64>()) else {
             continue;
         };
+        let position = finite(x, y).ok_or_else(|| {
+            format!(
+                "row {}: position `{}`,`{}` is not finite",
+                n + 2,
+                get(xi),
+                get(yi)
+            )
+        })?;
         // gap_flag true == this position was interpolated across a gap.
         let interpolated = gi.is_some_and(|i| matches!(get(i), "true" | "1"));
         let confidence = ci.and_then(|i| get(i).parse::<f64>().ok());
         out.push(Sample {
             frame_index,
-            position: Point::new(x, y),
+            position,
             source: if interpolated {
                 Source::Interpolated
             } else {
@@ -178,7 +192,14 @@ pub fn read_truth(path: &Path) -> Result<Vec<GroundTruthLabel>, GradeError> {
             .parse()
             .map_err(|_| format!("row {}: bad frame_index `{}`", n + 2, get(fi)))?;
         let pos = match (get(xi).parse::<f64>(), get(yi).parse::<f64>()) {
-            (Ok(x), Ok(y)) => Some(Point::new(x, y)),
+            (Ok(x), Ok(y)) => Some(finite(x, y).ok_or_else(|| {
+                format!(
+                    "row {}: position `{}`,`{}` is not finite",
+                    n + 2,
+                    get(xi),
+                    get(yi)
+                )
+            })?),
             _ => None,
         };
         let status = match (get(si), pos) {
@@ -282,5 +303,39 @@ mod tests {
             let args = parse("--tolerance-dia", &good.to_string()).unwrap();
             assert_eq!(args.tolerance_diameters, good);
         }
+    }
+
+    /// A file in a scratch folder, removed on drop.
+    struct Csv(PathBuf);
+
+    impl Csv {
+        #[cfg(test)]
+        fn new(name: &str, contents: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("grade-{name}-{}", std::process::id()));
+            std::fs::write(&path, contents).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Csv {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_tracked_position_that_is_not_a_number_stops_the_grading() {
+        for (name, bad) in [("nan", "NaN,2"), ("inf", "1,inf")] {
+            let csv = Csv::new(name, &format!("frame_index,x_px,y_px\n0,1,2\n1,{bad}\n"));
+            let err = read_points(&csv.0).expect_err(bad);
+            assert!(err.contains("row 3") && err.contains("finite"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_label_that_is_not_a_number_stops_the_grading() {
+        let csv = Csv::new("truth", "frame_index,x_px,y_px,status\n0,NaN,2,visible\n");
+        let err = read_truth(&csv.0).expect_err("NaN label");
+        assert!(err.contains("row 2") && err.contains("finite"), "{err}");
     }
 }
