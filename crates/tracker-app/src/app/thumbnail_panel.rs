@@ -51,9 +51,9 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
 
     egui::TopBottomPanel::bottom("thumbnail_strip").show(ctx, |ui| {
         let label = if open {
-            "Filmstrip ▾"
+            "Filmstrip ⏷"
         } else {
-            "Filmstrip ▸"
+            "Filmstrip ⏵"
         };
         if icons::icon_label_button(ui, Icon::Filmstrip, Some(label), false)
             .on_hover_text(if open {
