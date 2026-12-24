@@ -33,14 +33,14 @@ Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensiv
 1. **Open your video** — a native window (egui) lets you scrub to the frame where the bar is visible.
 2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one).
 3. **Calibrate** — click both edges of a plate; competition plates are 450 mm (or type any known length).
-4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged, long ones ask you to re-seed.
+4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one, tracking resumes by itself from the last position; untick **Auto-resume on brief loss** to be asked to re-seed instead.
 5. **Get results** — overlay video with the traced path + legend, and CSV/JSON of positions & velocities.
 
 Bonus: the **Marker Color Advisor** analyses your video's palette and tells you which marker color would stand out best in your gym for next time.
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — 85% within 0.1 plate-dia on `v3`, 100% and 3.3 px mean error on `v4`, graded against `groundtruth/`), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)) — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)) — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
