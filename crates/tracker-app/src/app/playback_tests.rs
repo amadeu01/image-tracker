@@ -55,6 +55,40 @@ fn current(app: &TrackerApp) -> u64 {
     app.state.as_ref().expect("state").current_frame
 }
 
+fn play(
+    app: &mut TrackerApp,
+    ctx: &egui::Context,
+    seconds: f64,
+    mut check: impl FnMut(&TrackerApp),
+) {
+    let started = Instant::now();
+    while started.elapsed().as_secs_f64() < seconds {
+        turn(app, ctx);
+        check(app);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+#[test]
+fn the_frame_number_and_the_picture_agree_past_the_probed_frame_count() {
+    let dir = TempDir::new("play-past-count");
+    let (mut app, first, _) = app_with_a_rep(dir.path());
+    let ctx = egui::Context::default();
+    let state = app.state.as_mut().expect("state");
+    // The probe's count is an estimate, and here well short of the rep's end.
+    state.metadata.frame_count = Some(first + 30);
+    state.toggle_rep_clip(0);
+
+    let mut furthest = 0;
+    play(&mut app, &ctx, 2.0, |app| {
+        if let Some(shown) = app.texture_frame.filter(|&f| f >= first) {
+            assert_eq!(current(app), shown, "number and picture disagree");
+            furthest = furthest.max(shown);
+        }
+    });
+    assert!(furthest > first + 40, "only reached {furthest}");
+}
+
 #[test]
 fn a_rep_clip_plays_at_the_videos_own_speed() {
     let dir = TempDir::new("play-speed");

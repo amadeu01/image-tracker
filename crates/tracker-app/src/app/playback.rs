@@ -62,6 +62,10 @@ impl TrackerApp {
                 Some(ctx.load_texture("current-frame", image, egui::TextureOptions::LINEAR));
             self.texture_frame = Some(index);
             self.failed_decode_frame = None;
+            // The probe's frame count is an estimate: a frame past it exists.
+            if state.metadata.frame_count.is_some_and(|n| n <= index) {
+                state.metadata.frame_count = Some(index + 1);
+            }
             state.set_frame(index as i64);
             state.clear_status();
         }
