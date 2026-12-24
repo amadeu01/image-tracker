@@ -566,7 +566,14 @@ did — never a verdict on whether it was right.
 | lift-aware rep segmentation, phase accessors | `crates/tracker-core/src/rep.rs` | `segment_reps_for_lift`, `PhaseOrder` |
 | unseeded pre-pass (stride, cancel) | `crates/tracker-app/src/prepass.rs` | `run_prepass` |
 | background pre-pass job | `crates/tracker-app/src/prepass_job.rs` | `spawn_prepass`, `PrepassHandle` |
-| proposal state, banner, confirm / reject | `crates/tracker-app/src/app/state/proposal.rs` | `start_prepass`, `poll_prepass` |
+| proposal state, confirm / reject | `crates/tracker-app/src/app/state/proposal.rs` | `start_prepass`, `poll_prepass` |
+| what the card says: texts, buttons, order | `crates/tracker-app/src/app/guidance/{mod,setup,run,review}.rs` | `guidance` |
+| what a button on the card does | `crates/tracker-app/src/app/guidance/actions.rs` | `carry_out` |
+| how the card and the step strip look | `crates/tracker-app/src/app/guidance/{card,step_strip,symbols}.rs` | `show` |
+| which step is done, current or in trouble | `crates/tracker-app/src/app/guidance/steps.rs` | `steps` |
+| opening a video, file and folder dialogs | `crates/tracker-app/src/app/opening.rs` | `open_video`, `OpenFailure` |
+| writing a run's files, again or elsewhere | `crates/tracker-app/src/app/state/saving.rs` | `save_again`, `set_export_folder` |
+| where the bar was lost, marks on the timeline | `crates/tracker-app/src/app/state/lost_moments.rs`, `app/lost_marks.rs` | `lost_moments` |
 | `<stem>.run.json` provenance sidecar | `crates/tracker-app/src/run_info.rs` | `write_run_info`, `read_run_info` |
 | grade lift type + rep count vs manifest | `crates/tracker-app/src/grade.rs` | `lift_check`, `rep_check` |
 | the search ("where did it go") | `crates/tracker-core/src/tracker.rs` | `TemplateTracker::step` |

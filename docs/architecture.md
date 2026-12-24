@@ -42,13 +42,14 @@ graph TD
         Mod["mod.rs - TrackerApp, the eframe update loop"]
         State["state/ - AppState, private fields, accessors"]
         Proposal["state/proposal.rs - seed proposal + FindingBar"]
-        SidePanel["side_panel.rs + results/* - guide/status/results"]
+        Guidance["guidance/ - the card: what to do now, and the step strip"]
+        SidePanel["side_panel.rs + results/* - card/lift/results/settings/details"]
         VideoPanel[video_panel.rs]
         Toolbar[toolbar.rs]
         BottomBar[bottom_bar.rs]
         Settings[settings_section.rs]
         Thumbs[thumbnail_panel.rs]
-        Chrome["palette.rs / theme.rs / banner.rs"]
+        Chrome["palette.rs / theme.rs"]
     end
 
     subgraph App_Adapters["tracker-app :: adapters, jobs, workers"]
@@ -90,6 +91,9 @@ graph TD
     Grade --> RunInfo
     Reps --> Detect
     Detect --> Model
+    Mod --> Guidance
+    Guidance --> State
+    SidePanel --> Guidance
     Mod --> SidePanel
     Mod --> VideoPanel
     Mod --> Toolbar
@@ -139,7 +143,7 @@ graph TD
     classDef warning fill:#ffd43b,stroke:#e67700
     classDef clean fill:#51cf66,stroke:#2b8a3e,color:#fff
 
-    class Compare,Mod,State,SidePanel,Proposal,Prepass,RunInfo,Detect,Tracking,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
+    class Compare,Mod,State,Guidance,SidePanel,Proposal,Prepass,RunInfo,Detect,Tracking,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
 ```
 
 Colours reflect current post-remediation status after Milestones 20.1–20.5 and
@@ -320,6 +324,36 @@ caller only runs the tracker suggestion when it was:
 the state-transition methods, so a handle can only be reached through the
 methods that keep the `Job` invariant.
 
+### The card: one place that says what to do
+
+The person reads one card at the top of the side panel, and a strip of four
+steps (Bar, Scale, Track, Results). Both are worked out anew on every UI frame
+from the window's state and hold none of their own:
+
+- `guidance(app)` in `app/guidance/mod.rs` gives the card: its `Kind` (Your
+  turn, Working, Check this, Stopped, Done), a title, a sentence, and the
+  buttons, each with a `GuidanceAction`. `setup.rs` covers the bar, the lift
+  and the scale, `run.rs` tracking and saving, `review.rs` the results.
+  `steps.rs` gives the strip.
+- Cards are found in order of importance and the first is shown. A later one
+  that is a problem (Check this, Stopped) is not dropped: it is listed under
+  "Also check" with its main button. So an error hides neither the next step
+  nor another error.
+- `actions.rs` is the only place that carries an action out. A button that
+  cannot work now is greyed and says why.
+- **Guidance and error texts are written here only**, except the question in
+  the Lift card (`lift_control.rs`). A failure to open or save reaches the card
+  with its type (`ProbeError`, `SaveError`), not as a string to search in.
+  The raw text is kept in `Guidance::technical`, folded under "Technical
+  message". Status and events are folded under "Technical details".
+- The strip and the timeline have a fixed height and the card is in a
+  scrolling panel, so no message moves the picture under a click.
+
+`state/saving.rs` writes the files, again or to another folder when that
+failed. `state/lost_moments.rs` says where the bar was lost; the card counts
+these moments and `lost_marks.rs` draws them on the timeline. Design:
+[guidance card](superpowers/specs/2026-12-24-guidance-card-design.md).
+
 ### Deliberately *not* DDD
 
 There is no repository, no unit of work, no domain events, no anti-corruption
@@ -451,7 +485,7 @@ graph LR
     FP --> FD["FrameDetections per sample"]
     FD --> PS["propose_seed (seed_proposal)"]
     PS --> SP[["SeedProposal: frame, Bar Point, plate_diameter_px, LiftClassification, confidence"]]
-    SP -->|GUI| Conf["banner: Confirm / Not the bar"]
+    SP -->|GUI| Conf["card: Yes, that is my bar / Not the bar"]
     SP -->|CLI| Auto["auto-accept, UNVERIFIED"]
     Conf --> Seed[["Seed + confirmed LiftType"]]
     Auto --> Seed
@@ -553,9 +587,9 @@ graph LR
   cancel flag is checked before each sample.
 - **`prepass_job`** + **`Job::FindingBar`** - the background, cancelable
   version for the GUI (worker thread, mpsc channel, handle whose `Drop`
-  cancels). `state/proposal.rs` owns the proposal state, the banner text
-  ("Finding the bar... N%"), confirm / reject / cancel, and falls back to
-  manual seeding when no proposal comes back. The single-job invariant and the
+  cancels). `state/proposal.rs` owns the proposal state, confirm / reject /
+  cancel, and falls back to manual seeding when no proposal comes back; what
+  the person reads about it is written in `guidance/setup.rs`. The single-job invariant and the
   `place_seed` table are in section 4.
 - **`run_info`** - `<stem>.run.json` sidecar (`RunInfo`: `lift`,
   `lift_reason`, `lift_chosen_by`, `verified`, `seed_frame`, `seed`,
@@ -600,10 +634,9 @@ lift type and rep count against the owner's `lift` / `reps`. See
   static-track test assume a roughly fixed camera.
 - **Bench is never auto-detected**, and an `Unknown` lift always falls back to
   manual seeding.
-- **The GUI flow is not visually verified.** The app was started and the
-  pre-pass ran in the background without panic, but ring position and size,
-  label legibility, the banner layout, and the Confirm -> Track -> results
-  path were not looked at or clicked through in a real window.
+- **The GUI flow is checked by script and by eye on a few clips only.**
+  `scripts/gui-e2e.sh` clicks from the proposal through the scale and tracking
+  to the results in a real window. It is run by hand, on one clip.
 
 ---
 
@@ -619,8 +652,8 @@ Symptom → Consequence → Remedy, and each has a PLAN.md task.
 concern into `state/jobs.rs` (the three
 handle/poll pairs), `state/review.rs` (`SessionResults`, rep selection, clip
 playback) and `state/session.rs` (seed, calibration, frame position), with
-`mod.rs` keeping `AppState` itself plus the cross-cutting status/banner/
-session-lifecycle methods. Pure move + re-export (call sites unchanged); see
+`mod.rs` keeping `AppState` itself plus the cross-cutting session-lifecycle
+methods (what the banner of that time said is now written in `guidance/`). Pure move + re-export (call sites unchanged); see
 PLAN 20.1's Observations for the split-shape rationale.
 
 ### ✅ Resolved: divergent change in `state.rs` — PLAN 19.5, closed by 20.1

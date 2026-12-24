@@ -249,7 +249,7 @@ cat > "$REPORT_FILE" <<EOF
 - [ ] Press \`S\` to place a seed on the bar sleeve end
 - [ ] Calibrate: two clicks on known plate edges register correctly
 - [ ] Track runs to the end with a live crosshair following the bar
-- [ ] Side panel shows guide/status/events as tracking proceeds
+- [ ] The card says what to do at each step, and Technical details lists status and events
 - [ ] On a genuine loss, tracking pauses for reseed (does NOT dead-end as "complete")
 - [ ] Review shows per-rep breakdown after a full-set track
 
