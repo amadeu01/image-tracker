@@ -419,6 +419,9 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
     section_label(ui, "Results");
     // At the top, where a change of lift or calibration is seen at once.
     super::stale_files::show(ui, state);
+    if let Some(note) = state.counting_start_note() {
+        ui.label(egui::RichText::new(note).small());
+    }
     let Some(results) = state.results() else {
         return;
     };

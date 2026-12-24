@@ -7,6 +7,7 @@
 //! `AppState` when another video is opened.
 
 use super::{AppState, EventLevel, Job, Seed};
+use crate::counting_start::counting_start_note;
 use crate::lift_choice::lift_label;
 use crate::run_info::{self, ChosenBy, RunInfo};
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
@@ -17,6 +18,8 @@ pub(super) struct AppAnswer {
     hint: Option<LiftHint>,
     reason: String,
     plate_px: f64,
+    /// The Seed as the search proposed it, before any correction by hand.
+    proposed: Seed,
 }
 
 impl AppAnswer {
@@ -25,6 +28,10 @@ impl AppAnswer {
             hint: p.lift.hint,
             reason: p.lift.reason.clone(),
             plate_px: p.plate_diameter_px,
+            proposed: Seed {
+                position: p.position,
+                frame_index: p.frame_index,
+            },
         }
     }
 }
@@ -119,7 +126,7 @@ impl AppState {
         let answer = AppAnswer {
             hint: after.hint,
             reason: after.reason,
-            plate_px: answer.plate_px,
+            ..answer
         };
         self.app_answer = Some(answer.clone());
         if let Some(start) = &mut self.run_start {
@@ -135,6 +142,19 @@ impl AppState {
     fn run_plate_px(&self) -> Option<f64> {
         let answer = self.run_start.as_ref()?.answer.as_ref()?;
         Some(answer.plate_px)
+    }
+
+    /// For results of a run from the Seed the search proposed: from when on
+    /// reps are counted, when that is not the start of the clip.
+    pub fn counting_start_note(&self) -> Option<String> {
+        self.results.as_ref()?;
+        let start = self.run_start.as_ref()?;
+        let automatic = start.answer.as_ref()?.proposed == start.seed;
+        automatic.then(|| self.counting_start_at(start.seed.frame_index))?
+    }
+
+    pub(super) fn counting_start_at(&self, frame: u64) -> Option<String> {
+        counting_start_note(frame, self.metadata.fps_num, self.metadata.fps_den)
     }
 
     /// Remembers how the run that is starting was seeded.
@@ -228,6 +248,52 @@ mod tests {
         assert_eq!(state.shown_lift(), LiftType::Bench);
         state.confirm_proposal().unwrap();
         assert_eq!(state.lift(), LiftType::Bench);
+    }
+
+    #[test]
+    fn a_run_from_a_late_proposal_says_when_counting_starts() {
+        let note = "Counting starts at 0:03.0. Earlier reps are not included.";
+        let found = |frame_index| SeedProposal {
+            frame_index,
+            ..proposal(LiftType::Deadlift, None)
+        };
+        let video = TempVideo::new("counting-start");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        search(&mut state, found(90));
+        assert!(state.banner_text().contains(note));
+        state.choose_lift(LiftType::Deadlift);
+        assert!(state.banner_text().contains(note), "also once chosen");
+        state.confirm_proposal().unwrap();
+        assert_eq!(state.counting_start_note(), None, "no results yet");
+        finish_run(&mut state);
+        assert_eq!(state.counting_start_note().as_deref(), Some(note));
+
+        let video = TempVideo::new("counting-start-early");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        search(&mut state, found(7));
+        assert!(!state.banner_text().contains("Counting starts"));
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        assert_eq!(state.counting_start_note(), None);
+    }
+
+    #[test]
+    fn a_seed_placed_by_hand_says_nothing_about_when_counting_starts() {
+        let video = TempVideo::new("counting-start-by-hand");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        search(
+            &mut state,
+            SeedProposal {
+                frame_index: 90,
+                ..proposal(LiftType::Deadlift, None)
+            },
+        );
+        // A click beside the proposal corrects it and keeps its answer.
+        state.set_mode(Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(20.0, 34.0)));
+        assert!(state.app_answer.is_some(), "a correction");
+        finish_run(&mut state);
+        assert_eq!(state.counting_start_note(), None);
     }
 
     #[test]

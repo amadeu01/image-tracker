@@ -82,8 +82,11 @@ impl AppState {
         }
         if let Some(headline) = self.proposal_headline() {
             let p = self.proposal.as_ref()?;
+            let from = self
+                .counting_start_at(p.frame_index)
+                .map_or_else(String::new, |note| format!(" {note}"));
             if self.chosen_lift.is_some() {
-                return Some(format!("{headline} \u{2014} chosen by you."));
+                return Some(format!("{headline} \u{2014} chosen by you.{from}"));
             }
             let ask = if p.lift.lift == LiftType::Unknown {
                 let question = lift_question(p.lift.hint);
@@ -99,7 +102,7 @@ impl AppState {
             } else {
                 String::new()
             };
-            return Some(format!("{headline} \u{2014} {}.{ask}", p.lift.reason));
+            return Some(format!("{headline} \u{2014} {}.{ask}{from}", p.lift.reason));
         }
         if self.seed.is_none() {
             if let Some(notice) = &self.prepass_notice {

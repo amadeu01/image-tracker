@@ -5,6 +5,7 @@ pub mod background;
 pub mod bench;
 pub mod cli;
 pub mod clip_playback;
+pub mod counting_start;
 pub mod decode_worker;
 pub mod export_job;
 pub mod ffmpeg_sink;

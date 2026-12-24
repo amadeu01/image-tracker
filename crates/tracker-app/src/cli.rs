@@ -17,6 +17,7 @@ use tracker_core::{
     LiftType, Point, Preprocessor, Source,
 };
 
+use crate::counting_start::counting_start_note;
 use crate::ffprobe;
 use crate::frame_cache::FrameDecoder;
 use crate::overlay_export::render_overlay_video;
@@ -322,6 +323,11 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
                 auto.confidence
             );
             println!("UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed");
+            if let Some(note) =
+                counting_start_note(seed.frame_index, metadata.fps_num, metadata.fps_den)
+            {
+                println!("{note}");
+            }
         }
         seed
     };
