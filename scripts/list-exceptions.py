@@ -8,10 +8,10 @@ Markdown:
 
   * new `#[expect]` / `#[allow]` / `#![allow]` attributes, and others that
     switch a check off (`mutants::skip`, `#[cfg(...)]` other than `cfg(test)`);
-  * changes to the files that hold the rules;
+  * changes to the files that hold the rules or the data tests compare with;
   * tests that were removed or newly ignored or that assert less, and modules
     no longer compiled;
-  * for information only, existing tests whose code changed.
+  * for information only, existing tests and test helpers whose code changed.
 
 Anything in the first three groups means that the pull request waits for the
 owner. That is said on the marker line, which starts with `EXCEPTIONS:`. The
@@ -20,8 +20,10 @@ the list is not empty. CI uses that, so that the job is red and someone who
 reads only the colours stops too. Any other exit code means that the list could
 not be made.
 
-CI runs the copy of this file that is on `main`, so that a pull request cannot
-edit the list it is judged by. It uses the standard library only.
+CI runs the copy of this file that is on `main`, so that a change to this file
+does not hide itself. The workflow that starts it comes from the pull request
+and could leave it out: read every change under `.github/`. It uses the standard
+library only.
 """
 
 import collections
@@ -55,6 +57,10 @@ RULE_FILES = [
     "CLAUDE.md",
     ".claude/*",
 ]
+
+
+# Tests that are files of their own, with their helpers and data.
+TEST_FILES = "crates/*/tests/*"
 
 
 def git(*args):
@@ -280,7 +286,15 @@ def show(text):
 
 def compare(base):
     paths = changed_paths(base)
-    rules = [p for p in paths if any(fnmatch.fnmatchcase(p, r) for r in RULE_FILES)]
+    test_files = [
+        p for p in paths if fnmatch.fnmatchcase(p, TEST_FILES) and before(base, p)
+    ]
+    rules = [
+        p
+        for p in paths
+        if any(fnmatch.fnmatchcase(p, r) for r in RULE_FILES)
+        or (p in test_files and not p.endswith(".rs"))
+    ]
 
     # Tests are counted over all changed files, so that moving one is not news.
     # An exception belongs to its file: the same words on an item of the same
@@ -338,7 +352,7 @@ def compare(base):
             ("Changed rule files", [show(p) for p in rules]),
             ("Tests removed, weakened, ignored or no longer compiled", removed),
         ],
-        changed,
+        changed + [f"{show(p)}: test file" for p in test_files if p.endswith(".rs")],
     )
 
 
@@ -363,7 +377,7 @@ def main(argv):
             print(f"\n### {title}\n")
             print("\n".join(f"- {item}" for item in items))
     if changed_tests:
-        print("\n### Existing tests whose code changed (for review, not counted)\n")
+        print("\n### Existing tests and helpers whose code changed (for review, not counted)\n")
         print("\n".join(f"- {item}" for item in changed_tests))
     return total
 

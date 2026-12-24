@@ -78,6 +78,10 @@ FILES="$(find crates -path '*/target' -prune -o -type f -name '*.rs' -print | so
   echo "FAIL: cannot list the Rust files" >&2
   exit 1
 }
+if [ -z "$FILES" ]; then
+  echo "FAIL: no Rust files found, so nothing was checked" >&2
+  exit 1
+fi
 
 while IFS= read -r file; do
   body="$(body_line_count "$file")"
