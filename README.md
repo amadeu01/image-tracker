@@ -15,7 +15,7 @@
 
 # image-tracker
 
-Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 of a squat, follows the bar frame by frame, and gives you:
+Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 of a squat, deadlift or bench press, follows the bar frame by frame, and gives you:
 
 - 📈 **Bar path** — the bar's trajectory drawn over your video
 - ⚡ **Velocity in m/s** — real units, calibrated from the known diameter of your plates (one click on each plate edge)
@@ -44,7 +44,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)) — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Also on `main`, and in no release yet: finding the bar without a Seed, naming a squat or a deadlift, and counting reps for squat, deadlift and bench press ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press is not tested on real video.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 

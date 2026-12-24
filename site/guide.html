@@ -127,7 +127,7 @@ cargo build --release
     <source src="assets/video/guide-find.mp4" type="video/mp4">
     <a href="assets/video/guide-find.mp4">Download the video</a>
   </video>
-  <figcaption>23 seconds. The app searches, then puts a ring on the plate and names a deadlift. Confirm makes it the Seed, Track follows it, and the results show one rep. Counting starts at the frame with the ring, so earlier reps are left out.</figcaption>
+  <figcaption>18 seconds. Searching this 13-second clip took about 9 seconds on our computer, so the middle of the search is shown six times faster. Then the app puts a ring on the plate and names a deadlift. Confirm makes it the Seed, Track follows it, and the results show one rep. Counting starts at the frame with the ring, so earlier reps are left out.</figcaption>
 </figure>
 <h3 id="choose-lift">Choosing or correcting the lift <a class="anchor" href="#choose-lift" aria-label="Link to section: Choosing or correcting the lift">#</a></h3>
 <p>Choose <strong>Squat</strong>, <strong>Bench press</strong> or <strong>Deadlift</strong> in the <strong>Lift</strong> card at the top of the side panel. With the proposed bar in sight, the same buttons are in the banner. Use the mouse, or <kbd>Tab</kbd> and <kbd>Enter</kbd>.</p>
@@ -252,7 +252,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <li><code>No reps found as Squat. The path looks like a Deadlift.</code> You chose a lift and it gave no reps.</li>
 </ul>
 <p>These notes are about a bar the app found itself (the command line prints them too). With a Seed you placed, they do not appear. No note does not mean the path is right.</p>
-<p>The files are saved by themselves, next to your video. For <code>squat.mp4</code> you get <code>squat.csv</code>, <code>squat.json</code>, <code>squat.reps.csv</code>, <code>squat.reps.json</code> and <code>squat.overlay.mp4</code> (your video with the path drawn on it). Wait until the banner stops saying it is exporting before you close the app.</p>
+<p>The files are saved by themselves, next to your video. For <code>squat.mp4</code> you get <code>squat.csv</code>, <code>squat.json</code>, <code>squat.reps.csv</code>, <code>squat.reps.json</code>, <code>squat.run.json</code> and <code>squat.overlay.mp4</code> (your video with the path drawn on it). Wait until the banner stops saying it is exporting before you close the app.</p>
 <p>To get one short video per rep, press <strong>Export all rep clips</strong>. They are saved next to your video too. Tick <strong>Burn bar-path overlay into clips</strong> first if you want the path drawn on them.</p>
 <!-- VIDEO: results -->
 <figure class="video-slot" id="video-results">
@@ -263,7 +263,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
   <figcaption>12 seconds. A calibrated run of 8 reps, on a copy of the clip cut at 42 seconds. A click on rep 2, Space to loop it, Space again to stop, then Full Path to show every rep.</figcaption>
 </figure>
 <h2 id="results">Reading the results <a class="anchor" href="#results" aria-label="Link to section: Reading the results">#</a></h2>
-<p>The app draws the <strong>Bar Path</strong>: where the bar was in every frame. All the numbers come from that path. A <strong>Rep</strong> is one trip down and back up.</p>
+<p>The app draws the <strong>Bar Path</strong>: where the bar was in every frame. All the numbers come from that path. A <strong>Rep</strong> is one trip down and back up for a squat or a bench press, and one trip up and back down for a deadlift.</p>
 <h3 id="headline">The three big numbers <a class="anchor" href="#headline" aria-label="Link to section: The three big numbers">#</a></h3>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Name</th><th scope="col">What it means</th></tr></thead><tbody>
 <tr><td>REPS</td><td>How many reps the app found.</td></tr>
@@ -394,14 +394,14 @@ cd try</code></pre></div>
 UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
 Counting starts at 0:07.6. Earlier reps are not included.
 lift: Deadlift (starts at its lowest point and rises 1.88 plate diameters)
+run info (UNVERIFIED) -&gt; out/deadlift/deadlift.run.json
 deadlift.mp4: 177 points (177 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/deadlift/deadlift.csv / out/deadlift/deadlift.json / out/deadlift/deadlift.overlay.mp4
 rep 0: depth=324.000px peak=300.000px/s mean=149.538px/s (0 interpolated sample(s) excluded)
-reps -&gt; out/deadlift/deadlift.reps.csv / out/deadlift/deadlift.reps.json
-run info (UNVERIFIED) -&gt; out/deadlift/deadlift.run.json</code></pre></div>
+reps -&gt; out/deadlift/deadlift.reps.csv / out/deadlift/deadlift.reps.json</code></pre></div>
 <ul>
 <li><code>seed proposal</code> and <code>UNVERIFIED</code>: nobody has checked this Seed. Watch the overlay video. If the Seed is wrong, give <code>--seed-frame</code> and <code>--seed</code>.</li>
 <li><code>Counting starts at</code>: printed when the Seed is 2 seconds or more into the clip.</li>
-<li>After the reps it may warn <code>The bar was lost 3 times. Check the path against the video.</code> or, with <code>--lift</code> and no reps, <code>No reps found as Squat. The path looks like a Deadlift.</code></li>
+<li>After the line with the number of points, and before the reps, it may warn <code>The bar was lost 3 times. Check the path against the video.</code> or, with <code>--lift</code> and no reps, <code>No reps found as Squat. The path looks like a Deadlift.</code></li>
 <li><code>lift:</code> the lift and why. It can say <code>Not chosen</code> and ask you to use <code>--lift</code>. With your own Seed and no <code>--lift</code>, no lift line is printed and reps are counted down, then up.</li>
 <li>If no moving plate is found, the run stops with <code>error: no bar could be found automatically</code> and exit code 1.</li>
 </ul>
@@ -414,7 +414,8 @@ run info (UNVERIFIED) -&gt; out/deadlift/deadlift.run.json</code></pre></div>
   --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 \
   --out out/squat</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>squat.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/squat/squat.csv / out/squat/squat.json / out/squat/squat.overlay.mp4
+<div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat/squat.run.json
+squat.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/squat/squat.csv / out/squat/squat.json / out/squat/squat.overlay.mp4
 rep 0: depth=0.860m peak=0.966m/s mean=0.622m/s (0 interpolated sample(s) excluded)
 rep 1: depth=0.860m peak=1.006m/s mean=0.669m/s (0 interpolated sample(s) excluded)
 rep 2: depth=0.924m peak=1.006m/s mean=0.659m/s (0 interpolated sample(s) excluded)
@@ -428,7 +429,8 @@ reps -&gt; out/squat/squat.reps.csv / out/squat/squat.reps.json</code></pre></di
 <h4>Example without Calibration (pixels)</h4>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track squat-2.mp4 \
   --seed-frame 300 --seed 296,66 --out out/squat-2</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>squat-2.mp4: 2828 points (2827 tracked, 1 interpolated), 12 gap(s), 11 reseed event(s) needed -&gt; out/squat-2/squat-2.csv / out/squat-2/squat-2.json / out/squat-2/squat-2.overlay.mp4
+<div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat-2/squat-2.run.json
+squat-2.mp4: 2828 points (2827 tracked, 1 interpolated), 12 gap(s), 11 reseed event(s) needed -&gt; out/squat-2/squat-2.csv / out/squat-2/squat-2.json / out/squat-2/squat-2.overlay.mp4
 rep 0: depth=257.000px peak=360.000px/s mean=211.233px/s (0 interpolated sample(s) excluded)
 rep 1: depth=276.000px peak=360.000px/s mean=219.452px/s (0 interpolated sample(s) excluded)
 rep 2: depth=276.000px peak=354.000px/s mean=212.308px/s (0 interpolated sample(s) excluded)
@@ -501,6 +503,7 @@ wrote out/compare.json</code></pre></div>
 <p><code>--plate-px</code> is how wide the plate looks in pixels (default 134, right for both example videos; for your own, measure the plate&rsquo;s width in pixels). <code>--tolerance-dia</code> is how close counts as on the bar, as a fraction of the plate (default 0.1, or 45 mm on a 450 mm plate). After <code>track</code> on the calibrated example, with positions labelled by hand in <code>squat-labels.csv</code>:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade out/squat/squat.csv squat-labels.csv</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>accuracy vs ground truth (squat-labels.csv)
+  plate_px: 134 (source: default 134)
   scored frames        10
   unmatched labels     0
   mean error           3.3 px  (0.025 plate-dia)
@@ -593,7 +596,8 @@ wrote out/compare.json</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>ffmpeg -i squat.mp4 -t 38 -an -c:v libx264 -crf 18 squat-trimmed.mp4
 tracker-app track squat-trimmed.mp4 --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 --out out/squat-trimmed</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>squat-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/squat-trimmed/squat-trimmed.csv / out/squat-trimmed/squat-trimmed.json / out/squat-trimmed/squat-trimmed.overlay.mp4
+<div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat-trimmed/squat-trimmed.run.json
+squat-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/squat-trimmed/squat-trimmed.csv / out/squat-trimmed/squat-trimmed.json / out/squat-trimmed/squat-trimmed.overlay.mp4
 rep 0: depth=0.860m peak=0.926m/s mean=0.614m/s (0 interpolated sample(s) excluded)
 rep 1: depth=0.866m peak=1.006m/s mean=0.666m/s (0 interpolated sample(s) excluded)
 rep 2: depth=0.924m peak=1.006m/s mean=0.644m/s (0 interpolated sample(s) excluded)
@@ -605,7 +609,7 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <h3 id="t-missing">A failed or grinding rep is missing <a class="anchor" href="#t-missing" aria-label="Link to section: A failed or grinding rep is missing">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>You tried one more, and it is not in the table.</dd>
-<dt>Why</dt><dd>The app only reports a rep when the bar goes down and comes back up far enough. A rep that stalls low and ends on the safety bars does not.</dd>
+<dt>Why</dt><dd>The app only reports a rep when the bar travels far enough both ways. A squat or bench rep that stalls low and ends on the safety bars does not come back up. A deadlift pull that stops short of the top and is lowered again may not count either.</dd>
 <dt>What to do</dt><dd>Count it yourself. The <a href="#check">example above</a> shows one.</dd>
 </dl>
 <h3 id="t-wrong">The path is in the wrong place <a class="anchor" href="#t-wrong" aria-label="Link to section: The path is in the wrong place">#</a></h3>

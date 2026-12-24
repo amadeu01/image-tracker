@@ -321,7 +321,6 @@
 
           <article class="feature-card">
             <div class="feature-icon">AI</div>
-            <!-- Publish only together with the app that does this. -->
             <h3>Finds the Bar, Names the Lift</h3>
             <p>The app looks for a moving plate, proposes the bar and names a squat or a deadlift. You confirm it, or place the Seed yourself. It can be wrong. Bench press is chosen by hand and is not tested on real video yet. <a href="guide.html#lifts">How it works</a>.</p>
           </article>
@@ -487,7 +486,7 @@
             </div>
             <div class="principle-item">
               <h4>Illegal states unrepresentable</h4>
-              <p>Background work is modeled as a single mutually-exclusive <code>Job</code> enum (<code>Idle | Tracking | Exporting | Benchmarking</code>), and <code>Calibration</code> is an explicit value object rather than a loose float scale.</p>
+              <p>Background work is modeled as a single mutually-exclusive <code>Job</code> enum (<code>Idle | Tracking | FindingBar | Exporting | Benchmarking</code>), and <code>Calibration</code> is an explicit value object rather than a loose float scale.</p>
             </div>
             <div class="principle-item">
               <h4>Cardinal GUI threading rule</h4>
@@ -564,7 +563,8 @@ tracker-app track lift.mp4 \
 <span class="tok-comment"># Writes:</span>
 <span class="tok-comment">#   out/squat-set/lift.overlay.mp4   (traced bar path + rep bottom ticks)</span>
 <span class="tok-comment">#   out/squat-set/lift.csv / .json   (per-frame px, m, vx, vy, speed, confidence, gap_flag)</span>
-<span class="tok-comment">#   out/squat-set/lift.reps.csv/.json (per-rep depth, peak speed, mean concentric velocity)</span></code></pre>
+<span class="tok-comment">#   out/squat-set/lift.reps.csv/.json (per-rep depth, peak speed, mean concentric velocity)</span>
+<span class="tok-comment">#   out/squat-set/lift.run.json      (lift, seed and whether the seed was checked)</span></code></pre>
             </div>
           </div>
 
