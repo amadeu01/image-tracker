@@ -1,6 +1,8 @@
 //! Writing a finished run's files in the background, and once more when that
 //! failed.
 
+use std::path::{Path, PathBuf};
+
 use super::{AppState, EventLevel, ExportKind, Job, SessionResults};
 use crate::export_job::{self, ExportMessage};
 use crate::save_error::SaveError;
@@ -29,6 +31,33 @@ impl AppState {
         }
     }
 
+    /// Writes this video's files to `folder` from now on, first those that
+    /// could not be saved.
+    pub fn set_export_folder(&mut self, folder: PathBuf) {
+        tracing::info!(folder = %folder.display(), "export folder chosen");
+        self.export_folder = Some(folder);
+        if !self.rep_clips_failed {
+            // All of them are written again; what was left elsewhere stays
+            // there and is no longer listed.
+            self.exported_files.clear();
+        }
+        self.save_again();
+    }
+
+    /// Where the person wants the files, `None` for next to the video.
+    pub fn export_folder(&self) -> Option<&Path> {
+        self.export_folder.as_deref()
+    }
+
+    /// The video's path, or its name in the folder chosen for the files, which
+    /// are named after it.
+    pub(super) fn save_as(&self) -> PathBuf {
+        match (&self.export_folder, self.video_path.file_name()) {
+            (Some(folder), Some(name)) => folder.join(name),
+            _ => self.video_path.clone(),
+        }
+    }
+
     fn write_every_file(&mut self, results: &SessionResults) {
         let job = self.export_job_for(results);
         self.export_errors.clear();
@@ -46,6 +75,7 @@ impl AppState {
     pub(super) fn export_job_for(&self, results: &SessionResults) -> export_job::ExportJob {
         export_job::ExportJob {
             video_path: self.video_path.clone(),
+            save_as: self.save_as(),
             width: self.metadata.display_width(),
             height: self.metadata.display_height(),
             fps_num: self.metadata.fps_num,
@@ -117,10 +147,9 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use super::super::test_support::state_in_review;
+    use super::super::test_support::{card, state_in_review};
     use super::*;
     use crate::test_clips::{ffmpeg, TempDir};
     use tracker_core::LiftType;
@@ -210,5 +239,57 @@ mod tests {
         assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
         assert!(clip.is_file());
         assert_eq!(missing(dir.path()), EVERY_FILE, "nothing else is written");
+    }
+
+    #[test]
+    fn a_chosen_folder_gets_all_files_and_the_rep_clips() {
+        let (dir, other) = (TempDir::new("by-the-video"), TempDir::new("chosen"));
+        let mut state = finished_run(dir.path());
+        let blocked = dir.path().join("lift.csv");
+        std::fs::create_dir(&blocked).expect("a folder where the CSV goes");
+        export(&mut state);
+        std::fs::remove_dir(&blocked).expect("remove");
+        let by_the_video = missing(dir.path());
+
+        state.set_export_folder(other.path().to_path_buf());
+        finish(&mut state);
+        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert_eq!(missing(other.path()), [""; 0]);
+        let folder = other.path().file_name().unwrap().to_string_lossy();
+        let told = card(&mut state).text;
+        assert!(told.ends_with(&format!("saved in {folder}.")), "{told}");
+        // Only what "Show the files" shows is listed.
+        let all_there = |s: &AppState| s.exported_files.iter().all(|f| f.starts_with(other.path()));
+        assert!(all_there(&state), "{:?}", state.exported_files);
+
+        state.start_rep_clip_export();
+        finish(&mut state);
+        assert!(other.path().join("lift.rep01.mp4").is_file());
+        assert!(all_there(&state), "{:?}", state.exported_files);
+
+        // Files changed later go there too, and nothing beside the video.
+        let csv = other.path().join("lift.csv");
+        std::fs::write(&csv, "old").expect("write");
+        state.choose_lift(LiftType::Bench);
+        state.start_data_rewrite();
+        finish(&mut state);
+        assert_ne!(std::fs::read_to_string(&csv).expect("read"), "old");
+        assert!(state.overlay_change().is_some(), "of the lift before");
+        assert_eq!(missing(dir.path()), by_the_video);
+    }
+
+    #[test]
+    fn a_chosen_folder_that_cannot_be_written_either_says_so() {
+        let dir = TempDir::new("no-folder");
+        let mut state = finished_run(dir.path());
+        std::fs::create_dir(dir.path().join("lift.csv")).expect("a folder");
+        export(&mut state);
+
+        state.set_export_folder(dir.path().join("gone"));
+        assert!(state.save_problem().is_none(), "of the folder before");
+        finish(&mut state);
+        assert!(state.save_problem().is_some());
+        let told = state.export_errors[0].message.clone();
+        assert!(told.contains("gone"), "{told}");
     }
 }

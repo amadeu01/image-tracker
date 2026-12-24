@@ -92,7 +92,7 @@ pub struct TrackerApp {
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
-    pending_file_dialog: Option<opening::FileDialogFuture>,
+    pending_file_dialog: Option<opening::Dialog>,
     /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
     probe: Option<ProbeHandle>,
     /// Last persisted logical window size `[w, h]` (U1.3).

@@ -14,6 +14,7 @@ impl TrackerApp {
         match action {
             GuidanceAction::OpenVideo => self.prompt_open_video(ctx),
             GuidanceAction::RetryOpening => self.retry_opening(),
+            GuidanceAction::ChooseFolder => self.prompt_choose_folder(ctx),
             GuidanceAction::BackToVideo => self.open_error = None,
             GuidanceAction::ConfirmBar => self.confirm_proposal(),
             _ => {}
@@ -27,7 +28,8 @@ impl TrackerApp {
                 state.show_proposal();
             }
             GuidanceAction::ShowFiles => {
-                if let Some(file) = state.exported_files().first() {
+                // The one written last: the folder may have been changed.
+                if let Some(file) = state.exported_files().last() {
                     open_containing_folder(file);
                 }
             }
@@ -49,9 +51,7 @@ impl TrackerApp {
             GuidanceAction::Track => state.can_start_tracking(),
             GuidanceAction::StartAgain | GuidanceAction::StartEarlier => state.can_place_seed(),
             GuidanceAction::SearchOn => state.can_continue_from_last_position(),
-            GuidanceAction::SaveAgain => state.is_idle(),
-            // There is no choosing yet.
-            GuidanceAction::ChooseFolder => false,
+            GuidanceAction::SaveAgain | GuidanceAction::ChooseFolder => state.is_idle(),
             GuidanceAction::UpdateFiles => state.can_rewrite_data_files(),
             GuidanceAction::ExportRepClips => state.can_export_rep_clips(),
             GuidanceAction::ShowFiles => !state.exported_files().is_empty(),

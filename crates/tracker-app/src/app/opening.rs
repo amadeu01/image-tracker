@@ -29,7 +29,14 @@ impl std::fmt::Display for OpenFailure {
     }
 }
 
-pub(super) type FileDialogFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
+type Picked = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
+
+/// What a native dialog on screen asks for.
+pub(super) enum Dialog {
+    Video(Picked),
+    /// Where the files of this video go.
+    Folder(PathBuf, Picked),
+}
 
 /// Minimal `std::task::Wake` implementation that nudges egui to repaint as
 /// soon as `rfd::AsyncFileDialog` resolves (no tokio/async-std runtime needed).
@@ -70,35 +77,59 @@ impl TrackerApp {
             .set_title("Open video")
             .add_filter("Video", VIDEO_EXTENSIONS)
             .pick_file();
-        self.pending_file_dialog = Some(Box::pin(fut));
+        self.show_dialog(ctx, Dialog::Video(Box::pin(fut)));
+    }
+
+    /// Asks for another folder for the open video's files, in the same way.
+    pub(super) fn prompt_choose_folder(&mut self, ctx: &egui::Context) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        if self.pending_file_dialog.is_some() {
+            return;
+        }
+        tracing::info!("folder dialog opened");
+        let fut = rfd::AsyncFileDialog::new()
+            .set_title("Choose a folder for the files")
+            .pick_folder();
+        let video = state.video_path().to_path_buf();
+        self.show_dialog(ctx, Dialog::Folder(video, Box::pin(fut)));
+    }
+
+    fn show_dialog(&mut self, ctx: &egui::Context, dialog: Dialog) {
+        self.pending_file_dialog = Some(dialog);
         self.poll_file_dialog(ctx);
         ctx.request_repaint();
     }
 
     /// Polls any in-flight `AsyncFileDialog` future without blocking.
     pub(super) fn poll_file_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let Some(fut) = self.pending_file_dialog.as_mut() else {
+        let Some(dialog) = self.pending_file_dialog.as_mut() else {
             return false;
         };
+        let (Dialog::Video(fut) | Dialog::Folder(_, fut)) = dialog;
         let waker = Waker::from(Arc::new(RepaintWaker(ctx.clone())));
         let mut cx = Context::from_waker(&waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Pending => false,
-            Poll::Ready(picked) => {
-                self.pending_file_dialog = None;
-                match picked {
-                    Some(handle) => {
-                        let path = handle.path().to_path_buf();
-                        tracing::info!(path = %path.display(), "file dialog picked path");
-                        self.open_video(path);
-                    }
-                    None => {
-                        tracing::info!("file dialog cancelled");
-                    }
+        let Poll::Ready(picked) = fut.as_mut().poll(&mut cx) else {
+            return false;
+        };
+        let dialog = self.pending_file_dialog.take();
+        let Some(path) = picked.map(|handle| handle.path().to_path_buf()) else {
+            tracing::info!("dialog cancelled");
+            return true;
+        };
+        tracing::info!(path = %path.display(), "dialog picked path");
+        match dialog {
+            Some(Dialog::Folder(video, _)) => {
+                // Another video may have been dropped on the window meanwhile.
+                let state = self.state.as_mut().filter(|s| s.video_path() == video);
+                if let Some(state) = state {
+                    state.set_export_folder(path);
                 }
-                true
             }
+            _ => self.open_video(path),
         }
+        true
     }
 
     /// Opens the file that could not be opened once more.
@@ -144,5 +175,58 @@ impl TrackerApp {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::app::state::test_support::{meta, state_in_review};
+    use crate::app::state::AppState;
+
+    fn answers(app: &mut TrackerApp, dialog: fn(Picked) -> Dialog, picked: Option<&str>) {
+        let handle = picked.map(|p| rfd::FileHandle::from(PathBuf::from(p)));
+        app.pending_file_dialog = Some(dialog(Box::pin(std::future::ready(handle))));
+        assert!(app.poll_file_dialog(&egui::Context::default()));
+        assert!(app.pending_file_dialog.is_none());
+    }
+
+    #[test]
+    fn a_chosen_folder_is_for_the_video_it_was_asked_for_only() {
+        let folder_for_x = |picked| {
+            let video = PathBuf::from("/nonexistent-tracker-test/x.mp4");
+            Dialog::Folder(video, picked)
+        };
+        let chosen = |app: &TrackerApp| {
+            let state = app.state.as_ref().expect("open");
+            state.export_folder().map(Path::to_path_buf)
+        };
+        let mut app = TrackerApp::empty();
+        app.state = Some(state_in_review());
+        answers(&mut app, folder_for_x, None);
+        assert_eq!(chosen(&app), None, "cancelled");
+        answers(&mut app, folder_for_x, Some("/nonexistent-tracker-test/y"));
+        let folder = PathBuf::from("/nonexistent-tracker-test/y");
+        assert_eq!(chosen(&app), Some(folder));
+        assert!(app.probe.is_none(), "no video was picked");
+
+        app.state = Some(AppState::new(PathBuf::from("/v/other.mp4"), meta(Some(9))));
+        answers(&mut app, folder_for_x, Some("/nonexistent-tracker-test/y"));
+        assert_eq!(chosen(&app), None, "another video was opened");
+    }
+
+    #[test]
+    fn a_picked_video_is_opened() {
+        let mut app = TrackerApp::empty();
+        answers(
+            &mut app,
+            Dialog::Video,
+            Some("/nonexistent-tracker-test/x.mp4"),
+        );
+        let opening = app.probe.map(|p| p.path);
+        let wanted = PathBuf::from("/nonexistent-tracker-test/x.mp4");
+        assert_eq!(opening, Some(wanted));
     }
 }

@@ -323,6 +323,7 @@ pub(super) fn dummy_benchmark_handle(state: &AppState) -> crate::bench::Benchmar
 pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
     crate::export_job::spawn_export(crate::export_job::ExportJob {
         video_path: PathBuf::from("/definitely/does/not/exist-9c/x.mp4"),
+        save_as: PathBuf::from("/definitely/does/not/exist-9c/x.mp4"),
         width: 4,
         height: 4,
         fps_num: 30,

@@ -262,6 +262,8 @@ pub struct AppState {
     /// directly in the Results card and banner rather than only in the
     /// collapsed Events feed.
     export_errors: Vec<SaveError>,
+    /// Where the files go, once chosen: they could not be saved by the video.
+    export_folder: Option<PathBuf>,
     /// The errors are of a rep-clip export.
     rep_clips_failed: bool,
     // -- review.rs: results display/selection ----------------------------
@@ -351,6 +353,7 @@ impl AppState {
             benchmark_tested: None,
             exported_files: Vec::new(),
             export_errors: Vec::new(),
+            export_folder: None,
             rep_clips_failed: false,
             display_mode: DisplayMode::Results,
             selected_rep: None,

@@ -117,7 +117,7 @@ impl AppState {
     /// the data files are up to date; until then the message about all the
     /// files covers it.
     pub fn overlay_change(&self) -> Option<Changed> {
-        let overlay = export_job::overlay_path(&self.video_path);
+        let overlay = export_job::overlay_path(&self.save_as());
         if self.exports_are_stale() || !self.exported_files.contains(&overlay) {
             return None;
         }
@@ -142,7 +142,7 @@ impl AppState {
     /// Writes `.run.json` alone, at once: who chose the lift can change while
     /// the lift, and with it every other file, stays the same.
     pub(super) fn update_run_file(&mut self) {
-        let path = run_info::sidecar_path(&self.video_path);
+        let path = run_info::sidecar_path(&self.save_as());
         if !self.exported_files.contains(&path) || self.exports_are_stale() {
             return;
         }

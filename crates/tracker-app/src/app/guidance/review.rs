@@ -1,5 +1,7 @@
 //! The cards beside results: saving, what to check, and all done.
 
+use std::path::Path;
+
 use tracker_core::LiftType;
 
 use super::{lift_words, reps, setup, Guidance, GuidanceAction, Kind};
@@ -202,7 +204,10 @@ fn all_fine(state: &AppState, results: &SessionResults) -> Guidance {
         text.push(format!("{slowdown} Your limit is {limit}."));
     }
     if !state.exported_files().is_empty() {
-        text.push("The files are saved next to the video.".to_string());
+        text.push(match state.export_folder().and_then(Path::file_name) {
+            Some(folder) => format!("The files are saved in {}.", folder.to_string_lossy()),
+            None => "The files are saved next to the video.".to_string(),
+        });
     }
     Guidance::new(Kind::Done, title, text.join(" "))
         .button("Show the files", GuidanceAction::ShowFiles)

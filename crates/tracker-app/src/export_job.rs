@@ -43,6 +43,9 @@ pub enum ExportMessage {
 /// exports for a completed run.
 pub struct ExportJob {
     pub video_path: PathBuf,
+    /// The files go beside this path and are named after it: the video's own,
+    /// or its name in the folder chosen for them.
+    pub save_as: PathBuf,
     pub width: u32,
     pub height: u32,
     pub fps_num: u64,
@@ -98,7 +101,7 @@ impl ExportHandle {
 }
 
 /// Spawns a background thread that writes every export for `job`, next to
-/// `job.video_path`.
+/// `job.save_as`.
 pub fn spawn_export(job: ExportJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
     let worker = Worker::spawn(move |cancel| run_export(job, &tx, cancel));
@@ -125,9 +128,9 @@ pub fn spawn_data_rewrite(job: ExportJob) -> ExportHandle {
     }
 }
 
-/// The CSV, JSON and both reps files, next to the video.
+/// The CSV, JSON and both reps files, next to `job.save_as`.
 fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
-    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.video_path);
+    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.save_as);
     let calibration = job.calibration.as_ref();
     let velocity = job.velocity.as_deref();
     write_file(
@@ -198,6 +201,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
 
     let ExportJob {
         video_path,
+        save_as,
         width,
         height,
         fps_num,
@@ -206,7 +210,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         reps,
         ..
     } = job;
-    let (.., overlay_path) = output_paths(&video_path);
+    let (.., overlay_path) = output_paths(&save_as);
 
     match render_overlay_video(
         &video_path,
@@ -241,6 +245,8 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
 /// carried so the seconds math lives in one tested place (`clip_time_range`).
 pub struct RepClipJob {
     pub video_path: PathBuf,
+    /// As in [`ExportJob`].
+    pub save_as: PathBuf,
     pub fps_num: u64,
     pub fps_den: u64,
     /// Per-rep `(start_frame, end_frame)`, in rep order (index 0 = rep 1).
@@ -354,7 +360,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let out_path = rep_clip_output_path(&job.video_path, i + 1);
+        let out_path = rep_clip_output_path(&job.save_as, i + 1);
         let result = match &job.overlay {
             Some(overlay) => match overlay.reps.get(i) {
                 Some(rep) => render_rep_clip_overlay(
@@ -536,7 +542,8 @@ mod tests {
         let out = dir.path().join("in.rep01.mp4");
         std::fs::write(&out, b"the last good clip").expect("write");
         let job = RepClipJob {
-            video_path: video,
+            video_path: video.clone(),
+            save_as: video,
             fps_num: 30,
             fps_den: 1,
             bounds: vec![(0, 15)],
@@ -564,6 +571,7 @@ mod tests {
         // No such video: the overlay fails, the text files do not depend on it.
         let job = ExportJob {
             video_path: dir.path().join("in.mp4"),
+            save_as: dir.path().join("in.mp4"),
             width: 4,
             height: 4,
             fps_num: 30,
@@ -623,6 +631,7 @@ mod tests {
         let timebase = tracker_core::Timebase::new(30, 1).expect("timebase");
         let job = ExportJob {
             video_path: video.clone(),
+            save_as: video.clone(),
             width: 64,
             height: 48,
             fps_num: 30,
@@ -635,7 +644,8 @@ mod tests {
             run_info: None,
         };
         let clips = RepClipJob {
-            video_path: video,
+            video_path: video.clone(),
+            save_as: video,
             fps_num: 30,
             fps_den: 1,
             bounds: vec![(0, 15)],

@@ -415,6 +415,7 @@ impl AppState {
         self.job = Job::Exporting {
             handle: export_job::spawn_rep_clip_export(export_job::RepClipJob {
                 video_path: self.video_path.clone(),
+                save_as: self.save_as(),
                 fps_num: self.metadata.fps_num,
                 fps_den: self.metadata.fps_den,
                 bounds,
