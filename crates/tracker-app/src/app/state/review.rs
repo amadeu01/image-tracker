@@ -862,8 +862,7 @@ mod tests {
 
     #[test]
     fn files_say_when_they_predate_the_calibration() {
-        const NOTE: &str = "The calibration changed after these files were written. \
-                            Re-track to update them.";
+        const NOTE: &str = "The calibration changed after these files were written.";
         let mut state = uncalibrated_two_rep_review();
         // What the auto-export of this px/s run leaves behind.
         state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];

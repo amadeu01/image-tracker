@@ -111,8 +111,8 @@ const STEP_HOWTO: [(u8, &str); 5] = [
     ),
     (
         4,
-        "Click \"Track\" to run to the end of the video. Pause/Resume/Stop \
-         are available mid-run; Stop keeps whatever was tracked so far.",
+        "Click \"Track\" to run to the end of the video. Pause/Resume/Finish \
+         are available mid-run; Finish keeps whatever was tracked so far.",
     ),
     (
         5,
@@ -583,7 +583,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
 /// shows the filename (full path on hover), a copy-path button, and an
 /// "open folder" button; a folder-open failure surfaces as an event rather
 /// than panicking (`open_containing_folder`'s doc comment).
-fn files_section(ui: &mut egui::Ui, state: &AppState) {
+fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
     if state.exported_files().is_empty()
         && !state.is_exporting()
         && state.export_errors().is_empty()
@@ -597,6 +597,7 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
         let label = match kind {
             super::state::ExportKind::Auto => "Exporting CSV / JSON / overlay video…",
             super::state::ExportKind::RepClips => "Exporting rep clips…",
+            super::state::ExportKind::DataRewrite => "Rewriting CSV / JSON…",
         };
         ui.horizontal(|ui| {
             ui.spinner();
@@ -613,9 +614,20 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
         );
     }
     if state.exports_predate_calibration() {
-        let note =
-            "The calibration changed after these files were written. Re-track to update them.";
+        let note = "The calibration changed after these files were written.";
         ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
+        let button = ui
+            .add_enabled(
+                state.can_rewrite_data_files(),
+                egui::Button::new("Rewrite CSV/JSON"),
+            )
+            .on_hover_text(
+                "write the CSV, JSON and reps files again with the current calibration \
+                 (the overlay video stays as it is)",
+            );
+        if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
+            state.start_data_rewrite();
+        }
     }
     for path in state.exported_files() {
         let name = path
@@ -762,6 +774,13 @@ fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_names_the_buttons_as_the_toolbar_does() {
+        let howto = STEP_HOWTO.iter().map(|s| s.1).collect::<String>();
+        assert!(howto.contains("Pause/Resume/Finish"), "{howto}");
+        assert!(!howto.contains("Stop"), "{howto}");
+    }
 
     #[test]
     fn path_to_file_uri_percent_encodes_spaces_and_commas() {

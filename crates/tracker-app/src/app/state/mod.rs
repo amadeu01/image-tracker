@@ -21,10 +21,13 @@
 mod benchmark;
 mod jobs;
 mod review;
+mod rewrite;
 mod session;
 mod shutdown;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod units_tests;
 
 // `ResultsQuality`/`clip_loop_next_frame` aren't currently read from outside
 // `state::review` (nothing else needs the un-derived quality struct or the
@@ -280,6 +283,8 @@ pub struct AppState {
     /// time a new pair is completed.
     pub calibration: Option<tracker_core::Calibration>,
     /// The Calibration the last auto-export wrote its files with.
+    /// The Calibration a running rewrite of the data files uses.
+    rewriting_calibration: Option<tracker_core::Calibration>,
     exported_calibration: Option<tracker_core::Calibration>,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
@@ -411,6 +416,7 @@ impl AppState {
             run_seed: None,
             calibration: None,
             exported_calibration: None,
+            rewriting_calibration: None,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,
@@ -525,6 +531,7 @@ impl AppState {
                     let what = match kind {
                         ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
                         ExportKind::RepClips => "Exporting rep clips…",
+                        ExportKind::DataRewrite => "Rewriting CSV/JSON…",
                     };
                     if let Some(first_err) = self.export_errors.first() {
                         return format!("Done — {what} (error: {first_err})");

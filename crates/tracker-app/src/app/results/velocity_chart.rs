@@ -111,6 +111,7 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
             if calibrated { "m/s" } else { "px/s" },
         )
     };
+    let title = format!("MEAN CONCENTRIC VELOCITY BY REP ({unit_label})");
     let n = means.len();
     let threshold = state.settings().stop_threshold_pct;
     let selected = state.selected_rep;
@@ -158,10 +159,10 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
             // Header row: section label left, threshold hint right (wraps
             // cleanly onto a second line when the side panel is narrowed so
             // the two texts never collide or force the panel wider).
-            if ui.available_width() >= 330.0 {
+            if ui.available_width() >= 390.0 {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("MEAN CONCENTRIC VELOCITY BY REP")
+                        egui::RichText::new(&title)
                             .size(10.0)
                             .color(weak_color)
                             .strong(),
@@ -178,7 +179,7 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new("MEAN CONCENTRIC VELOCITY BY REP")
+                        egui::RichText::new(&title)
                             .size(10.0)
                             .color(weak_color)
                             .strong(),

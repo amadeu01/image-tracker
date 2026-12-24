@@ -103,6 +103,41 @@ pub fn spawn_export(job: ExportJob) -> ExportHandle {
     }
 }
 
+/// Writes the CSV, JSON and reps files of `job` again, and not the overlay
+/// video, which shows nothing that depends on the Calibration.
+pub fn spawn_data_rewrite(job: ExportJob) -> ExportHandle {
+    let (tx, rx) = mpsc::channel();
+    // Not looking at the cancel flag: these writes are short and each is
+    // all-or-nothing.
+    let worker = Worker::spawn(move |_| {
+        write_data_files(&job, &tx);
+        let _ = tx.send(ExportMessage::Done);
+    });
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
+}
+
+/// The CSV, JSON and both reps files, next to the video.
+fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
+    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.video_path);
+    let calibration = job.calibration.as_ref();
+    let velocity = job.velocity.as_deref();
+    write_file(
+        tx,
+        &csv_path,
+        &export_csv(&job.bar_path, calibration, velocity),
+    );
+    write_file(
+        tx,
+        &json_path,
+        &export_json(&job.bar_path, calibration, velocity),
+    );
+    write_file(tx, &reps_csv_path, &export_reps_csv(&job.metrics));
+    write_file(tx, &reps_json_path, &export_reps_json(&job.metrics));
+}
+
 /// Output paths `run_export` writes to, given the source video path: next
 /// to the video, named after its stem.
 fn output_paths(video_path: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
@@ -140,6 +175,9 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
 }
 
 fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
+    tracing::info!(video = %job.video_path.display(), "export job started");
+    write_data_files(&job, tx);
+
     let ExportJob {
         video_path,
         width,
@@ -147,29 +185,10 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         fps_num,
         fps_den,
         bar_path,
-        calibration,
-        velocity,
-        metrics,
         reps,
+        ..
     } = job;
-
-    let (csv_path, json_path, reps_csv_path, reps_json_path, overlay_path) =
-        output_paths(&video_path);
-
-    tracing::info!(video = %video_path.display(), "export job started");
-
-    write_file(
-        tx,
-        &csv_path,
-        &export_csv(&bar_path, calibration.as_ref(), velocity.as_deref()),
-    );
-    write_file(
-        tx,
-        &json_path,
-        &export_json(&bar_path, calibration.as_ref(), velocity.as_deref()),
-    );
-    write_file(tx, &reps_csv_path, &export_reps_csv(&metrics));
-    write_file(tx, &reps_json_path, &export_reps_json(&metrics));
+    let (.., overlay_path) = output_paths(&video_path);
 
     match render_overlay_video(
         &video_path,
