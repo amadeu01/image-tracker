@@ -273,11 +273,11 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h3 id="cli-setup">Setup <a class="anchor" href="#cli-setup" aria-label="Link to section: Setup">#</a></h3>
 <p>Install the command from the repository root. Then make a folder for a copy of your video, here called <code>squat.mp4</code>:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>cargo install --path crates/tracker-app
-mkdir try
+mkdir -p try/out
 cp path/to/your-video.mp4 try/squat.mp4
 cd try</code></pre></div>
 <p>Every run first prints a version line and the path of its log file, and writes log messages. The output below leaves those out. A Seed is a frame number (counted from 0) and a pixel position <code>X,Y</code>, measured from the top left of the picture as displayed, after rotation. To find them for your own video, open it in the app and place the Seed. The Status card shows the position and the frame.</p>
-<p>The outputs below are from two real sets we filmed, <code>squat.mp4</code> and <code>squat-2.mp4</code>. Your numbers will be different: use the Seed and the Calibration points of your own video.</p>
+<p>The outputs below are from two real sets we filmed, <code>squat.mp4</code> and <code>squat-2.mp4</code>. Your numbers will be different: use the Seed and the Calibration of your own video. The app shows the scale, not the two points. For 297.8 px/m, write <code>--cal 0,0,0,297.8 --cal-length-m 1</code>.</p>
 <h3 id="cli-track">track <a class="anchor" href="#cli-track" aria-label="Link to section: track">#</a></h3>
 <p>Follow the bar, then write the data files and the overlay video.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track &lt;video&gt; --seed-frame N --seed X,Y --out &lt;dir&gt;
@@ -389,7 +389,7 @@ wrote out/compare.json</code></pre></div>
 <h3 id="cli-grade">grade <a class="anchor" href="#cli-grade" aria-label="Link to section: grade">#</a></h3>
 <p>Scores a point CSV against positions labelled by hand. This is the only check that does not trust the tracker.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade &lt;points.csv&gt; &lt;truth.csv&gt; [--plate-px N] [--tolerance-dia F]</code></pre></div>
-<p><code>--plate-px</code> is how wide the plate looks in pixels (default 134, right for both example videos). <code>--tolerance-dia</code> is how close counts as on the bar, as a fraction of the plate (default 0.1, or 45 mm on a 450 mm plate). After <code>track</code> on the calibrated example, with positions labelled by hand in <code>squat-labels.csv</code>:</p>
+<p><code>--plate-px</code> is how wide the plate looks in pixels (default 134, right for both example videos; for your own, measure the plate&rsquo;s width in pixels). <code>--tolerance-dia</code> is how close counts as on the bar, as a fraction of the plate (default 0.1, or 45 mm on a 450 mm plate). After <code>track</code> on the calibrated example, with positions labelled by hand in <code>squat-labels.csv</code>:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade out/squat/squat.csv squat-labels.csv</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>accuracy vs ground truth (squat-labels.csv)
   scored frames        10
@@ -403,7 +403,7 @@ wrote out/compare.json</code></pre></div>
   coasted while absent 0
   correctly absent     0</code></pre></div>
 <p>Only the labelled frames are scored: 10 here, not all 3453. On the other example (<code>squat-2.mp4</code>), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
-<p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>.</p>
+<p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>. Leave <code>x_px,y_px</code> empty for the last two.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
 <p>Samples 10 frames and lists the marker colours that appear least in the scene.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise &lt;video&gt; [--top-n N]</code></pre></div>
