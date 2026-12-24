@@ -10,7 +10,7 @@ struct World {
     start: Instant,
     now: Rc<Cell<Duration>>,
     /// Time a stream takes to open, then per frame.
-    seek: Duration,
+    seek: Rc<Cell<Duration>>,
     per_frame: Duration,
     /// Frames the video holds.
     length: u64,
@@ -59,7 +59,7 @@ impl World {
         Self {
             start: Instant::now(),
             now: Rc::default(),
-            seek: Duration::from_millis(80),
+            seek: Rc::new(Cell::new(Duration::from_millis(80))),
             per_frame: Duration::from_millis(per_frame_ms),
             length: 10_000,
             breaks_at: None,
@@ -78,7 +78,7 @@ impl World {
                 from,
                 to,
                 given: 0,
-                ready: world.now.get() + world.seek,
+                ready: world.now.get() + world.seek.get(),
             }
         })
     }
@@ -206,6 +206,17 @@ fn a_video_shorter_than_the_clip_loops_over_what_it_has() {
 }
 
 #[test]
+fn a_skip_past_the_end_of_the_video_does_not_stop_the_clip() {
+    let mut world = World::new(25);
+    world.length = 300;
+    let mut player = world.player(0, 599);
+    let shown = world.run(&mut player, TICK, Duration::from_secs(60));
+
+    let last = shown.last().expect("frames").0;
+    assert!(last > Duration::from_secs(55), "froze at {last:?}");
+}
+
+#[test]
 fn a_clip_that_breaks_off_is_an_error_not_a_shorter_loop() {
     let mut world = World::new(2);
     world.breaks_at = Some(70);
@@ -238,6 +249,39 @@ fn a_clip_that_gives_no_frame_is_an_error() {
 
     let tick = player.poll(world.start);
     assert_eq!(tick.error.as_deref(), Some("no frame was decoded"));
+}
+
+#[test]
+fn a_clip_shorter_than_it_takes_to_open_still_plays() {
+    let world = World::new(2);
+    world.seek.set(Duration::from_millis(1100));
+    let mut player = world.player(0, 29);
+    let shown = world.run(&mut player, TICK, Duration::from_secs(20));
+
+    // At least one whole pass for every two openings.
+    let passes = shown.iter().filter(|s| s.1 == 29).count();
+    assert!(passes >= 8, "{passes} passes, {} frames", shown.len());
+    let last = shown.last().expect("frames").0;
+    assert!(last > Duration::from_secs(17), "froze at {last:?}");
+    assert!(world.opened.borrow().len() <= 2 * passes + 3);
+}
+
+#[test]
+fn a_stream_that_is_slow_to_open_after_a_skip_is_waited_for() {
+    // Decoding at two thirds of the video's rate forces skips ahead, and
+    // every stream opened after the first takes much longer than it did.
+    let world = World::new(25);
+    let mut player = world.player(0, 599);
+    let mut shown = world.run(&mut player, TICK, Duration::from_secs(1));
+    world.seek.set(Duration::from_secs(3));
+    shown.extend(world.run(&mut player, TICK, Duration::from_secs(40)));
+
+    // One seek, and never the string of them that shows nothing.
+    let gap = shown.windows(2).map(|w| w[1].0 - w[0].0).max();
+    assert!(
+        gap < Some(Duration::from_secs(4)),
+        "stood still for {gap:?}"
+    );
 }
 
 /// 3 s at 30 fps with pictures arriving early and twelve dropped.

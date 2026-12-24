@@ -238,7 +238,7 @@ pub struct Player<S: FrameStream> {
     /// When the player was first asked, and how long after that a frame came:
     /// what a seek costs, in frames.
     asked: Option<Instant>,
-    seek_cost: u64,
+    seek_cost: Option<u64>,
 }
 
 impl<S: FrameStream> Player<S> {
@@ -259,7 +259,7 @@ impl<S: FrameStream> Player<S> {
             ahead: None,
             origin: None,
             asked: None,
-            seek_cost: 1,
+            seek_cost: None,
         }
     }
 
@@ -282,6 +282,12 @@ impl<S: FrameStream> Player<S> {
         let Some(origin) = self.origin else {
             return;
         };
+        if !self.current.ended && self.current.is_unheard() {
+            // Its time went by while it was opening. Another would take as
+            // long, so wait for this one and start the clock when it speaks.
+            self.origin = None;
+            return;
+        }
         let pass = self.time_of(self.last + 1);
         let elapsed = now.saturating_duration_since(origin);
         if elapsed < pass {
@@ -312,23 +318,36 @@ impl<S: FrameStream> Player<S> {
                     if self.origin.is_none() {
                         self.origin = now.checked_sub(self.time_of(index));
                         due = index;
-                        let waited = now.saturating_duration_since(asked).as_secs_f64();
-                        self.seek_cost = ((waited / self.frame_seconds) as u64).max(1);
+                        let frames = |d: Duration| (d.as_secs_f64() / self.frame_seconds) as u64;
+                        self.seek_cost
+                            .get_or_insert(frames(now.saturating_duration_since(asked)).max(1));
                     }
                 }
-                Next::Pending => break,
+                Next::Pending => {
+                    // A pass starts when its first frame is there.
+                    if self.current.next_index == self.first {
+                        self.origin = None;
+                    }
+                    break;
+                }
                 Next::End(Some(why)) => return Tick::failed(why),
                 Next::End(None) => {
                     self.current.ended = true;
                     if self.current.next_index == self.first {
                         return Tick::failed("no frame was decoded".to_string());
                     }
+                    if self.current.is_unheard() {
+                        // Sought past the end of the video: play from the
+                        // start again.
+                        let stream = (self.open)(self.first, self.last);
+                        self.current = Running::new(stream, self.first);
+                        self.origin = None;
+                        break;
+                    }
                     // The video is shorter than the span: loop over what
                     // there is.
-                    if self.current.next_index > self.current.opened_at {
-                        self.last = self.current.next_index - 1;
-                        self.ahead = None;
-                    }
+                    self.last = self.current.next_index - 1;
+                    self.ahead = None;
                 }
             }
         }
@@ -359,10 +378,14 @@ impl<S: FrameStream> Player<S> {
     fn skip_if_too_far_behind(&mut self, due: u64) {
         let allowed = (MAX_LAG_SECONDS / self.frame_seconds).ceil() as u64;
         let behind = due.saturating_sub(self.current.next_index);
-        if self.origin.is_none() || self.current.ended || behind < allowed {
+        // A stream not heard from yet is still opening: another would be too.
+        let waiting = self.current.ended || self.current.is_unheard();
+        if self.origin.is_none() || waiting || behind < allowed {
             return;
         }
-        let target = due.saturating_add(self.seek_cost).min(self.last);
+        let target = due
+            .saturating_add(self.seek_cost.unwrap_or(1))
+            .min(self.last);
         if target > self.current.next_index {
             self.current = Running::new((self.open)(target, self.last), target);
         }
@@ -380,6 +403,11 @@ impl<F> Tick<F> {
 }
 
 impl<S> Running<S> {
+    /// Whether no frame has come from it yet.
+    fn is_unheard(&self) -> bool {
+        self.next_index == self.opened_at
+    }
+
     fn new(stream: S, from: u64) -> Self {
         Self {
             stream,
