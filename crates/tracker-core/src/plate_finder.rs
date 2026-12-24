@@ -356,11 +356,9 @@ fn refine_in_crop(
     let pts = edge_points(&Gray::from_frame(frame, rect, 1));
     let (ox, oy) = (rect.x0 as f64, rect.y0 as f64);
     let (lx, ly) = (cx - ox, cy - oy);
-    let (mut fx, mut fy, mut fr) = refine_circle(&pts, lx, ly, r, band);
-    let drift = (fx - lx).hypot(fy - ly).max((fr - r).abs());
-    if drift.is_nan() || drift > max_shift {
-        (fx, fy, fr) = (lx, ly, r);
-    }
+    let fit = refine_circle(&pts, lx, ly, r, band);
+    let drift = (fit.0 - lx).hypot(fit.1 - ly);
+    let (fx, fy, fr) = if drift <= max_shift { fit } else { (lx, ly, r) };
     ((fx + ox, fy + oy, fr), rim_score(&pts, fx, fy, fr))
 }
 

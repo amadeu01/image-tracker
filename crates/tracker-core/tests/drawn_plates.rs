@@ -106,8 +106,7 @@ fn a_whole_plate_is_measured_to_a_tenth_of_a_pixel() {
                 let found = Picture::new(w).disc(circle, color).plate();
                 assert_is(&found, circle, 0.1);
                 assert!((found.score - WHOLE_RIM).abs() < 0.03, "{found:?}");
-                // Hubs are only a few pixels wide in the smallest picture.
-                assert!(w < 288.0 || found.sleeve_end.is_none(), "{found:?}");
+                assert_eq!(found.sleeve_end, None);
             }
         }
     }
@@ -308,15 +307,46 @@ fn a_plate_behind_someone_leaning_before_it_is_measured_as_well() {
 #[test]
 fn a_plate_without_a_hub_has_none() {
     for w in WIDTHS {
-        for size in [0.125, 0.135, 0.145, 0.16, 0.18, 0.21, 0.25, 0.29] {
-            for step in 0..6 {
-                let shift = 0.4 * f64::from(step);
+        for size in [0.126, 0.145, 0.18, 0.25] {
+            for step in 0..16 {
+                let shift = |k: i32| 0.77 * f64::from(k);
                 let (x, y, r) = scaled((0.45, 0.9, size), w);
-                let circle = (x + shift, y + 1.7 * shift, r);
+                let circle = (x + shift(step % 4), y + shift(step / 4), r);
                 let found = Picture::new(w).disc(circle, BLUE).plate();
                 assert_eq!(found.sleeve_end, None, "{circle:?}, {w} wide");
             }
         }
+    }
+}
+
+#[test]
+fn a_hole_to_grip_the_plate_by_is_no_hub() {
+    for w in WIDTHS {
+        let (x, y, r) = scaled((0.45, 0.9, 0.25), w);
+        for (dx, dy) in [(0.55, 0.0), (-0.55, 0.0), (0.0, 0.55), (0.0, -0.55)] {
+            let found = Picture::new(w)
+                .disc((x, y, r), BLUE)
+                .disc((x + dx * r, y + dy * r, 0.17 * r), WALL)
+                .plate();
+            assert_eq!(found.sleeve_end, None, "hole at ({dx}, {dy}), {w} wide");
+        }
+    }
+}
+
+#[test]
+fn the_sleeve_stays_on_a_hub_that_a_strap_nearly_hides() {
+    let w = 288.0;
+    let (x, y, r) = scaled((0.45, 0.9, 0.25), w);
+    let hub = 0.3 * r;
+    for (hx, above, below) in [(x, 0.28, 0.3), (x, 0.3, 0.28), (x + 0.1 * r, 0.28, 0.3)] {
+        let strap = (y - above * r, y + below * r);
+        let found = Picture::new(w)
+            .disc((x, y, r), BLUE)
+            .disc((hx, y, hub), STEEL)
+            .cover((-w, 3.0 * w), strap, STEEL)
+            .plate();
+        let sleeve = found.sleeve_end.expect("a hub");
+        assert!(off(sleeve, hx, y) <= hub, "{hub} px large: {sleeve:?}");
     }
 }
 
