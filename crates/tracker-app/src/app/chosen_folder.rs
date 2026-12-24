@@ -159,7 +159,7 @@ mod tests {
         assert!(!state.is_exporting());
         let told = card(state);
         assert_eq!(told.title, "This folder already has files with these names");
-        assert_eq!(told.text, theirs.join("\n"));
+        assert_eq!(told.files, theirs);
         assert_eq!(told.also[0].title, "The files were not saved");
     }
 }

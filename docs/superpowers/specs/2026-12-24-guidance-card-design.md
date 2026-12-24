@@ -54,7 +54,7 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | Bar lost | Check this | The bar is lost at 0:07.6 | The app can't see the plate any more. Everything before 0:07.6 is kept. Steps: click the end of the bar, tracking goes on from there; can't see the bar? let the app search on. | Search on; Finish here |
 | Tracking failed | Stopped | Tracking stopped at 0:07.6 | The video could not be read any further. | Track again |
 | Files being written | Working | Saving your files | Your results are ready below. | |
-| Chosen folder has files of the same names | Check this | This folder already has files with these names | The names, one on each line; after six "and 3 more" | Replace them; Choose another folder… |
+| Chosen folder has files of the same names | Check this | This folder already has files with these names | The names, one on each line; after six "and 3 more" | Keep them; Replace them |
 | Folder chosen while a job ran | Check this | Your folder was not used | The app was still busy when you chose it. | Choose another folder…; Leave it |
 | Data files or overlay can't be written | Stopped | The files were not saved | You don't have permission to write in this folder (or: The disk is full; or: Something went wrong while writing). Your results are still here. | Choose another folder…; Try again |
 | Rep clips can't be written | Stopped | The rep clips were not saved | The same reasons. | Choose another folder…; Try again |
@@ -97,7 +97,9 @@ What is listed under a card stays listed when another card comes first.
   could not be saved.
 - Before that the app looks for files with those names in the folder. It asks
   before it replaces any that it did not write for this video since the video
-  was opened. Files next to the video are written without asking.
+  was opened. "Keep them" does not use the folder. The question ends too when
+  files are saved, with a new run and with another video. Files next to the
+  video are written without asking.
 - A folder that is chosen while a job runs is not used.
 - The data files with the overlay, and the rep clips, fail apart from each
   other. A failure is said until those files are written.

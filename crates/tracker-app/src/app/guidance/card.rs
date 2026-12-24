@@ -81,6 +81,7 @@ fn body(
     if !card.text.is_empty() {
         wrapped(ui, RichText::new(&card.text).size(13.5));
     }
+    files(ui, &card.files);
     if let Some(progress) = card.progress {
         ui.add(egui::ProgressBar::new(progress).desired_height(8.0));
     }
@@ -134,8 +135,15 @@ fn also(ui: &mut egui::Ui, check: &Check, why_it_waits: WhyItWaits) -> Option<Gu
             }
         }
     });
+    files(ui, &check.files);
     technical_message(ui, &check.title, check.technical.as_deref());
     pressed
+}
+
+fn files(ui: &mut egui::Ui, names: &[String]) {
+    if !names.is_empty() {
+        ui.add(egui::Label::new(RichText::new(names.join("\n")).size(13.5)).wrap());
+    }
 }
 
 /// Returns whether it was pressed.

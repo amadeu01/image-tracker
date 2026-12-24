@@ -80,7 +80,7 @@ pub enum GuidanceAction {
     ChooseFolder,
     /// Use the chosen folder although it has files of the same names.
     ReplaceFiles,
-    /// Leave the files where they are.
+    /// Do not use the chosen folder.
     LeaveFolder,
     /// Write every file again.
     SaveAgain,
@@ -121,6 +121,8 @@ impl GuidanceAction {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
     pub title: String,
+    /// The files it is about.
+    pub files: Vec<String>,
     pub button: Option<(String, GuidanceAction)>,
     pub technical: Option<String>,
 }
@@ -139,6 +141,8 @@ pub struct Guidance {
     pub kind: Kind,
     pub title: String,
     pub text: String,
+    /// The files it is about, each on a line of its own.
+    pub files: Vec<String>,
     /// What to do, one after the other.
     pub steps: Vec<String>,
     /// The main one first.
@@ -160,6 +164,7 @@ impl Guidance {
             kind,
             title: title.into(),
             text: text.into(),
+            files: Vec::new(),
             steps: Vec::new(),
             buttons: Vec::new(),
             technical: None,
@@ -184,6 +189,7 @@ impl Guidance {
     fn into_checks(self) -> Vec<Check> {
         let first = Check {
             title: self.title,
+            files: self.files,
             button: self.buttons.into_iter().next(),
             technical: self.technical,
         };

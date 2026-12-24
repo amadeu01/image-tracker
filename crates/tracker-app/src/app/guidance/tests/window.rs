@@ -476,6 +476,38 @@ fn the_buttons_about_missing_reps() {
 }
 
 #[test]
+fn the_files_in_a_chosen_folder_are_named_and_can_be_kept() {
+    let not_saved = || {
+        let mut app = squats();
+        fail_to_save(&mut app, ExportKind::Auto, &[SaveProblem::DiskFull]);
+        app
+    };
+    let asked = || {
+        let mut app = not_saved();
+        let folder = PathBuf::from("/nonexistent-tracker-test/y");
+        let names = ["x.csv", "x.json"].map(String::from);
+        state(&mut app).choose_export_folder(folder, names.to_vec());
+        app
+    };
+    let mut under_another = asked();
+    under_another.failed_picture = Some((0, "broken".to_string()));
+    for app in [asked(), under_another] {
+        let shown = Window::on(app, USUAL).settle();
+        assert!(
+            panel(&shown).contains(&"x.csv\nx.json"),
+            "{:?}",
+            panel(&shown)
+        );
+    }
+
+    let before = guidance(&not_saved());
+    let mut app = click(asked(), "Keep them");
+    assert_eq!(guidance(&app), before);
+    assert_eq!(state(&mut app).export_folder(), None);
+    assert!(!state(&mut app).is_exporting(), "nothing is written");
+}
+
+#[test]
 fn show_the_files_shows_the_one_written_last_where_the_files_go_now() {
     thread_local!(static SHOWN: std::cell::RefCell<Vec<PathBuf>> = Default::default());
     let show = |mut app: TrackerApp| {

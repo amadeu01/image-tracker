@@ -75,18 +75,19 @@ pub(super) fn unused_folder(state: &AppState) -> Option<Guidance> {
         .button("Leave it", GuidanceAction::LeaveFolder),
         UnusedFolder::HasFiles { folder, names } => {
             let (first, more) = names.split_at(names.len().min(NAMES_LISTED));
-            let mut listed = first.join("\n");
-            if !more.is_empty() {
-                listed += &format!("\nand {} more", more.len());
-            }
-            Guidance::new(
+            let mut card = Guidance::new(
                 Kind::CheckThis,
                 "This folder already has files with these names",
-                listed,
+                "",
             )
+            .button("Keep them", GuidanceAction::LeaveFolder)
             .button("Replace them", GuidanceAction::ReplaceFiles)
-            .button("Choose another folder…", GuidanceAction::ChooseFolder)
-            .technical(format!("{}\n{}", folder.display(), names.join("\n")))
+            .technical(format!("{}\n{}", folder.display(), names.join("\n")));
+            card.files = first.to_vec();
+            if !more.is_empty() {
+                card.files.push(format!("and {} more", more.len()));
+            }
+            card
         }
     })
 }

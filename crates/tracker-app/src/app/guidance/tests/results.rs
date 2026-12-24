@@ -147,18 +147,36 @@ fn a_chosen_folder_with_files_of_the_same_names() {
         &app,
         Kind::CheckThis,
         "This folder already has files with these names",
-        "x.csv\nx.json\nx.overlay.mp4",
-        &["Replace them", "Choose another folder…"],
+        "",
+        &["Keep them", "Replace them"],
     );
+    assert_eq!(card.files, names);
+    assert!(card.buttons[0].1.is_the_way_on(card.kind));
     let raw = card.technical.as_deref();
     assert_eq!(raw, Some("/v/Exports\nx.csv\nx.json\nx.overlay.mp4"));
     assert_eq!(card.also[0].title, "The files were not saved");
+
+    // Under another card it has the button that destroys nothing.
+    app.failed_picture = Some((state(&mut app).current_frame(), "broken".to_string()));
+    let card = guidance(&app);
+    assert_eq!(
+        card.also[0].title,
+        "This folder already has files with these names"
+    );
+    assert_eq!(card.also[0].files, names);
+    let (label, action) = card.also[0].button.as_ref().unwrap();
+    assert_eq!(
+        (&**label, *action),
+        ("Keep them", GuidanceAction::LeaveFolder)
+    );
+    app.failed_picture = None;
 
     // A long list does not push the buttons out of sight.
     let clips: Vec<_> = (1..=9).map(|n| format!("x.rep{n:02}.mp4")).collect();
     state(&mut app).choose_export_folder(folder, clips.clone());
     let card = guidance(&app);
-    assert_eq!(card.text, format!("{}\nand 3 more", clips[..6].join("\n")));
+    assert_eq!(card.files[..6], clips[..6]);
+    assert_eq!(card.files[6..], ["and 3 more"]);
     let raw = card.technical.unwrap();
     assert_eq!(raw, format!("/v/Exports\n{}", clips.join("\n")));
 }

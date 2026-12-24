@@ -95,7 +95,7 @@ impl AppState {
         self.unused_folder.as_ref()
     }
 
-    /// The person leaves the files where they are.
+    /// The person does without the folder chosen last.
     pub fn leave_folder(&mut self) {
         self.unused_folder = None;
     }
@@ -194,6 +194,10 @@ impl AppState {
             self.job = Job::Idle;
             if errors == 0 {
                 self.push_event(EventLevel::Info, "exports written".to_string());
+                // The files have their place, so the folder is not needed.
+                if matches!(self.unused_folder, Some(UnusedFolder::HasFiles { .. })) {
+                    self.unused_folder = None;
+                }
             } else {
                 self.push_event(
                     EventLevel::Warn,
@@ -519,6 +523,29 @@ mod tests {
         state.choose_export_folder(dir.path().to_path_buf(), taken);
         state.retrack();
         assert_eq!(state.unused_folder(), None);
+    }
+
+    #[test]
+    fn a_save_that_succeeds_ends_the_question_about_the_folder() {
+        let dir = TempDir::new("answered");
+        let (mut state, csv) = blocked_by(dir.path(), "lift.csv");
+        let ask = |state: &mut AppState| {
+            let taken = vec!["lift.json".to_string()];
+            state.choose_export_folder(dir.path().join("theirs"), taken);
+            assert!(state.unused_folder().is_some());
+        };
+        ask(&mut state);
+        export(&mut state);
+        assert!(state.unused_folder().is_some(), "that one failed");
+        std::fs::remove_dir(&csv).expect("remove");
+        state.save_again();
+        finish(&mut state);
+        assert!(card(&mut state).title.starts_with("1 rep in"));
+
+        ask(&mut state);
+        cut_rep_clips(&mut state);
+        assert!(card(&mut state).title.starts_with("1 rep in"));
+        assert_eq!(state.export_folder(), None);
     }
 
     #[test]
