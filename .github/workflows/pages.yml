@@ -39,6 +39,7 @@ jobs:
           rm -rf _site
           cp -RL site _site
           test -f _site/index.html
+          test -f _site/guide.html
           test -f _site/styles.css
           test -f _site/app.js
           test -s _site/assets/image-tracker.png
