@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 
 use super::state::AppState;
-use super::{palette, proposal_marker, TrackerApp};
+use super::{bottom_bar, palette, proposal_marker, TrackerApp};
 use crate::ffprobe::VideoMetadata;
 use crate::prepass_job::{PrepassHandle, PrepassMessage};
 
@@ -33,6 +33,7 @@ pub(super) struct Shown {
     /// How many buttons stand out as the way on.
     pub(super) main_buttons: usize,
     pub(super) side_panel: egui::Rect,
+    pub(super) timeline: egui::Rect,
     /// What was put on the clipboard.
     pub(super) copied: String,
 }
@@ -117,6 +118,10 @@ impl Window {
             side_panel: egui::panel::PanelState::load(&self.ctx, "side_panel".into())
                 .expect("drawn")
                 .rect,
+            timeline: self
+                .ctx
+                .read_response(egui::Id::new(bottom_bar::TIMELINE))
+                .map_or(egui::Rect::NOTHING, |r| r.rect),
             copied: out.platform_output.copied_text,
         };
         for s in &out.shapes {

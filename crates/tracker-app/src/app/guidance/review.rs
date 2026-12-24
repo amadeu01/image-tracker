@@ -105,16 +105,21 @@ fn lost_and_found(state: &AppState) -> Option<Guidance> {
     if times == 0 {
         return None;
     }
+    let marked = state.lost_moments().len() as u64;
+    let times = times.max(marked);
     let unit = if times == 1 { "moment" } else { "moments" };
     let text = if state.gave_up() {
         "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?"
     } else {
         "The bar was lost there and found again. Is the line still on your bar?"
     };
-    Some(
-        Guidance::new(Kind::CheckThis, format!("Look at {times} {unit}"), text)
-            .button("Go to the first one", GuidanceAction::FirstLostMoment),
-    )
+    let card = Guidance::new(Kind::CheckThis, format!("Look at {times} {unit}"), text);
+    // A bar clicked on the very picture that lost it leaves no gap to go to.
+    Some(if marked == 0 {
+        card
+    } else {
+        card.button("Go to the first one", GuidanceAction::FirstLostMoment)
+    })
 }
 
 fn no_scale(state: &AppState) -> Option<Guidance> {

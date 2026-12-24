@@ -7,6 +7,7 @@ use eframe::egui;
 use super::tab_focus::greyable;
 
 use super::icons::{self, Icon};
+use super::lost_marks::{self, LostMarks};
 use super::palette::{self, StatusKind};
 use super::state::{format_clip_time, AppState};
 use super::theme;
@@ -93,6 +94,8 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
         });
 }
 
+/// The name of the timeline's widget.
+pub(super) const TIMELINE: &str = "timeline";
 /// Height of the rep-segment strip, matching the design mock's 34px track.
 const SEGMENT_BAR_HEIGHT: f32 = 34.0;
 /// Vertical inset of segment blocks inside the strip (mock: top/bottom 6px).
@@ -129,11 +132,14 @@ fn segment_at(bounds: &[(u64, u64)], total_frames: u64, frac: f32) -> Option<usi
     reason = "longer than the limit when the rule arrived; split in a later change"
 )]
 pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
-    egui::TopBottomPanel::bottom("scrub_bar").show(ctx, |ui| {
+    let panel = egui::TopBottomPanel::bottom("scrub_bar");
+    // Tall enough for both rows on the very first frame.
+    let panel = panel.default_height(2.0 * SEGMENT_BAR_HEIGHT + 8.0);
+    panel.show(ctx, |ui| {
         let Some(state) = state else {
             return;
         };
-        show_rep_segments(ui, state);
+        show_timeline(ui, state);
         let can_scrub = state.can_scrub();
         let has_reps = state.results().is_some_and(|r| !r.reps.is_empty());
         let max = state.metadata().frame_count.unwrap_or(1).saturating_sub(1);
@@ -246,36 +252,72 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
     });
 }
 
-/// The rep-segment strip above the frame slider (task 13.2): one clickable
-/// block per rep positioned by start/end frame, selected rep highlighted,
-/// 2px playhead, and in/out markers while a rep clip is active (13.3 arms
-/// that). Only rendered once results with reps exist — before that the
-/// slider row alone is the whole scrub bar, unchanged. Clicking a segment
-/// selects that rep and jumps to its start; clicking the empty track is a
-/// coarse seek (the design notes' deviation: the slider below stays for
+/// The timeline above the frame slider (task 13.2): one clickable block per
+/// rep positioned by start/end frame once there are results, a mark wherever
+/// the bar was lost, a 2px playhead, and in/out markers while a rep clip is
+/// active. It is there from the start, so that neither a loss nor results
+/// move the picture above it. Clicking a segment selects that rep and jumps
+/// to its start; clicking a mark goes to that frame; clicking the empty track
+/// is a coarse seek (the design notes' deviation: the slider below stays for
 /// fine scrub).
-fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
-    let bounds: Vec<(u64, u64)> = match state.results() {
-        Some(results) if !results.reps.is_empty() => (0..results.reps.len())
-            .filter_map(|i| results.rep_frame_bounds(i))
-            .collect(),
-        _ => return,
-    };
-    if bounds.is_empty() {
-        return;
-    }
+fn show_timeline(ui: &mut egui::Ui, state: &mut AppState) {
     let total = state.metadata().frame_count.unwrap_or(1).saturating_sub(1);
     if total == 0 {
         return;
     }
-    let dark_mode = ui.visuals().dark_mode;
-    let chrome = palette::chrome_palette(dark_mode);
-
+    let bounds: Vec<(u64, u64)> = state.results().map_or_else(Vec::new, |results| {
+        (0..results.reps.len())
+            .filter_map(|i| results.rep_frame_bounds(i))
+            .collect()
+    });
     let desired = egui::vec2(ui.available_width(), SEGMENT_BAR_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let (_, rect) = ui.allocate_space(desired);
+    let response = ui.interact(rect, egui::Id::new(TIMELINE), egui::Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let frac_x = |frac: f32| rect.left() + frac * rect.width();
+    let lost = LostMarks::new(state, |frame| {
+        frac_x(segment_fraction(frame, frame, total).0)
+    });
+    paint_timeline(ui, state, rect, &bounds, total);
+    lost.paint(&ui.painter_at(rect), rect, ui.visuals().dark_mode);
+
+    // Tooltip ("Rep N") + click handling, hit-tested through the pure
+    // helpers so the logic stays unit-testable.
+    let pointer_frac = |pos: egui::Pos2| ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+    if let Some(hover) = response.hover_pos() {
+        if let Some(frame) = lost.at(hover.x) {
+            let told = lost_marks::tooltip(state, frame);
+            response.clone().on_hover_text(told);
+        } else if let Some(i) = segment_at(&bounds, total, pointer_frac(hover)) {
+            response.clone().on_hover_text(format!("Rep {}", i + 1));
+        }
+    }
+    if response.clicked() && state.can_scrub() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            let frac = pointer_frac(pos);
+            if let Some(frame) = lost.at(pos.x) {
+                state.scrub_frame(frame as i64);
+            } else if let Some(i) = segment_at(&bounds, total, frac) {
+                state.select_rep(i);
+            } else {
+                // Empty track: coarse seek to the clicked frame (disarms any active clip).
+                state.scrub_frame((frac as f64 * total as f64).round() as i64);
+            }
+        }
+    }
+}
+
+/// The track, the reps on it, the playhead and the ends of a playing clip.
+fn paint_timeline(
+    ui: &egui::Ui,
+    state: &AppState,
+    rect: egui::Rect,
+    bounds: &[(u64, u64)],
+    total: u64,
+) {
+    let chrome = palette::chrome_palette(ui.visuals().dark_mode);
     let painter = ui.painter_at(rect);
     painter.rect(
         rect,
@@ -306,54 +348,20 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
         painter.rect(seg_rect, 3.0, fill, egui::Stroke::new(1.0f32, border));
     }
 
-    // Playhead: 2px vline at the current frame.
-    let playhead_x = frac_x((state.current_frame() as f64 / total as f64).clamp(0.0, 1.0) as f32);
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(playhead_x - 1.0, rect.top()),
-            egui::pos2(playhead_x + 1.0, rect.bottom()),
-        ),
-        0.0,
-        ui.visuals().strong_text_color(),
-    );
-
-    // In/out markers: 2px accent vlines while a rep clip is active (13.3
-    // sets `rep_clip`; nothing arms it yet, but the drawing seam is 13.2's).
+    // 2px lines over the whole height.
+    let line = |frac: f32, color| {
+        let x = frac_x(frac);
+        painter.vline(x, rect.y_range(), egui::Stroke::new(2.0f32, color));
+    };
+    let playhead = segment_fraction(state.current_frame(), state.current_frame(), total).0;
+    line(playhead, ui.visuals().strong_text_color());
     if let Some(clip_bounds) = state
         .rep_clip()
         .and_then(|i| state.results()?.rep_frame_bounds(i))
     {
         let (left, width) = segment_fraction(clip_bounds.0, clip_bounds.1, total);
-        for frac in [left, left + width] {
-            let x = frac_x(frac);
-            painter.rect_filled(
-                egui::Rect::from_min_max(
-                    egui::pos2(x - 1.0, rect.top()),
-                    egui::pos2(x + 1.0, rect.bottom()),
-                ),
-                0.0,
-                chrome.accent,
-            );
-        }
-    }
-
-    // Tooltip ("Rep N") + click handling, hit-tested through the pure
-    // helpers so the logic stays unit-testable.
-    let pointer_frac = |pos: egui::Pos2| ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-    if let Some(hover) = response.hover_pos() {
-        if let Some(i) = segment_at(&bounds, total, pointer_frac(hover)) {
-            response.clone().on_hover_text(format!("Rep {}", i + 1));
-        }
-    }
-    if response.clicked() && state.can_scrub() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let frac = pointer_frac(pos);
-            match segment_at(&bounds, total, frac) {
-                Some(i) => state.select_rep(i),
-                // Empty track: coarse seek to the clicked frame (disarms any active clip).
-                None => state.scrub_frame((frac as f64 * total as f64).round() as i64),
-            }
-        }
+        line(left, chrome.accent);
+        line(left + width, chrome.accent);
     }
 }
 

@@ -472,3 +472,39 @@ fn the_first_button_can_be_pressed_in_every_state() {
         }
     }
 }
+
+#[test]
+fn the_timeline_marks_every_loss_and_a_click_on_a_mark_goes_there() {
+    let marks = |shown: &Shown| {
+        let labels = shown.texts.iter().filter(|(t, _)| t == "Bar lost");
+        labels.map(|(_, r)| *r).collect::<Vec<_>>()
+    };
+    let mut app = with_bar(3);
+    let before = Window::on(with_bar(3), USUAL).settle();
+    assert!(marks(&before).is_empty());
+    let _run = lose_the_bar(&mut app, 230);
+    let mut window = Window::on(app, USUAL);
+    let lost = window.settle();
+    assert_eq!(marks(&lost).len(), 1);
+    assert_eq!(lost.picture, before.picture);
+
+    let lost_at = |frames: &[u64]| {
+        let mut app = squats();
+        finish_run(state(&mut app), with_gaps(&two_rep_bar_path(), frames));
+        assert_eq!(guidance(&app).title, "Look at 2 moments");
+        Window::on(app, USUAL)
+    };
+    // No label hides the line of another loss.
+    assert_eq!(marks(&lost_at(&[5, 8]).settle()).len(), 1);
+    let mut window = lost_at(&[5, 40]);
+    let shown = window.settle();
+    let [_, label] = marks(&shown)[..] else {
+        panic!("{:?}", marks(&shown))
+    };
+    for frame in [40, 5] {
+        let strip = shown.timeline;
+        let x = strip.left() + frame as f32 / 299.0 * strip.width();
+        window.click(egui::pos2(x + 2.0, label.center().y));
+        assert_eq!(state(&mut window.app).current_frame(), frame);
+    }
+}

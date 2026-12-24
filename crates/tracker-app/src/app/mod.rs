@@ -14,6 +14,7 @@ mod icons;
 mod late_proposal_tests;
 mod lift_control;
 mod live_panel;
+mod lost_marks;
 mod opening;
 mod palette;
 mod playback;
