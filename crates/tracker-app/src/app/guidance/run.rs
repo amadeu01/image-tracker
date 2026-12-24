@@ -68,7 +68,9 @@ fn under_way(state: &AppState) -> Guidance {
     .button("Pause", GuidanceAction::Pause)
     .button("Finish here", GuidanceAction::Finish);
     if let Phase::TrackingPath { frame, total } = state.phase() {
-        card.progress = (total > 0).then(|| (frame as f32 / total as f32).min(1.0));
+        if total > 0 {
+            card.progress = Some((frame as f32 / total as f32).min(1.0));
+        }
     }
     card
 }
