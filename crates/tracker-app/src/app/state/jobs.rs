@@ -514,7 +514,7 @@ impl AppState {
         self.export_errors.clear();
         self.data_basis = self.file_basis(results.lift);
         self.overlay_basis = self.data_basis;
-        self.clips_basis = None;
+        self.clips_of_earlier_run |= self.clips_basis.take().is_some();
         self.data_files_unsettled = false;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {

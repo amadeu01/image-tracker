@@ -51,6 +51,8 @@ struct Driver {
     /// What the last frame painted.
     texts: Vec<(String, egui::Rect)>,
     picture: Option<egui::Rect>,
+    /// Where `aim` pointed.
+    aimed: Option<egui::Pos2>,
     /// Screenshot asked for and not yet saved.
     shot: Option<String>,
     failure: Option<String>,
@@ -224,6 +226,18 @@ impl Driver {
                 }
                 _ => false,
             },
+            Command::Aim(x, y) => match self.on_picture(*x, *y) {
+                Some(pos) if self.picture_is_current() => {
+                    self.aimed = Some(pos);
+                    true
+                }
+                _ => false,
+            },
+            Command::Fire => {
+                let pos = self.aimed.ok_or("nothing was aimed at")?;
+                self.click(pos);
+                true
+            }
             Command::Frame(frame) => self.type_frame(*frame)?,
             Command::Key(key) => {
                 for pressed in [true, false] {
@@ -510,6 +524,7 @@ fn main() -> ExitCode {
         queued: Vec::new(),
         texts: Vec::new(),
         picture: None,
+        aimed: None,
         shot: None,
         failure: None,
         video_dir,

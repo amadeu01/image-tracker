@@ -396,6 +396,7 @@ impl AppState {
         });
         self.export_errors.clear();
         self.clips_basis = Some(self.file_basis(lift));
+        self.clips_of_earlier_run = false;
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
         self.push_event(
             EventLevel::Info,

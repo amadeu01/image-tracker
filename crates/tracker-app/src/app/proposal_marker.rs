@@ -5,7 +5,7 @@ use eframe::egui;
 
 use super::video_panel::{draw_crosshair, image_px_to_screen};
 
-const RING: egui::Color32 = egui::Color32::from_rgb(255, 200, 40);
+pub(super) const RING: egui::Color32 = egui::Color32::from_rgb(255, 200, 40);
 
 /// Draws the proposed-bar marker: a ring of `radius_px` image pixels (half the
 /// proposed plate diameter) around `center_px`, a crosshair at the centre and
@@ -55,6 +55,22 @@ pub(super) fn draw_proposal_marker(
 pub(super) const LABEL_GAP: f32 = 8.0;
 /// Padding the label background adds around the text, in points.
 pub(super) const LABEL_PAD: f32 = 3.0;
+
+/// Whether all of the ring that lies on the picture is inside `canvas`.
+pub(super) fn ring_in_view(
+    canvas: egui::Rect,
+    image_rect: egui::Rect,
+    image_native_size: egui::Vec2,
+    center_px: tracker_core::Point,
+    radius_px: f64,
+) -> bool {
+    let Some(center) = image_px_to_screen(image_rect, image_native_size, center_px) else {
+        return false;
+    };
+    let radius = radius_px as f32 * image_rect.width() / image_native_size.x;
+    let ring = egui::Rect::from_center_size(center, egui::Vec2::splat(2.0 * radius));
+    canvas.expand(0.5).contains_rect(ring.intersect(image_rect))
+}
 
 /// Left-center anchor for the proposal label: right of the ring when it fits
 /// inside `panel_rect`, else left of it, else above or below, so that it never

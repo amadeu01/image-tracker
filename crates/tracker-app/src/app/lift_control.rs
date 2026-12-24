@@ -22,8 +22,8 @@ pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState) {
                 lift_question(state.lift_hint()),
             );
         }
-        let weak = ui.visuals().weak_text_color();
-        bench_note(ui, state, weak);
+        let warn = palette::status_color(ui.visuals().dark_mode, StatusKind::Warn);
+        bench_note(ui, state, warn);
     });
 }
 

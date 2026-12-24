@@ -133,6 +133,12 @@ impl AppState {
         self.changed_since(self.clips_basis?)
     }
 
+    /// Whether rep clips cut from an earlier run are left beside the results
+    /// of this one.
+    pub fn rep_clips_are_of_an_earlier_run(&self) -> bool {
+        self.clips_of_earlier_run && self.results.is_some()
+    }
+
     /// Writes `.run.json` alone, at once: who chose the lift can change while
     /// the lift, and with it every other file, stays the same.
     pub(super) fn update_run_file(&mut self) {

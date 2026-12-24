@@ -79,9 +79,12 @@ While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
 tracker loses the bar (the reseed prompt) a click is accepted as before.
 
-Status: implemented and unit-tested, but the on-screen details (ring position
-and size, label legibility, banner layout) have not been checked by eye yet;
-step 9 of the manual test script below is the check to do.
+Confirm is offered only while the proposed bar is in view; after scrubbing,
+zooming or panning away, **Show the bar** brings it back.
+
+Status: implemented and unit-tested. The ring, the label and the banner have
+been looked at on eight clips; step 9 of the manual test script below is the
+check for a new one.
 
 ### Headless CLI (`track` subcommand)
 

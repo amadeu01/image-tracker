@@ -32,6 +32,10 @@ pub enum Command {
     /// Click the picture at these video pixel coordinates, once it shows
     /// the current frame.
     Video(f32, f32),
+    /// Remember where on the window these video pixel coordinates are now.
+    Aim(f32, f32),
+    /// Click where `aim` pointed, wherever the picture is by now.
+    Fire,
     /// Type a frame number into the scrub bar's frame box.
     Frame(u64),
     /// Press and release a key, by egui's name for it (`Space`, `S`).
@@ -124,13 +128,9 @@ fn command(source: &str) -> Result<Command, String> {
         "advances" => advances(&text()?)
             .ok_or_else(|| format!("`advances` needs COUNT FIRST..LAST, not {argument:?}")),
         "click" => Ok(Command::Click(text()?)),
-        "video" => {
-            let point = text()?;
-            let (x, y) = point
-                .split_once(',')
-                .ok_or_else(|| format!("`video` needs X,Y, not {point:?}"))?;
-            Ok(Command::Video(number(x)?, number(y)?))
-        }
+        "video" => point(&text()?, name).map(|(x, y)| Command::Video(x, y)),
+        "aim" => point(&text()?, name).map(|(x, y)| Command::Aim(x, y)),
+        "fire" => alone(Command::Fire),
         "frame" => text()?
             .parse()
             .map(Command::Frame)
@@ -144,6 +144,15 @@ fn command(source: &str) -> Result<Command, String> {
         "texts" => alone(Command::Texts),
         _ => Err(format!("unknown command `{name}`")),
     }
+}
+
+/// `X,Y`
+fn point(argument: &str, name: &str) -> Result<(f32, f32), String> {
+    let number = |v: &str| v.trim().parse::<f32>().ok().filter(|n| *n >= 0.0);
+    argument
+        .split_once(',')
+        .and_then(|(x, y)| Some((number(x)?, number(y)?)))
+        .ok_or_else(|| format!("`{name}` needs X,Y, not {argument:?}"))
 }
 
 /// `COUNT FIRST..LAST`
@@ -191,6 +200,7 @@ mod tests {
             ("clik Track", "unknown command"),
             ("wait soon", "not a number"),
             ("video 12", "needs X,Y"),
+            ("aim 1,b", "needs X,Y"),
             ("frame -1", "needs a frame number"),
             ("click", "needs an argument"),
             ("close now", "takes no argument"),

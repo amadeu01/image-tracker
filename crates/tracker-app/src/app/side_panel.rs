@@ -524,7 +524,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add_space(6.0);
                 let warn_color = palette::status_color(dark_mode, StatusKind::Warn);
                 egui::Frame::none()
-                    .fill(warn_color.linear_multiply(0.12))
+                    .fill(palette::warn_tint(dark_mode))
                     .stroke(egui::Stroke::new(1.0f32, warn_color))
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
@@ -533,7 +533,8 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 egui::RichText::new("Calibration not set — values shown in px/s.")
-                                    .small(),
+                                    .small()
+                                    .color(warn_color),
                             );
                             if ui
                                 .link(egui::RichText::new("Calibrate for m/s").small().strong())

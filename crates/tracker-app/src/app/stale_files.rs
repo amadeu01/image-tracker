@@ -8,6 +8,9 @@ use super::state::{AppState, Changed};
 use super::tab_focus::greyable;
 use super::toolbar::say_why_it_waits;
 
+const EARLIER_RUN_CLIPS: &str =
+    "The rep clips are from the earlier run. Export all rep clips again to update them.";
+
 fn overlay_note(changed: Changed) -> &'static str {
     match changed {
         Changed::Calibration => {
@@ -68,7 +71,9 @@ pub(super) fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(changed) = state.overlay_change() {
         ui.colored_label(color, overlay_note(changed));
     }
-    if let Some(changed) = state.rep_clips_change() {
+    if state.rep_clips_are_of_an_earlier_run() {
+        ui.colored_label(color, EARLIER_RUN_CLIPS);
+    } else if let Some(changed) = state.rep_clips_change() {
         ui.colored_label(color, clips_note(changed));
     }
 }

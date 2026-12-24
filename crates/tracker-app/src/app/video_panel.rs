@@ -75,6 +75,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             });
             let tex_size = texture.size_vec2();
             let canvas_rect = ui.available_rect_before_wrap();
+            app.canvas = Some(canvas_rect);
+            let view_before = (app.viewport.zoom, app.viewport.pan);
             let response = ui.allocate_rect(canvas_rect, egui::Sense::click_and_drag());
 
             // Dark letterbox stage framing the video (U1.3).
@@ -160,6 +162,12 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                     egui::CursorIcon::Default
                 };
                 ctx.set_cursor_icon(cursor);
+            }
+
+            if (app.viewport.zoom, app.viewport.pan) != view_before {
+                if let Some(state) = &mut app.state {
+                    state.note_acted();
+                }
             }
 
             let image_rect = app.viewport.image_rect(canvas_rect, tex_size);
