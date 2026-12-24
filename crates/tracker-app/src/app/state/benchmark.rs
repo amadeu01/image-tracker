@@ -14,9 +14,12 @@ impl AppState {
 
     /// Applies the benchmarked winner's filter chain + tracker kind to
     /// `self.settings` ("Apply winner" button, task 11.4). No-op without a
-    /// winner. A strategy is always exactly one filter (or none), so at most
+    /// winner, or while a job is running. A strategy is always exactly one filter (or none), so at most
     /// one of `gaussian_enabled`/`median_enabled` is ever set true here.
     pub fn apply_benchmark_winner(&mut self) {
+        if !self.is_idle() {
+            return;
+        }
         let Some(winner) = self.benchmark_winner() else {
             return;
         };
@@ -61,7 +64,7 @@ pub fn no_winner_reason(rows: &[BenchmarkRow]) -> &'static str {
 mod tests {
     use eframe::egui;
 
-    use super::super::test_support::{paint, state_in_review};
+    use super::super::test_support::{paint, state_in_review, state_with_active_run};
     use super::super::{AppState, Job};
     use crate::compare::{
         BenchmarkHandle, BenchmarkMessage, BenchmarkRow, FilterKind, Strategy, StrategyMetrics,
@@ -216,6 +219,24 @@ mod tests {
             "{texts:?}"
         );
         assert!(!texts.iter().any(|t| t == "Apply winner"), "{texts:?}");
+    }
+
+    #[test]
+    fn apply_winner_waits_for_a_running_job() {
+        let mut state = state_with_active_run();
+        state.benchmark_rows = Some(vec![row(TrackerSelection::Template, 80.0, false)]);
+        let before = state.settings().clone();
+
+        state.apply_benchmark_winner();
+        assert_eq!(state.settings(), &before);
+
+        let texts = hovering(&mut state, "Apply winner");
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == "available when the tracking run finishes"),
+            "{texts:?}"
+        );
     }
 
     #[test]

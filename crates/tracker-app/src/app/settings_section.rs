@@ -426,12 +426,13 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
             "No strategy to recommend: {}.",
             super::state::no_winner_reason(&rows)
         ));
-    } else if ui
-        .button("Apply winner")
-        .on_hover_text(education::TIP_APPLY_WINNER)
-        .clicked()
-    {
-        state.apply_benchmark_winner();
+    } else {
+        let button = ui
+            .add_enabled(state.is_idle(), egui::Button::new("Apply winner"))
+            .on_hover_text(education::TIP_APPLY_WINNER);
+        if super::toolbar::say_why_it_waits(button, state).clicked() {
+            state.apply_benchmark_winner();
+        }
     }
 }
 
