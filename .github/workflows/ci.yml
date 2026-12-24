@@ -1,7 +1,10 @@
 name: CI
 
+# Pushes run on main only: a second, skipped result under the same job name on
+# a pull request's commit could stand in for the real one.
 on:
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -86,8 +89,7 @@ jobs:
       - name: cargo build --release
         run: cargo build --workspace --release
 
-      # The smoke job below does not run on pushes to other branches, so its
-      # accuracy gate is tested here, on every push and pull request.
+      # The gate of the smoke job below, tested without tracking anything.
       - name: Test the smoke accuracy gate
         run: ./scripts/test-smoke-gate.sh
 
@@ -98,7 +100,8 @@ jobs:
     name: smoke — accuracy vs ground truth
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: test
+    # No `needs`: a required check that is skipped because another job failed
+    # counts as passed.
     # On pull requests and on main: it is the only check that sees worse
     # tracking on real video.
     if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')

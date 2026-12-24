@@ -210,6 +210,27 @@ def is_exception(attribute):
     return bool(re.match(r"#!?\[\s*path\b", words))
 
 
+def normal(attribute):
+    """An exception without its reason and layout: giving a reason to one that
+    was there before, or rewording it, switches nothing further off."""
+    text = re.sub(r',\s*reason\s*=\s*"(?:\\.|[^"\\])*"', "", attribute)
+    return re.sub(r",(?=\))", "", re.sub(r"\s+", "", text))
+
+
+def new_exceptions_of(old, new):
+    """What `new` switches off that `old` did not. An `#[allow]` turned into an
+    `#[expect]` of the same lints on the same item is stricter, not new; the
+    other way round is news."""
+    added, gone = new - old, old - new
+    for key in list(added.elements()):
+        crate, attribute, item = key
+        looser = (crate, attribute.replace("[expect(", "[allow(", 1), item)
+        if looser != key and gone[looser] > 0:
+            gone[looser] -= 1
+            added[key] -= 1
+    return +added
+
+
 # --- comparing --------------------------------------------------------------
 
 
@@ -266,18 +287,18 @@ def compare(base):
         ):
             source = Source(text)
             for attribute, item in source.exceptions:
-                key = (crate, attribute, item)
+                key = (crate, normal(attribute), item)
                 exceptions[key] += 1
                 if exceptions is new_exceptions:
-                    where[key] = path
+                    where[key] = (path, attribute)
             for name, body in source.tests.items():
                 tests[(crate, name)].append((path, body))
             ignored.update((crate, name) for name in source.ignored)
             modules.update((crate, name) for name in source.modules)
 
     added = [
-        f"{show(where[key])}: {show(key[1])} on {show(key[2])}"
-        for key in sorted(new_exceptions - old_exceptions)
+        f"{show(where[key][0])}: {show(where[key][1])} on {show(key[2])}"
+        for key in sorted(new_exceptions_of(old_exceptions, new_exceptions))
     ]
     removed, changed = [], []
     for key, olds in sorted(old_tests.items()):

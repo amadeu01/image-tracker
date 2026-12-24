@@ -31,7 +31,13 @@ mod tests {
     fn gets_ignored() {}
 }
 RS
-echo 'fn a() {}' > crates/core/src/other.rs
+cat > crates/core/src/other.rs <<'RS'
+#[allow(dead_code)]
+fn a() {}
+
+#[expect(clippy::panic)]
+fn b() {}
+RS
 git_ add -A
 git_ commit -qm base
 git branch -q base
@@ -45,7 +51,15 @@ want() {
   fi
 }
 
-# A comment, a string and a moved exception are not news.
+# A reason given to an exception that was there, and `allow` made `expect`,
+# are not news; nor are a comment or a string.
+cat > crates/core/src/other.rs <<'RS'
+#[expect(dead_code, reason = "given now")]
+fn a() {}
+
+#[expect(clippy::panic, reason = "and here")]
+fn b() {}
+RS
 cat >> crates/core/src/other.rs <<'RS'
 // #![allow(dead_code)]
 /* #[ignore] /* nested */ #[allow(x)] */
@@ -56,6 +70,9 @@ RS
 run
 want "EXCEPTIONS: none."
 
+# `expect` loosened to `allow` is news.
+sed -i.bak 's/#\[expect(clippy::panic/#[allow(clippy::panic/' crates/core/src/other.rs
+rm crates/core/src/other.rs.bak
 cat > crates/core/src/lib.rs <<'RS'
 #![allow(dead_code, reason = "no")]
 
@@ -86,7 +103,7 @@ RS
 mkdir -p .cargo
 echo 'exclude_re = ["x"]' > .cargo/mutants.toml
 run
-want "EXCEPTIONS: 7 found. This change waits for the owner."
+want "EXCEPTIONS: 8 found. This change waits for the owner."
 want '`#![allow(dead_code, reason = "no")]`'
 want 'clippy::expect_used, reason = "new" )]` on `fn fresh`'
 want '`#[mutants::skip]` on `fn skipped`'
@@ -94,6 +111,7 @@ want '`.cargo/mutants.toml`'
 want 'test `goes` removed or renamed'
 want 'test `gets_ignored` is now ignored'
 want '`mod other;` is gone'
+want '`#[allow(clippy::panic, reason = "and here")]` on `fn b`'
 want '`crates/core/src/lib.rs`: test `stays`'
 
 if [ "$FAILURES" -ne 0 ]; then
