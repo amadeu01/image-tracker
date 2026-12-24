@@ -80,21 +80,22 @@ pub fn default_session_config() -> TrackingSessionConfig {
 }
 
 /// Builds a `ColorTrackerConfig` using its own module defaults (search
-/// radius 25, min pixels 5) and an empty (identity) filter chain — the
-/// color path doesn't currently expose CLI tuning flags of its own beyond
-/// `--filter` (4.3 is about *choosing* the tracker, not re-tuning it).
+/// radius 25, min pixels 5) and an empty (identity) filter chain, for a run
+/// with neither `--filter` nor `--search-radius`.
 pub fn default_color_tracker_config() -> ColorTrackerConfig {
     color_tracker_config(TrackerTuning::default())
 }
 
 /// Builds a `ColorTrackerConfig`, applying `tuning.preprocessor` (11.3,
-/// `--filter`) on top of the color path's own module defaults (search
-/// radius 25, min pixels 5) — the color path has no other tunable knobs of
-/// its own yet.
+/// `--filter`) and `tuning.search_radius` (`--search-radius`). Unset, the
+/// color path keeps its own module defaults (search radius 25, not the
+/// template's `DEFAULT_SEARCH_RADIUS`; min pixels 5).
 pub fn color_tracker_config(tuning: TrackerTuning) -> ColorTrackerConfig {
-    ColorTrackerConfig::builder()
-        .preprocessor(tuning.preprocessor)
-        .build()
+    let mut builder = ColorTrackerConfig::builder().preprocessor(tuning.preprocessor);
+    if let Some(radius) = tuning.search_radius {
+        builder = builder.search_radius(radius);
+    }
+    builder.build()
 }
 
 /// Builds a `CircleTrackerConfig` (17.5) using its own module defaults — the
@@ -227,6 +228,17 @@ mod tests {
         assert_eq!(color_tracker_config(tuning).preprocessor(), &chain);
         // Default (no tuning) stays an empty/identity chain.
         assert!(default_color_tracker_config().preprocessor().is_empty());
+    }
+
+    #[test]
+    fn color_tracker_config_applies_search_radius() {
+        let tuning = TrackerTuning {
+            search_radius: Some(40),
+            ..Default::default()
+        };
+        assert_eq!(color_tracker_config(tuning).search_radius(), 40);
+        // Left alone, Color keeps its own narrower window.
+        assert_eq!(default_color_tracker_config().search_radius(), 25);
     }
 
     #[test]

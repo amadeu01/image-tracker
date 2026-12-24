@@ -18,6 +18,7 @@
 //! so `super::state::X` paths elsewhere in `app/` (and the `pub use` from
 //! `app/mod.rs`) don't need to change.
 
+mod benchmark;
 mod jobs;
 mod review;
 mod session;
@@ -126,7 +127,9 @@ pub struct TrackingSettings {
     /// combo box over just these two, per PLAN 11.3).
     pub median_k: u32,
     pub patch_radius: u32,
-    pub search_radius: u32,
+    /// `None` until the user changes it, so that each tracker keeps its own
+    /// default (they differ between Template and Color).
+    pub search_radius: Option<u32>,
     pub min_score: f64,
     pub update_threshold: f64,
     pub coast_limit: u32,
@@ -184,7 +187,7 @@ impl Default for TrackingSettings {
             median_enabled: false,
             median_k: 3,
             patch_radius: tracking::DEFAULT_PATCH_RADIUS,
-            search_radius: tracking::DEFAULT_SEARCH_RADIUS,
+            search_radius: None,
             min_score: tracking::DEFAULT_MIN_SCORE,
             update_threshold: tracking::DEFAULT_UPDATE_THRESHOLD,
             coast_limit: tracking::DEFAULT_COAST_LIMIT,
@@ -218,7 +221,7 @@ impl TrackingSettings {
     pub fn tuning(&self) -> tracking::TrackerTuning {
         tracking::TrackerTuning {
             patch_radius: Some(self.patch_radius),
-            search_radius: Some(self.search_radius),
+            search_radius: self.search_radius,
             min_score: Some(self.min_score),
             update_threshold: Some(self.update_threshold),
             anchor_floor: None,
@@ -348,6 +351,8 @@ pub struct AppState {
     /// results table/"Apply winner" button stay visible until a new
     /// benchmark is started or the session resets.
     benchmark_rows: Option<Vec<crate::compare::BenchmarkRow>>,
+    /// What the last strategy test was started with.
+    benchmark_tested: Option<benchmark::Tested>,
     /// Every file the auto-export job has written this session (task 12.6),
     /// in write order. Fed by `poll_export`'s `ExportMessage::Written`
     /// (the paths already flowed there, just as transient events before —
@@ -419,6 +424,7 @@ impl AppState {
             start_time: Instant::now(),
             settings: TrackingSettings::default(),
             benchmark_rows: None,
+            benchmark_tested: None,
             exported_files: Vec::new(),
             export_errors: Vec::new(),
             display_mode: DisplayMode::Results,
@@ -726,6 +732,40 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chosen_search_radius_reaches_template_and_color() {
+        let settings = TrackingSettings {
+            search_radius: Some(40),
+            ..Default::default()
+        };
+
+        let tuning = settings.tuning();
+
+        assert_eq!(
+            tracking::color_tracker_config(tuning.clone()).search_radius(),
+            40
+        );
+        assert_eq!(tracking::tracker_config(tuning).search_radius(), 40);
+    }
+
+    #[test]
+    fn untouched_settings_build_every_tracker_with_its_own_defaults() {
+        let tuning = TrackingSettings::default().tuning();
+
+        assert_eq!(
+            tracking::color_tracker_config(tuning.clone()),
+            tracking::default_color_tracker_config()
+        );
+        assert_eq!(
+            tracking::tracker_config(tuning.clone()),
+            tracking::tracker_config(tracking::TrackerTuning::default())
+        );
+        assert_eq!(
+            tracking::session_config(tuning),
+            tracking::session_config(tracking::TrackerTuning::default())
+        );
+    }
+
     use super::test_support::meta;
     use super::*;
 
@@ -878,8 +918,13 @@ mod tests {
     fn new_session_drops_the_previous_benchmark_rows() {
         let mut state = test_support::state_in_review();
         state.benchmark_rows = Some(Vec::new());
+        state.benchmark_tested = Some(state.tested_now());
         state.start_new_session();
         assert!(state.benchmark_rows().is_none());
+        assert!(
+            !state.benchmark_is_stale(),
+            "there is no result to be stale"
+        );
     }
 
     #[test]

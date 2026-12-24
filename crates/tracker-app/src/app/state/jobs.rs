@@ -65,11 +65,6 @@ impl AppState {
         &mut self.settings
     }
 
-    /// Rows of the finished benchmark, if one has completed.
-    pub fn benchmark_rows(&self) -> Option<&Vec<crate::compare::BenchmarkRow>> {
-        self.benchmark_rows.as_ref()
-    }
-
     /// Files the auto-export job has written this session.
     pub fn exported_files(&self) -> &[std::path::PathBuf] {
         &self.exported_files
@@ -154,8 +149,8 @@ impl AppState {
         matches!(self.job, Job::Tracking { paused: true, .. })
     }
 
-    /// How many of the 6 strategies the active benchmark has started
-    /// (`0..=6`), for the side panel's progress display. `None` outside an
+    /// How many of the matrix's strategies the active benchmark has started,
+    /// and how many there are, for the side panel's progress display. `None` outside an
     /// active benchmark (including before its first progress message).
     pub fn benchmark_progress(&self) -> Option<(usize, usize)> {
         match &self.job {
@@ -359,7 +354,7 @@ impl AppState {
     }
 
     /// Spawns the background strategy benchmark (task 11.4): the fixed
-    /// 6-strategy matrix over a `compare::DEFAULT_COMPARE_FRAMES`-frame
+    /// `compare::strategy_matrix` over a `compare::DEFAULT_COMPARE_FRAMES`-frame
     /// segment starting at the current Seed. No-op if
     /// `can_test_strategies` is false. Reuses the current settings' tuning
     /// as the shared baseline (patch/search radius etc); only the filter
@@ -407,9 +402,10 @@ impl AppState {
         );
         self.job = Job::Benchmarking {
             handle,
-            progress: Some((0, 6)),
+            progress: Some((0, strategy_count)),
         };
         self.benchmark_rows = None;
+        self.benchmark_tested = Some(self.tested_now());
     }
 
     /// Drains any pending messages from the active benchmark worker.
@@ -434,24 +430,33 @@ impl AppState {
                     }
                 }
                 BenchmarkMessage::Done(rows) => {
-                    let winner_label = crate::compare::recommend(
-                        &rows.iter().map(|r| r.metrics).collect::<Vec<_>>(),
-                    )
-                    .map(|i| rows[i].strategy.label());
+                    let winner_label =
+                        crate::compare::recommend_viable(&rows).map(|i| rows[i].strategy.label());
                     let message = match &winner_label {
                         Some(label) => format!(
                             "strategy benchmark complete ({} strategies, winner: {label})",
                             rows.len()
                         ),
-                        None => format!("strategy benchmark complete ({} strategies)", rows.len()),
+                        None => format!(
+                            "strategy benchmark complete ({} strategies), none to recommend. {}",
+                            rows.len(),
+                            crate::compare::no_winner_reason(&rows)
+                        ),
                     };
                     tracing::info!(
                         strategy_count = rows.len(),
                         winner = winner_label.as_deref(),
                         "strategy benchmark done"
                     );
-                    self.push_event(EventLevel::Info, message);
                     self.benchmark_rows = Some(rows);
+                    let message = if self.benchmark_is_stale() {
+                        "strategy benchmark discarded: the seed or settings changed while \
+                         it ran"
+                            .to_string()
+                    } else {
+                        message
+                    };
+                    self.push_event(EventLevel::Info, message);
                     self.job = Job::Idle;
                 }
                 BenchmarkMessage::Error(e) => {
@@ -470,42 +475,6 @@ impl AppState {
             any = true;
         }
         any
-    }
-
-    /// Applies the benchmarked winner's filter chain + tracker kind to
-    /// `self.settings` ("Apply winner" button, task 11.4). No-op if there
-    /// are no benchmark results yet. Mirrors `TrackingSettings::default`'s
-    /// gaussian-then-median fixed order: a strategy is always exactly one
-    /// filter (or none), so at most one of `gaussian_enabled`/
-    /// `median_enabled` is ever set true here.
-    pub fn apply_benchmark_winner(&mut self) {
-        let Some(rows) = &self.benchmark_rows else {
-            return;
-        };
-        let metrics: Vec<crate::compare::StrategyMetrics> =
-            rows.iter().map(|r| r.metrics).collect();
-        let Some(winner_index) = crate::compare::recommend(&metrics) else {
-            return;
-        };
-        let winner = rows[winner_index].strategy;
-        self.settings.tracker_selection = winner.tracker;
-        self.settings.gaussian_enabled = false;
-        self.settings.median_enabled = false;
-        match winner.filter {
-            crate::compare::FilterKind::None => {}
-            crate::compare::FilterKind::Gaussian1_5 => {
-                self.settings.gaussian_enabled = true;
-                self.settings.gaussian_sigma = 1.5;
-            }
-            crate::compare::FilterKind::Median3 => {
-                self.settings.median_enabled = true;
-                self.settings.median_k = 3;
-            }
-        }
-        self.push_event(
-            EventLevel::Info,
-            format!("applied benchmark winner: {}", winner.label()),
-        );
     }
 
     /// Kicks off the background auto-export job for a just-finished run
@@ -781,7 +750,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        dummy_tracking_handle, meta, one_rep_bar_path, state_in_review, state_with_active_run,
+        dummy_tracking_handle, meta, one_rep_bar_path, paint, state_in_review,
+        state_with_active_run,
     };
     use super::*;
     use crate::app::state::WorkflowStep;
@@ -1341,37 +1311,6 @@ mod tests {
         assert_nothing_else_can_start(&mut state);
         poll_until_idle(&mut state);
         assert_everything_can_start(&state);
-    }
-
-    /// One frame of whatever `draw` shows: each painted string and where its
-    /// middle is.
-    fn paint(
-        ctx: &egui::Context,
-        draw: &mut impl FnMut(&egui::Context),
-        events: Vec<egui::Event>,
-    ) -> Vec<(String, egui::Pos2)> {
-        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
-            match shape {
-                egui::Shape::Text(t) => out.push((
-                    t.galley.text().to_string(),
-                    shape.visual_bounding_rect().center(),
-                )),
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1600.0, 900.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let out = ctx.run(input, |ctx| draw(ctx));
-        let mut painted = Vec::new();
-        out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
-        painted
     }
 
     /// Hovers `button` and expects to read that it waits for the export.

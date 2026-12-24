@@ -22,6 +22,10 @@
 > raw ffprobe `width`/`height`. Seeds for v1/v2 were re-picked by extracting
 > and visually inspecting frames in the correct (portrait) orientation.
 
+> **Frame numbers:** the seed frames below are those of the dated runs. On
+> current builds the `v4` pictures are numbered one lower, so its seed frame
+> 300 is now 299; `v1`-`v3` seed frames are unchanged.
+
 Run via the new headless CLI mode:
 
 ```

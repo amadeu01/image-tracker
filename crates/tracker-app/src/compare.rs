@@ -39,6 +39,7 @@ use tracker_core::{
 use crate::ffmpeg_source::FfmpegFrameSource;
 use crate::ffprobe;
 use crate::overlay_export::render_overlay_video;
+use crate::partial_file;
 use crate::tracking::{self, AnyTracker, TrackerSelection, TrackerTuning};
 
 pub type CompareError = String;
@@ -92,13 +93,7 @@ pub struct Strategy {
 
 impl Strategy {
     pub fn label(&self) -> String {
-        let tracker = match self.tracker {
-            TrackerSelection::Template => "template",
-            TrackerSelection::Color => "color",
-            TrackerSelection::Circle => "circle",
-            TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
-        };
-        format!("{}/{tracker}", self.filter.label())
+        format!("{}/{}", self.filter.label(), tracker_name(self.tracker))
     }
 
     /// Filename-safe slug for this strategy (14.1), used in overlay video
@@ -119,6 +114,15 @@ impl Strategy {
             TrackerSelection::Auto => "auto", // never produced by strategy_matrix
         };
         format!("{filter}-{tracker}")
+    }
+}
+
+fn tracker_name(tracker: TrackerSelection) -> &'static str {
+    match tracker {
+        TrackerSelection::Template => "template",
+        TrackerSelection::Color => "color",
+        TrackerSelection::Circle => "circle",
+        TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
     }
 }
 
@@ -343,33 +347,31 @@ pub fn recommend(results: &[StrategyMetrics]) -> Option<usize> {
 /// - `Template`/`Auto` are never gated.
 pub fn gate_reason(tracker: TrackerSelection, suggestion: Option<TrackerKind>) -> Option<String> {
     match tracker {
-        TrackerSelection::Circle => Some(
-            "Circle is a documented negative result (PLAN 17.5): 17%/0% accuracy vs Template's \
-             85%/100% on the graded test videos. Kept for its research value, not recommended as \
-             a default."
-                .to_string(),
-        ),
-        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => Some(
-            "seed color is not distinct from the background per suggest_tracker (would \
-             recommend Template instead); Color is not recommended for this seed."
-                .to_string(),
-        ),
+        TrackerSelection::Circle => Some("not reliable enough to recommend yet".to_string()),
+        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => {
+            Some("the marker's colour does not stand out from the background".to_string())
+        }
         _ => None,
     }
 }
+
+/// A strategy that lost the bar in more than half of the frames is no use,
+/// however it ranks against the others.
+const MIN_TRACKED_PCT: f64 = 50.0;
 
 /// (20.3) Like `recommend`, but never picks a gated row (`gate_reason`):
 /// disproven strategies must never be recommended as if they were viable,
 /// no matter how good their raw numbers look (that's precisely Color's
 /// deceptively-smooth-jitter failure mode this task exists to close).
 /// Ties among the remaining viable rows still break the same way `recommend`
-/// does. Returns `None` when every row is gated (nothing viable to
-/// recommend), not the best of the gated rows.
+/// does. A row that processed no frame (its strategy failed) or tracked less
+/// than `MIN_TRACKED_PCT` is never picked either. Returns `None` when no row
+/// is left (nothing viable to recommend), not the best of the excluded rows.
 pub fn recommend_viable(rows: &[BenchmarkRow]) -> Option<usize> {
     let viable_indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.gated_reason.is_none())
+        .filter(|(_, r)| r.excluded_reason().is_none())
         .map(|(i, _)| i)
         .collect();
     if viable_indices.is_empty() {
@@ -421,7 +423,7 @@ pub fn run_strategy(
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index, &AtomicBool::new(false))
         .map_err(|e| format!("failed to decode up to seed frame: {e}"))?
-        .ok_or_else(|| "video ended before reaching the seed frame".to_string())?;
+        .ok_or_else(|| "the video ends before the seed frame".to_string())?;
 
     let mut note = None;
     let mut suggestion = None;
@@ -434,8 +436,8 @@ pub fn run_strategy(
         suggestion = Some(suggested);
         if suggested == TrackerKind::Template {
             note = Some(
-                "seed color is not distinct from the background per suggest_tracker \
-                 (would recommend Template); running Color anyway for comparison"
+                "Template is the better choice for this seed; Color was still tested for \
+                 comparison"
                     .to_string(),
             );
         }
@@ -445,14 +447,15 @@ pub fn run_strategy(
     let tracker_config = tracking::tracker_config(tuning.clone());
     let color_tracker_config = tracking::color_tracker_config(tuning);
 
+    const AT_THE_EDGE: &str = "the seed is too close to the edge of the picture";
     let mut tracker = match strategy.tracker {
         TrackerSelection::Template => AnyTracker::Template(
             TemplateTracker::new(&seed_frame, seed_position, tracker_config)
-                .map_err(|e| format!("seed patch out of bounds: {e:?}"))?,
+                .map_err(|_| AT_THE_EDGE)?,
         ),
         TrackerSelection::Color => AnyTracker::Color(
             ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config)
-                .map_err(|e| format!("seed patch out of bounds for color model: {e:?}"))?,
+                .map_err(|_| AT_THE_EDGE)?,
         ),
         TrackerSelection::Circle => AnyTracker::Circle(
             CircleTracker::new(
@@ -460,7 +463,7 @@ pub fn run_strategy(
                 seed_position,
                 tracking::default_circle_tracker_config(),
             )
-            .map_err(|e| format!("no circle found at seed: {e:?}"))?,
+            .map_err(|_| "no plate rim found at the seed")?,
         ),
         TrackerSelection::Auto => unreachable!("strategy_matrix never produces Auto"),
     };
@@ -496,6 +499,14 @@ pub fn run_strategy(
         }
     }
 
+    if outcomes.is_empty() {
+        return Err(if frames == 0 {
+            "no frames were asked for".to_string()
+        } else {
+            "the video ends at the seed frame".to_string()
+        });
+    }
+
     Ok(StrategyRun {
         strategy,
         outcomes,
@@ -512,6 +523,50 @@ pub struct BenchmarkRow {
     pub metrics: StrategyMetrics,
     pub note: Option<String>,
     pub gated_reason: Option<String>,
+}
+
+impl BenchmarkRow {
+    /// Whether the strategy processed any frame at all.
+    pub fn ran(&self) -> bool {
+        self.metrics.frames_total > 0
+    }
+
+    /// Why `recommend_viable` passes over this row, `None` when it does not.
+    pub fn excluded_reason(&self) -> Option<&str> {
+        if !self.ran() {
+            Some(self.note.as_deref().unwrap_or("processed no frame"))
+        } else if self.gated_reason.is_some() {
+            self.gated_reason.as_deref()
+        } else if self.metrics.tracked_pct < MIN_TRACKED_PCT {
+            Some("lost the bar for more than half of the test")
+        } else {
+            None
+        }
+    }
+}
+
+/// Why `rows` have no winner, in words for the screen.
+pub fn no_winner_reason(rows: &[BenchmarkRow]) -> &'static str {
+    if !rows.iter().any(BenchmarkRow::ran) {
+        "No strategy ran."
+    } else if rows.iter().all(|r| !r.ran() || r.gated_reason.is_some()) {
+        "Every strategy that ran is ruled out."
+    } else {
+        "No usable strategy kept hold of the bar for half of the test. Try placing the \
+         seed on a clearer spot."
+    }
+}
+
+/// The row of a strategy that could not run. Only Circle's verdict holds
+/// without having looked at the seed.
+fn failed_row(strategy: Strategy, error: &str, coast_limit: u32) -> BenchmarkRow {
+    BenchmarkRow {
+        strategy,
+        metrics: compute_metrics(&[], coast_limit),
+        note: Some(format!("could not run: {error}")),
+        gated_reason: gate_reason(strategy.tracker, None)
+            .filter(|_| strategy.tracker == TrackerSelection::Circle),
+    }
 }
 
 /// Runs every strategy in `strategy_matrix()` over the segment and returns
@@ -555,12 +610,7 @@ pub fn run_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
+                Err(e) => failed_row(strategy, &e, coast_limit),
             }
         })
         .collect()
@@ -620,12 +670,15 @@ pub fn format_table(rows: &[BenchmarkRow]) -> String {
     }
     if let Some(w) = winner {
         out.push_str(&format!(
-            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter, gated \
-             strategies excluded)\n",
+            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter; gated \
+             strategies and those that tracked under half the frames excluded)\n",
             rows[w].strategy.label()
         ));
     } else if !rows.is_empty() {
-        out.push_str("\nrecommendation: none (every strategy is gated)\n");
+        out.push_str(&format!(
+            "\nrecommendation: none. {}\n",
+            no_winner_reason(rows)
+        ));
     }
     out
 }
@@ -645,7 +698,7 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
                  \"gated\":{},\"gated_reason\":{}}}",
                 row.strategy.label(),
                 row.strategy.filter.label(),
-                score_unit(row.strategy.tracker),
+                tracker_name(row.strategy.tracker),
                 m.frames_total,
                 m.tracked_pct,
                 m.misses,
@@ -678,6 +731,19 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
             .map(|w| format!("\"{}\"", rows[w].strategy.label()))
             .unwrap_or_else(|| "null".to_string())
     )
+}
+
+/// Writes the `--out` report so that a failed write leaves the earlier one
+/// intact. A pipe, a device or a symlink (`/dev/stdout` is one) is written
+/// to directly: renaming a file over it would replace it, not write to it.
+fn write_report(destination: &Path, contents: &str) -> std::io::Result<()> {
+    let direct = destination.starts_with("/dev")
+        || std::fs::symlink_metadata(destination).is_ok_and(|found| !found.is_file());
+    if direct {
+        std::fs::write(destination, contents)
+    } else {
+        partial_file::write_whole(destination, contents)
+    }
 }
 
 /// A message sent from the background benchmark worker (GUI "Test
@@ -765,12 +831,7 @@ pub fn spawn_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
+                Err(e) => failed_row(strategy, &e, coast_limit),
             }
         });
     });
@@ -923,17 +984,10 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     let base_tuning = TrackerTuning::default();
     let coast_limit = tracking::DEFAULT_COAST_LIMIT;
 
-    // --full overrides --frames: run from the seed frame to the end of the
-    // video. When ffprobe can't report a frame count, decode until EOF
-    // (run_strategy already stops cleanly at end of stream).
-    let frames = if args.full {
-        metadata
-            .frame_count
-            .map(|n| n.saturating_sub(args.seed_frame))
-            .unwrap_or(u64::MAX)
-    } else {
-        args.frames
-    };
+    // --full overrides --frames: decode until the stream ends (`run_strategy`
+    // stops there). `metadata.frame_count` is an estimate from the duration,
+    // so it cannot say where that is.
+    let frames = if args.full { u64::MAX } else { args.frames };
 
     if let Some(dir) = args.overlay_dir.as_deref().filter(|_| args.export_overlays) {
         std::fs::create_dir_all(dir)
@@ -1062,12 +1116,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
                     gated_reason: run.gated_reason,
                 }
             }
-            Err(e) => BenchmarkRow {
-                strategy,
-                metrics: compute_metrics(&[], coast_limit),
-                note: Some(format!("strategy failed: {e}")),
-                gated_reason: gate_reason(strategy.tracker, None),
-            },
+            Err(e) => failed_row(strategy, &e, coast_limit),
         };
         rows.push(row);
     }
@@ -1094,8 +1143,14 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     );
     print!("{}", format_table(&rows));
 
+    // Nothing was measured, so there is no result: leave any earlier report
+    // alone and exit non-zero.
+    if !rows.iter().any(BenchmarkRow::ran) {
+        return Err("no strategy tracked any frame after the seed frame".to_string());
+    }
+
     if let Some(out_path) = &args.out_path {
-        std::fs::write(out_path, to_json(&rows))
+        write_report(out_path, &to_json(&rows))
             .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
         println!("wrote {}", out_path.display());
     }
@@ -1106,6 +1161,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     // --- strategy_matrix ---
 
@@ -1360,7 +1416,211 @@ mod tests {
         assert_eq!(recommend_viable(&rows), None);
     }
 
+    // --- nothing ran ---
+
+    /// A `side` x `side`-ish clip of `seconds` seconds at 10 fps.
+    fn clip(path: &Path, seconds: u32) {
+        let source = format!("testsrc=s=64x48:r=10:d={seconds}");
+        ffmpeg(&["-f", "lavfi", "-i", &source, "-c:v", "mpeg2video"], path);
+    }
+
+    fn compare_args(video: &Path, seed_frame: u64, out: &Path) -> CompareArgs {
+        CompareArgs {
+            video_path: video.to_owned(),
+            seed_frame,
+            seed: Point::new(32.0, 24.0),
+            frames: 3,
+            out_path: Some(out.to_owned()),
+            full: false,
+            export_overlays: false,
+            overlay_dir: None,
+        }
+    }
+
+    #[test]
+    fn a_run_where_no_strategy_ran_fails_and_keeps_the_earlier_report() {
+        let dir = TempDir::new("compare-nothing-ran");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+
+        // The clip has 10 frames, so every strategy fails to reach the seed.
+        let result = run_compare(compare_args(&video, 99, &out));
+
+        assert!(result.is_err(), "compare reported success");
+        assert_eq!(
+            std::fs::read_to_string(&out).expect("read"),
+            "earlier report"
+        );
+    }
+
+    #[test]
+    fn a_strategy_that_never_ran_is_not_recommended() {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        let mut failed = row(template, 0.0, None);
+        failed.metrics.frames_total = 0;
+
+        assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
+        assert!(format_table(&[failed]).contains("recommendation: none. No strategy ran."));
+    }
+
+    // --- what a lifter reads ---
+
+    #[test]
+    fn reasons_for_ruling_a_strategy_out_are_in_plain_words() {
+        for (tracker, expected) in [
+            (
+                TrackerSelection::Circle,
+                "not reliable enough to recommend yet",
+            ),
+            (
+                TrackerSelection::Color,
+                "the marker's colour does not stand out from the background",
+            ),
+        ] {
+            assert_eq!(gate_reason(tracker, None).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_color_strategy_with_no_frame_to_test_shows_that_as_its_failure() {
+        let dir = TempDir::new("compare-no-frame");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+
+        // The seed is on the last of the 10 frames.
+        let rows = run_benchmark(
+            &video,
+            64,
+            48,
+            9,
+            Point::new(32.0, 24.0),
+            3,
+            10,
+            1,
+            0.1,
+            5,
+            &TrackerTuning::default(),
+        );
+
+        let color = &rows[1];
+        assert_eq!(color.strategy.tracker, TrackerSelection::Color);
+        assert_eq!(
+            color.excluded_reason(),
+            Some("could not run: the video ends at the seed frame")
+        );
+        assert_eq!(color.gated_reason, None);
+    }
+
+    fn template_row(tracked_pct: f64) -> BenchmarkRow {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        row(template, tracked_pct, Some(1.0))
+    }
+
+    #[test]
+    fn a_strategy_that_tracked_under_half_the_frames_is_not_recommended() {
+        let rows = [template_row(49.9)];
+        assert_eq!(recommend_viable(&rows), None);
+        let table = format_table(&rows);
+        assert!(
+            table.contains("No usable strategy kept hold of the bar for half of the test."),
+            "{table}"
+        );
+        assert!(to_json(&rows).ends_with("\"recommendation\":null}"));
+        assert_eq!(recommend_viable(&[template_row(50.0)]), Some(0));
+    }
+
+    // --- --out ---
+
+    #[test]
+    fn out_replaces_the_old_report_instead_of_writing_into_it() {
+        let dir = TempDir::new("compare-out");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+        // A second name for the old file sees anything written into it.
+        let old = dir.path().join("old.json");
+        std::fs::hard_link(&out, &old).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert_eq!(
+            std::fs::read_to_string(&old).expect("read"),
+            "earlier report"
+        );
+        let report = std::fs::read_to_string(&out).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn out_through_a_symlink_keeps_the_link() {
+        let dir = TempDir::new("compare-out-link");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, "earlier report").expect("write");
+        let out = dir.path().join("latest.json");
+        std::os::unix::fs::symlink(&target, &out).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert!(out.is_symlink());
+        let report = std::fs::read_to_string(&target).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
+    }
+
+    // --- --full ---
+
+    #[test]
+    fn full_runs_past_an_underestimated_frame_count() {
+        let dir = TempDir::new("compare-full");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        // Two MPEG-TS streams end to end: ffprobe still reports the duration
+        // of one (10 frames), while the decoder yields all 20.
+        let one = std::fs::read(&video).expect("read");
+        std::fs::write(&video, [one.as_slice(), &one].concat()).expect("write");
+        let estimate = ffprobe::probe(&video).expect("probe").frame_count;
+        assert_eq!(estimate, Some(10), "the clip no longer fools the estimate");
+        let out = dir.path().join("out.json");
+
+        let mut args = compare_args(&video, 0, &out);
+        args.full = true;
+        run_compare(args).expect("compare");
+
+        let json = std::fs::read_to_string(&out).expect("read");
+        let json: serde_json::Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(json["strategies"][0]["frames_total"], 19);
+    }
+
     // --- table/JSON formatting ---
+
+    #[test]
+    fn to_json_names_the_tracker_apart_from_the_score_unit() {
+        let rows: Vec<BenchmarkRow> = strategy_matrix()
+            .into_iter()
+            .map(|strategy| row(strategy, 90.0, Some(1.0)))
+            .collect();
+
+        let json: serde_json::Value = serde_json::from_str(&to_json(&rows)).expect("json");
+
+        let field = |i: usize, name: &str| json["strategies"][i][name].clone();
+        assert_eq!(field(0, "tracker"), "template");
+        assert_eq!(field(0, "score_unit"), "correlation");
+        assert_eq!(field(1, "tracker"), "color");
+        assert_eq!(field(1, "score_unit"), "fill-fraction");
+        assert_eq!(field(6, "tracker"), "circle");
+        assert_eq!(field(6, "score_unit"), "edge-support");
+    }
 
     fn row(strategy: Strategy, tracked_pct: f64, jitter: Option<f64>) -> BenchmarkRow {
         BenchmarkRow {
@@ -1475,7 +1735,7 @@ mod tests {
             "documented negative result",
         )];
         let table = format_table(&rows);
-        assert!(table.contains("recommendation: none (every strategy is gated)"));
+        assert!(table.contains("recommendation: none. Every strategy that ran is ruled out."));
     }
 
     #[test]

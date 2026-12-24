@@ -30,18 +30,25 @@ ground truth rather than the tracker's opinion of itself.
   labelling/re-labelling and inspecting frames.
 - **`extract_frames.sh`** — regenerates `frames/` from `test_videos/`.
 
-## Frame indices in v1-v3
+## Frame indices
 
-The `frame_index` values of `v1`-`v3` are stored-frame numbers: the position
-of the frame in the video file, which is what `extract_frames.sh` selects.
-They are not always the tracker's frame index for the same picture: all the
-`v1` and `v2` labels differ, while in `v3` frames 300, 520 and 740 are the
-same and the labels from 960 on are off by 1 to 3.
+A `frame_index` is the **tracker's** frame number: frame N is the picture on
+screen at time N / fps (`crates/tracker-app/src/timeline.rs`), not the Nth
+picture stored in the video file. `extract_frames.sh` decodes with the same
+ffmpeg options as the tracker, and
+`crates/tracker-app/tests/extract_frames.rs` fails if the pictures differ, or
+if a label sits on a frame that is not sampled.
+
+The `v1`-`v4` labels were first placed on stored frames and were renumbered to
+the tracker's frames on the same pictures; positions were not touched.
+`label.html` keeps unsaved work in the browser by frame number, so clear the
+`labels_v1` ... `labels_v4` local storage entries of any older labelling
+session before opening those clips again.
 
 ## How to use (fresh clone)
 
 1. Extract the sampled frames (needs the clips under `test_videos/`, and
-   ffmpeg >= 5.1 for `-fps_mode`):
+   `ffmpeg`/`ffprobe` on `PATH`):
 
    ```bash
    ./groundtruth/extract_frames.sh

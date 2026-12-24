@@ -82,7 +82,7 @@ Flags:
 | `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
 | `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |
 | `--patch-radius N` | no | Template tracker patch radius override (default `12`, i.e. `25×25` px). |
-| `--search-radius N` | no | Tracker search-window radius override around the predicted position (default `30`). |
+| `--search-radius N` | no | Search-window radius override around the predicted position, for the Template and Color trackers. Left unset, Template uses `30` and Color `25`; Circle ignores it. |
 | `--min-score F` | no | Minimum correlation score to accept a match (default `0.4`). |
 | `--update-threshold F` | no | Score above which the tracker refreshes its adaptive template (default `0.7`). |
 | `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto against drift, default `0.3`). |
@@ -115,6 +115,10 @@ cargo run --release -p tracker-app -- compare <video> \
   [--frames 200] [--full] [--out results.json] \
   [--export-overlays] [--out-dir <dir>]
 ```
+
+A strategy that fails, or tracks less than half of the frames, is never
+recommended. When none processed a frame,
+`compare` exits non-zero and leaves any earlier `--out` file as it was.
 
 With `--export-overlays`, renders `<stem>.<strategy-slug>.overlay.mp4` per
 strategy into `--out-dir` (or beside the source video if omitted) for visual
