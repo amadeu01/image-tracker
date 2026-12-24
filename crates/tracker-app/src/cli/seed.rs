@@ -8,7 +8,7 @@ use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, Point};
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
 use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE};
-use crate::run_info::{ChosenBy, RunInfo, CHOSEN_BY_HAND, NOT_LOOKED_FOR};
+use crate::run_info::{lift_provenance, RunInfo};
 
 /// What the auto pre-pass decided, beyond the seed itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,8 +72,8 @@ impl ResolvedSeed {
             hint: auto.hint,
             reason: auto.lift_reason.clone(),
         };
-        let after = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
-        if (after.lift, after.hint) != (self.lift, auto.hint) {
+        let plate = auto.detected_plate_px;
+        if let Some(after) = crate::prepass::lift_changed_by_path(&before, path, plate) {
             self.lift = after.lift;
             self.lift_from_path = true;
             auto.hint = after.hint;
@@ -170,21 +170,16 @@ pub fn write_run_sidecar(
     seed: &ResolvedSeed,
 ) -> Result<PathBuf, CliError> {
     let path = out_dir.join(format!("{stem}.run.json"));
-    let lift_reason = match &seed.auto {
-        _ if seed.lift_chosen => CHOSEN_BY_HAND,
-        Some(auto) => &auto.lift_reason,
-        None => NOT_LOOKED_FOR,
-    };
+    let (lift_reason, lift_chosen_by) = lift_provenance(
+        seed.lift_chosen,
+        seed.auto.as_ref().map(|a| a.lift_reason.as_str()),
+    );
     crate::run_info::write_run_info(
         &path,
         &RunInfo {
             lift: crate::run_info::lift_name(seed.lift).to_string(),
-            lift_reason: lift_reason.to_string(),
-            lift_chosen_by: if seed.lift_chosen {
-                ChosenBy::Person
-            } else {
-                ChosenBy::App
-            },
+            lift_reason,
+            lift_chosen_by,
             verified: seed.auto.is_none(),
             seed_frame: seed.frame_index,
             seed: [seed.position.x, seed.position.y],

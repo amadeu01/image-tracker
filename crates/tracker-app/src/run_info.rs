@@ -77,6 +77,18 @@ pub fn read_run_info(path: &Path) -> Result<Option<RunInfo>, String> {
         .map_err(|e| format!("{} is not valid run info: {e}", path.display()))
 }
 
+/// Why the lift in a run file is what it is, and who chose it: the person's
+/// choice first, else what the plate search (and the tracked path) said, if
+/// the bar was searched for at all.
+pub fn lift_provenance(person_chose: bool, app_reason: Option<&str>) -> (String, ChosenBy) {
+    let (reason, chosen_by) = match app_reason {
+        _ if person_chose => (CHOSEN_BY_HAND, ChosenBy::Person),
+        Some(reason) => (reason, ChosenBy::App),
+        None => (NOT_LOOKED_FOR, ChosenBy::App),
+    };
+    (reason.to_string(), chosen_by)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

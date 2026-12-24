@@ -9,7 +9,7 @@
 use super::{AppState, EventLevel, Job, Seed};
 use crate::counting_start::counting_start_note;
 use crate::lift_choice::lift_label;
-use crate::run_info::{self, ChosenBy, RunInfo};
+use crate::run_info::{self, RunInfo};
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -117,11 +117,10 @@ impl AppState {
             hint: answer.hint,
             reason: answer.reason,
         };
-        let (before_lift, before_hint) = (before.lift, before.hint);
-        let after = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
-        if (after.lift, after.hint) == (before_lift, before_hint) {
+        let Some(after) = crate::prepass::lift_changed_by_path(&before, path, answer.plate_px)
+        else {
             return;
-        }
+        };
         self.confirmed_lift = after.lift;
         let answer = AppAnswer {
             hint: after.hint,
@@ -169,14 +168,13 @@ impl AppState {
     /// The `.run.json` of the results `lift` was counted for.
     pub(super) fn run_info(&self, lift: LiftType) -> Option<RunInfo> {
         let start = self.run_start.as_ref()?;
-        let (lift_reason, lift_chosen_by) = match (self.chosen_lift, &start.answer) {
-            (Some(_), _) => (run_info::CHOSEN_BY_HAND, ChosenBy::Person),
-            (None, Some(answer)) => (answer.reason.as_str(), ChosenBy::App),
-            (None, None) => (run_info::NOT_LOOKED_FOR, ChosenBy::App),
-        };
+        let (lift_reason, lift_chosen_by) = run_info::lift_provenance(
+            self.chosen_lift.is_some(),
+            start.answer.as_ref().map(|a| a.reason.as_str()),
+        );
         Some(RunInfo {
             lift: run_info::lift_name(lift).to_string(),
-            lift_reason: lift_reason.to_string(),
+            lift_reason,
             lift_chosen_by,
             // A run in the window only ever starts from a person's Seed.
             verified: true,
@@ -196,6 +194,7 @@ mod tests {
     use super::super::Mode;
     use super::*;
     use crate::prepass_job::{PrepassHandle, PrepassMessage};
+    use crate::run_info::ChosenBy;
     use crate::tracking::{self, TrackingRunState};
     use tracker_core::{PhaseOrder, Point};
 

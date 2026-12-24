@@ -104,6 +104,17 @@ pub fn lift_after_tracking(
     .unwrap_or(proposed)
 }
 
+/// The tracked path's answer when it says something else than `before`,
+/// which is what the plate search said.
+pub fn lift_changed_by_path(
+    before: &LiftClassification,
+    path: &[PathPoint],
+    plate_diameter_px: f64,
+) -> Option<LiftClassification> {
+    let after = lift_after_tracking(before.clone(), path, plate_diameter_px);
+    ((after.lift, after.hint) != (before.lift, before.hint)).then_some(after)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
