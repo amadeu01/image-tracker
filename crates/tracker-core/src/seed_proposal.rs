@@ -1322,9 +1322,12 @@ mod tests {
     #[test]
     fn a_plate_seen_elsewhere_after_the_bar_is_gone_is_not_the_bar() {
         let bar = plate_at(0.0, &heights(&[(14, 0.0), (20, 2.2)]));
-        let other = hidden(plate_at(5.0, &[-1.0; 60]), 0..39);
-        let p = propose_seed(&clip(&[bar, other]), FPS).unwrap();
-        assert_eq!(p.lift.lift, LiftType::Deadlift, "{p:?}");
+        // Farther away than a bar gets in the time between.
+        for (fps, x) in [(30.0, 5.0), (60.0, 1.0)] {
+            let other = hidden(plate_at(x, &[-1.0; 60]), 0..39);
+            let p = propose_seed(&clip(&[bar.clone(), other]), fps).unwrap();
+            assert_eq!(p.lift.lift, LiftType::Deadlift, "at {fps} fps: {p:?}");
+        }
     }
 
     #[test]
@@ -1422,10 +1425,13 @@ mod tests {
     fn the_plate_beside_the_bar_is_not_taken_for_it_where_the_bar_is_hidden() {
         // A shorter rep comes before the one that the bar is found by.
         let bar = heights(&[(10, 0.0), (10, 1.4), (10, 0.0), (10, 0.0), (20, 2.0)]);
-        let beside = plate_at(0.6, &vec![0.0; bar.len()]);
-        let bar = hidden(plate_at(0.0, &bar), [6]);
-        let p = propose_seed(&clip(&[bar, beside]), FPS).unwrap();
-        assert_eq!((p.frame_index, p.position.x), (0, 300.0));
+        // Farther than a bar gets from one sample to the next.
+        for (fps, x) in [(30.0, 0.6), (60.0, 0.3)] {
+            let beside = plate_at(x, &vec![0.0; bar.len()]);
+            let bar = hidden(plate_at(0.0, &bar), [6]);
+            let p = propose_seed(&clip(&[bar, beside]), fps).unwrap();
+            assert_eq!((p.frame_index, p.position.x), (0, 300.0), "at {fps} fps");
+        }
     }
 
     #[test]
