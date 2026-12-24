@@ -55,6 +55,10 @@ grab() { # video, id, frames...
 }
 
 if [ "$#" -gt 0 ]; then
+  [ "$#" -ge 4 ] || {
+    echo "usage: $0 [<video> <out-dir> <id> <frame>...]" >&2
+    exit 2
+  }
   video="$1" OUT="$(mkdir -p "$2" && cd "$2" && pwd)"
   shift 2
   grab "$video" "$@"

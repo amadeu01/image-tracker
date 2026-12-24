@@ -56,7 +56,10 @@ fn tracked(clip: &Path) -> Vec<Frame> {
 
 /// Makes a clip with `args`, extracts `frames` with the script and compares
 /// each PNG with the tracker's picture of the same number.
-fn assert_script_matches_tracker(label: &str, args: &[&str], frames: &[usize]) {
+///
+/// `base_rate` is what ffprobe must say of the clip, so that a clip that no
+/// longer shows its case fails here instead of passing for nothing.
+fn assert_script_matches_tracker(label: &str, args: &[&str], base_rate: &str, frames: &[usize]) {
     let dir = TempDir::new(label);
     // The colon is one ffmpeg would read as a protocol name.
     let clip = dir.0.join("a:b.mp4");
@@ -64,6 +67,12 @@ fn assert_script_matches_tracker(label: &str, args: &[&str], frames: &[usize]) {
         .args(["-v", "error", "-y"])
         .args(args)
         .arg(&clip));
+    let probed = run(Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=r_frame_rate"])
+        .args(["-of", "default=nw=1:nk=1"])
+        .arg(format!("file:{}", clip.display())));
+    assert_eq!(String::from_utf8_lossy(&probed).trim(), base_rate);
 
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../groundtruth/extract_frames.sh");
     run(Command::new("bash")
@@ -115,27 +124,27 @@ fn extracted_frames_are_the_trackers_on_a_variable_rate_clip() {
         "-c:v",
         "mpeg4",
     ]);
-    assert_script_matches_tracker("vfr", &args, &[0, 9, 10, 39, 45, 52, 70]);
+    assert_script_matches_tracker("vfr", &args, "300/1", &[0, 9, 10, 39, 45, 52, 70]);
 }
 
 #[test]
 fn extracted_frames_are_the_trackers_when_the_base_rate_is_only_a_clock() {
-    // One picture a millisecond late makes ffprobe report a base rate far
-    // above the average one, which the tracker then counts at instead.
+    // Pictures up to 10/600 s late make ffprobe report the clock itself as the
+    // base rate, far above the average one, which the tracker counts at.
     let mut args = SOURCE.to_vec();
     args.extend([
         "-vf",
-        r"settb=1/60000,setpts=N*2000+if(eq(N\,7)\,60\,0)",
+        r"settb=1/600,setpts=N*20+mod(N*5\,11)",
         "-fps_mode",
         "vfr",
         "-enc_time_base",
-        "1/60000",
+        "1/600",
         "-video_track_timescale",
-        "60000",
+        "600",
         "-c:v",
         "mpeg4",
     ]);
-    assert_script_matches_tracker("clock", &args, &[0, 7, 8, 50, 88]);
+    assert_script_matches_tracker("clock", &args, "600/1", &[0, 7, 8, 50, 88]);
 }
 
 /// The sampled frames are listed twice, and every label sits on one of them.
