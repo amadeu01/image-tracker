@@ -80,6 +80,11 @@ jobs:
           assert_min_rows out/release-e2e/v3 2500
           assert_min_rows out/release-e2e/v4 3000
 
+      # Row floors alone reward a track that drifted off the bar: gate the
+      # release on accuracy too, with the same command as ci.yml's smoke job.
+      - name: Run smoke (accuracy checks)
+        run: SMOKE_TESTER="GitHub Actions CI" SMOKE_MODEL="n/a (CI)" ./scripts/smoke-report.sh
+
       - name: Upload e2e outputs
         if: always()
         uses: actions/upload-artifact@v4

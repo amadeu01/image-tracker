@@ -84,7 +84,7 @@ fn run_tracking_worker(
 
     tracing::info!("tracking run started");
 
-    let mut source = match FfmpegFrameSource::spawn(video_path, width, height) {
+    let mut source = match FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den) {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %e, "failed to spawn ffmpeg decoder for tracking run");

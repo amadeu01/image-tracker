@@ -1178,7 +1178,7 @@ mod tests {
         let track = Track {
             position: last_pos,
             velocity: Point::new(10.0, 0.0),
-            uncertainty: 0.0,
+            ..Track::new(last_pos)
         };
         let next_frame = frame_with_square(width, height, 19, 9, size);
         match tracker.step(&next_frame, &track, 1.0) {
@@ -1376,7 +1376,7 @@ mod tests {
         let off_frame_track = Track {
             position: seed,
             velocity: Point::new(10_000.0, -10_000.0),
-            uncertainty: 0.0,
+            ..Track::new(seed)
         };
         assert_eq!(
             tracker.step(&seed_frame, &off_frame_track, 1.0),

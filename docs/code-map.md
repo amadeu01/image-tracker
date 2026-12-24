@@ -312,10 +312,12 @@ for i in 0..n {
 
 "Average bar velocity" is **per rep**, not per video. `segment_reps` splits the
 velocity series into eccentric/concentric phases by the sign of `vy` (down vs
-up); `rep_metrics` aggregates each concentric phase:
+up); `rep_metrics` aggregates each concentric phase, which runs from
+`concentric_start` (first ascending sample) to `concentric_end`, so a pause at
+the bottom is not counted as ascent time:
 
 - **Mean velocity** = concentric displacement ÷ concentric duration (the VBT default)
-- **Peak velocity** = max `speed` in the phase
+- **Peak velocity** = max `|vy|` in the phase
 - **Velocity loss** = drop from rep 1's mean to the worst rep (fatigue proxy)
 
 ```mermaid
@@ -448,7 +450,7 @@ vetoes an identity change (the rack).
 every frame, gap open or not (audit F2).
 
 **How it's transformed & checked** (`motion.rs`): a `Track` carries position +
-velocity + an uncertainty radius. Two pieces:
+velocity + an uncertainty radius + the last real observation. Two pieces:
 
 ```rust
 // the search CENTERS on the prediction, not the last position (audit F1):
@@ -474,7 +476,9 @@ _   => Miss,     // too far to be physically real → rejected regardless of sco
 ```
 
 **How the state evolves:** on a `Found`, `Track::observed` re-derives velocity
-from the displacement and resets uncertainty to 0. On a `Miss`, `Track::coasted`
+from the displacement since the last real observation (over all the time since
+it, so coasted frames count and the coasted guess does not) and resets
+uncertainty to 0. On a `Miss`, `Track::coasted`
 moves along the prediction and *grows* uncertainty (`growth_per_second · dt`) —
 so the longer the bar is unseen, the wider the gate opens for reacquisition.
 `max_velocity` default is 3000 px/s. Note it's a *velocity* bound, not
@@ -558,6 +562,7 @@ did — never a verdict on whether it was right.
 | side panel (table/chart/education) | `crates/tracker-app/src/app/side_panel.rs`, `app/results/*` | `show` |
 | video panel (path overlay draw) | `crates/tracker-app/src/app/video_panel.rs` | `show` |
 | display-frame decode (scrubbing) | `crates/tracker-app/src/decode_worker.rs` | `run_decode_worker` |
+| which picture a frame index names, ffmpeg decode arguments | `crates/tracker-app/src/timeline.rs` | `sequential_decode_args`, `seek_args` |
 
 ---
 

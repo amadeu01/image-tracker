@@ -101,7 +101,9 @@ most reliably during a long tracking run and while scrubbing.
 **Root cause — display-frame decoding is synchronous on the UI thread.**
 `TrackerApp::ensure_texture` (`app/mod.rs`) runs every `update` and calls
 `FrameCache::get(current_frame)`. On a cache miss that calls
-`SeekingFrameDecoder::decode_frame` (`seek_source.rs`), which does:
+`SeekingFrameDecoder::decode_frame` (`seek_source.rs`), which does (the
+arguments are now built by `timeline::seek_args`, which leads in before the
+wanted index and resamples; see `docs/architecture.md`):
 
 ```rust
 let mut child = Command::new("ffmpeg").arg("-ss")…​.spawn()?;   // seek_source.rs:103

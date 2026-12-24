@@ -188,6 +188,13 @@ ultimately gets — the overlay, the CSV/JSON export, reps, velocities, the
 accuracy grade — is derived from a `BarPath`. It owns its invariants
 (monotonic frame indices, rational fps rather than a lossy float).
 
+A frame index is a time, not a stored picture: **index N means the picture on
+screen at time N / fps**. `tracker-app`'s `timeline.rs` owns that rule and
+builds the decode arguments, so the sequential decoder (tracking, overlay) and
+the seek decoder (scrubbing, thumbnails) resample the first video stream the
+same way. Where a variable-rate clip holds a picture for more than 30 frames,
+the seek decoder shows the later picture instead of the held one.
+
 ### The state machine
 
 `TrackingSession` (`session.rs`) is the domain's behavioural core, not an
@@ -235,10 +242,28 @@ enum Job {
 }
 ```
 
-Mutual exclusion is a compile-time fact — there is exactly one `job` field,
-and its variant *is* which job (if any) is active — so "start X while Y
-runs" is a match arm that doesn't exist rather than a guarded-against field
-combination. `TrackingRunState` (the tracking reducer's accumulated
+The enum makes the *field* exclusive, not the thread. There is exactly one
+`job` field, and its variant says which job `AppState` is listening to, but
+replacing the variant only drops a handle: the thread behind it runs on. One
+job at a time is therefore a rule kept at run time:
+
+- Every `can_*` predicate that leads to a new job, and `can_start_new_session`,
+  requires `is_idle()`. Nothing cancels a running job to make room; the
+  toolbar disables Track, Re-track and New session and says what they are
+  waiting for.
+- Dropping a `TrackingHandle` sends Stop, so a run nobody can reach any more
+  (another video was opened) ends with its ffmpeg. The worker looks for Stop
+  between frames of the run, so one still decoding up to the Seed's frame
+  finishes that first. A benchmark whose handle is gone finishes the strategy
+  it is on and starts no other.
+- An export cannot be cancelled. Opening another video drops its handle, and it
+  writes its files to the end, unreported. The new session starts idle, so
+  reopening the same video meanwhile can run a second export to the same
+  paths, and whichever finishes last wins. Each file stays whole, because
+  every export (MP4, CSV, JSON and both reps files) is written to its own
+  temporary file and renamed (`partial_file.rs`).
+
+`TrackingRunState` (the tracking reducer's accumulated
 state — last frame, error, gap count) deliberately stays a top-level
 `AppState` field rather than a `Job::Tracking` payload: several call sites
 (the bottom status bar's error/paused line) read it *after* the job has
@@ -311,7 +336,9 @@ reintroduce — by humans and by LLMs alike.
 - TDD is mandatory for new work: one failing test, minimal code to green,
   refactor.
 - No `unwrap()` outside tests.
-- Tests needing real ffmpeg are `#[ignore]`d and run manually.
+- Tests needing real ffmpeg run with the rest (CI installs it). They use the
+  tracked `test_videos/` clips or generate their own with ffmpeg in a temp dir,
+  with the built-in `mpeg4` encoder unless the point is the H.264 output.
 
 ### Correctness is graded, not self-reported
 

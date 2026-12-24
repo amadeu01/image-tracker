@@ -80,6 +80,11 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 let can_edit_seed = state.can_edit_seed();
                 let can_edit_cal = state.can_edit_calibration();
 
+                // Mode buttons take effect after the length field below is
+                // drawn: a click that leaves the field must let it apply its
+                // text first, even when press and release share a frame.
+                let mut seed_clicked = false;
+                let mut calibrate_clicked = false;
                 let label = if state.mode() == Mode::PlacingSeed {
                     "Placing Seed"
                 } else {
@@ -95,7 +100,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     )
                     .clicked()
                 {
-                    state.toggle_placing_seed();
+                    seed_clicked = true;
                 }
                 // Key toggle, e.g. 's' for seed placement — guarded against
                 // text fields, modified combos, and active tracking runs.
@@ -128,7 +133,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     )
                     .clicked()
                 {
-                    state.toggle_calibrating();
+                    calibrate_clicked = true;
                 }
                 // Key toggle, 'c' for calibration — guarded against text
                 // fields, modified combos, and active tracking runs.
@@ -152,7 +157,10 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         .add(
                             egui::DragValue::new(&mut meters)
                                 .speed(0.001)
-                                .range(0.001..=10.0),
+                                .range(0.001..=10.0)
+                                // Half-typed text such as "0" must not reach
+                                // the Calibration; dragging is still live.
+                                .update_while_editing(false),
                         )
                         .on_hover_text(
                             "real-world distance between the two calibration points, in meters \
@@ -162,6 +170,12 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     {
                         state.set_calibration_length(meters);
                     }
+                }
+                if seed_clicked {
+                    state.toggle_placing_seed();
+                }
+                if calibrate_clicked {
+                    state.toggle_calibrating();
                 }
 
                 ui.separator();
@@ -223,37 +237,38 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         state.pause_tracking();
                     }
                     finish_discard_buttons(ui, state);
-                } else if ui
-                    .add_enabled(state.can_start_tracking(), egui::Button::new("Track"))
-                    .on_hover_text("start tracking the seeded object from its frame to the end")
-                    .clicked()
-                {
+                } else if job_button(
+                    ui,
+                    state,
+                    state.can_start_tracking(),
+                    "Track",
+                    "start tracking the seeded object from its frame to the end",
+                ) {
                     state.start_tracking();
                 }
 
-                if state.can_start_new_session() || state.can_retrack() {
+                // Shown throughout Review, so a running export disables them
+                // rather than making them vanish.
+                if state.in_review() {
                     ui.separator();
-                    if ui
-                        .add_enabled(state.can_retrack(), egui::Button::new("Re-track"))
-                        .on_hover_text(
-                            "clear this run's results and immediately start a new run \
+                    if job_button(
+                        ui,
+                        state,
+                        state.can_retrack(),
+                        "Re-track",
+                        "clear this run's results and immediately start a new run \
                          from the same seed and calibration",
-                        )
-                        .clicked()
-                    {
+                    ) {
                         state.retrack();
                     }
-                    if ui
-                        .add_enabled(
-                            state.can_start_new_session(),
-                            egui::Button::new("New session"),
-                        )
-                        .on_hover_text(
-                            "clear the seed, calibration, and results and start over \
+                    if job_button(
+                        ui,
+                        state,
+                        state.can_start_new_session(),
+                        "New session",
+                        "clear the seed, calibration, and results and start over \
                          on the same video",
-                        )
-                        .clicked()
-                    {
+                    ) {
                         state.start_new_session();
                     }
                 }
@@ -273,6 +288,32 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 }
             });
         });
+}
+
+/// A button that a running job can disable, saying what it is waiting for.
+/// Returns whether it was clicked.
+fn job_button(
+    ui: &mut egui::Ui,
+    state: &super::state::AppState,
+    enabled: bool,
+    label: &str,
+    hover: &str,
+) -> bool {
+    let response = ui
+        .add_enabled(enabled, egui::Button::new(label))
+        .on_hover_text(hover);
+    say_why_it_waits(response, state).clicked()
+}
+
+/// Gives a button disabled by a running job the reason as its hover text.
+pub(super) fn say_why_it_waits(
+    response: egui::Response,
+    state: &super::state::AppState,
+) -> egui::Response {
+    match state.busy_hint() {
+        Some(why) => response.on_disabled_hover_text(why),
+        None => response,
+    }
 }
 
 /// Finish/Discard controls for an active run (task 15.4): shown both in the

@@ -109,18 +109,27 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                     // forever instead of advancing to where the session had
                     // actually paused.
                     let video_frame_index = seed_frame_index + session.frame_index();
+                    // A sample older than the current frame means a gap is
+                    // open: this frame is being coasted over, so say so
+                    // rather than repeating the old sample's `Tracked`. The
+                    // position stays at that last sample.
+                    let source = if last.frame_index < session.frame_index() {
+                        SampleSource::Interpolated
+                    } else {
+                        last.source
+                    };
                     tracing::trace!(
                         video_frame_index,
                         x = last.position.x,
                         y = last.position.y,
-                        source = ?last.source,
+                        source = ?source,
                         state = ?session.state(),
                         "frame processed"
                     );
                     let _ = tx.send(TrackingMessage::Progress {
                         video_frame_index,
                         position: last.position,
-                        source: last.source,
+                        source,
                         state: session.state(),
                     });
                 }
@@ -293,6 +302,132 @@ mod tests {
             data.extend(synthetic_frame_bytes(width, height, i.wrapping_add(1)));
         }
         FfmpegFrameSource::from_reader(Cursor::new(data), width, height)
+    }
+
+    /// Runs the loop over `frames` frames with a tracker that misses on the
+    /// step calls in `miss_range`, returning every message it sent. The reseed
+    /// channel is closed, so a `NeedsReseed` pause ends the run.
+    fn messages_with_misses(frames: u8, miss_range: (u64, u64)) -> Vec<TrackingMessage> {
+        let mut source = frame_source_with(2, 2, frames);
+        let tracker = ScriptedTracker {
+            miss_range: Some(miss_range),
+            low_confidence_range: None,
+            frames_seen: 0,
+            position: Point::new(1.0, 1.0),
+        };
+        let mut session = TrackingSession::new(
+            tracker,
+            0,
+            Point::new(1.0, 1.0),
+            session_config(TrackerTuning::default()),
+        );
+        let (tx, rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        drop(reseed_tx);
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+        rx.try_iter().collect()
+    }
+
+    /// Misses on two separate stretches of step calls: frames 4..=7 (short
+    /// enough to coast) and frames 10..=15 (long enough to pause).
+    struct TwoGapTracker {
+        calls: u64,
+    }
+
+    impl Tracker for TwoGapTracker {
+        fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            let call = self.calls;
+            self.calls += 1;
+            if (3..=6).contains(&call) || (9..=14).contains(&call) {
+                StepOutcome::Miss
+            } else {
+                StepOutcome::Found {
+                    position: Point::new(1.0, 1.0),
+                    score: 1.0,
+                    identity_confidence: 1.0,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_counts_match_the_path_after_a_coasted_gap_and_a_manual_reseed() {
+        let mut source = frame_source_with(2, 2, 20);
+        let mut session = TrackingSession::new(
+            TwoGapTracker { calls: 0 },
+            0,
+            Point::new(1.0, 1.0),
+            session_config(TrackerTuning::default()),
+        );
+        let (tx, rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        reseed_tx
+            .send(ReseedCommand {
+                video_frame_index: 15,
+                position: Point::new(1.0, 1.0),
+            })
+            .unwrap();
+
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+
+        let mut run = TrackingRunState::started();
+        for message in rx.try_iter() {
+            run.apply(message);
+            // The GUI clears the pause as soon as it sends the reseed, before
+            // the worker's answer arrives. That must not hide the reseed.
+            if run.session_state == Some(SessionState::NeedsReseed) {
+                run.session_state = Some(SessionState::Tracking);
+            }
+        }
+        assert_eq!(session.gaps().len(), 2);
+        assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+    }
+
+    #[test]
+    fn coasted_frames_are_reported_as_interpolated() {
+        // Step calls 3..=6 are frames 4..=7: a gap short enough to coast.
+        let reported: Vec<(u64, SampleSource)> = messages_with_misses(9, (3, 6))
+            .iter()
+            .filter_map(|m| match m {
+                TrackingMessage::Progress {
+                    video_frame_index,
+                    source,
+                    ..
+                } => Some((*video_frame_index, *source)),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = (1..=9)
+            .map(|frame| {
+                let source = if (4..=7).contains(&frame) {
+                    SampleSource::Interpolated
+                } else {
+                    SampleSource::Tracked
+                };
+                (frame, source)
+            })
+            .collect();
+        assert_eq!(reported, expected);
     }
 
     // -- PLAN 10.1 regression: worker must terminate at decode EOF ---------
@@ -828,5 +963,105 @@ mod tests {
 
         assert!(result.is_ok());
         assert_eq!(rx.try_iter().count(), 0, "no frames should have been read");
+    }
+
+    /// A source that reports when the loop first asks for a frame and holds
+    /// it there until the test releases it.
+    struct GatedSource {
+        frames: FfmpegFrameSource<Cursor<Vec<u8>>>,
+        asked: Sender<()>,
+        release: Receiver<()>,
+        held: bool,
+    }
+
+    impl FrameSource for GatedSource {
+        type Error = crate::ffmpeg_source::FfmpegDecodeError;
+
+        fn next_frame(&mut self) -> Result<Option<Frame>, Self::Error> {
+            if !std::mem::replace(&mut self.held, true) {
+                let _ = self.asked.send(());
+                let _ = self.release.recv();
+            }
+            self.frames.next_frame()
+        }
+    }
+
+    /// Runs the loop over 200 frames on its own thread behind a
+    /// `TrackingHandle`, drops the handle and returns whether the worker
+    /// stopped early and how many frames it left unread. A `paused` run is
+    /// paused before its first frame; otherwise the handle is dropped once
+    /// the loop is reading.
+    fn drop_the_handle_mid_run(paused: bool) -> (bool, usize) {
+        const WAIT: Duration = Duration::from_secs(30);
+        let (messages_tx, messages) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        let handle = TrackingHandle {
+            messages,
+            reseed_tx,
+            control_tx,
+        };
+        let (asked_tx, asked) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
+        if paused {
+            handle.pause();
+        }
+        thread::spawn(move || {
+            let mut source = GatedSource {
+                frames: frame_source_with(2, 2, 200),
+                asked: asked_tx,
+                release: release_rx,
+                held: false,
+            };
+            let tracker = ScriptedTracker {
+                miss_range: None,
+                low_confidence_range: None,
+                frames_seen: 0,
+                position: Point::new(1.0, 1.0),
+            };
+            let mut session = TrackingSession::new(
+                tracker,
+                0,
+                Point::new(1.0, 1.0),
+                session_config(TrackerTuning::default()),
+            );
+            let outcome = run_tracking_loop(
+                &mut source,
+                &mut session,
+                0,
+                1.0,
+                &messages_tx,
+                &reseed_rx,
+                &control_rx,
+            );
+            let stopped = matches!(outcome, Ok(LoopOutcome::Stopped));
+            let mut unread = 0;
+            while let Ok(Some(_)) = source.frames.next_frame() {
+                unread += 1;
+            }
+            let _ = ended_tx.send((stopped, unread));
+        });
+
+        if !paused {
+            asked.recv_timeout(WAIT).expect("the worker never read");
+        }
+        drop(handle);
+        let _ = release.send(());
+        ended.recv_timeout(WAIT).expect("the worker never ended")
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_running_worker() {
+        let (stopped, unread) = drop_the_handle_mid_run(false);
+        assert!(stopped, "the worker read on to the end of the video");
+        assert_eq!(unread, 199, "only the frame it was already reading");
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_paused_worker() {
+        let (stopped, unread) = drop_the_handle_mid_run(true);
+        assert!(stopped);
+        assert_eq!(unread, 200);
     }
 }

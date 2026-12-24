@@ -77,9 +77,6 @@ pub struct TrackerApp {
     thumbnail_textures: Vec<Option<egui::TextureHandle>>,
     /// `None` = follow OS appearance, `Some(true)` = dark, `Some(false)` = light.
     theme_override: Option<bool>,
-    /// Last OS appearance observed before/outside an explicit override, so
-    /// cycling back to System immediately restores the real OS theme (U1.1).
-    system_dark_mode: Option<bool>,
     pub filmstrip_override: Option<bool>,
     /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
     pub viewport: viewport::VideoViewport,
@@ -96,6 +93,12 @@ pub struct TrackerApp {
     /// off-thread after 600ms idle or on `App::on_exit` — never synchronous
     /// disk I/O inside `update()` (`docs/gui-threading.md`).
     pending_window_save: Option<(Instant, [f32; 2])>,
+}
+
+/// The OS appearance as egui-winit reports it, dark when the platform does not
+/// say. Not read back from the context's visuals: those are our own chrome.
+fn system_is_dark(ctx: &egui::Context) -> bool {
+    ctx.system_theme() != Some(egui::Theme::Light)
 }
 
 impl TrackerApp {
@@ -120,7 +123,6 @@ impl TrackerApp {
             thumbnails: None,
             thumbnail_textures: Vec::new(),
             theme_override: theme::load_override(),
-            system_dark_mode: None,
             filmstrip_override: None,
             viewport: viewport::VideoViewport::default(),
             space_pan_used: false,
@@ -149,10 +151,19 @@ impl TrackerApp {
                 theme::save_override(dark);
             }
             None => {
-                let sys_dark = self.system_dark_mode.unwrap_or(true);
-                palette::apply_chrome(ctx, sys_dark);
+                palette::apply_chrome(ctx, system_is_dark(ctx));
                 theme::clear_override();
             }
+        }
+    }
+
+    /// Keeps our chrome visuals installed (13.7 + U1.1): the override if the
+    /// user set one, else the OS theme.
+    fn sync_theme(&self, ctx: &egui::Context) {
+        let dark = self.theme_override.unwrap_or_else(|| system_is_dark(ctx));
+        let visuals = &ctx.style().visuals;
+        if visuals.dark_mode != dark || visuals.panel_fill != palette::chrome_palette(dark).app_bg {
+            palette::apply_chrome(ctx, dark);
         }
     }
 
@@ -478,21 +489,7 @@ impl eframe::App for TrackerApp {
         }
     }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Track OS theme + keep our chrome visuals installed (13.7 + U1.1).
-        {
-            let visuals = ctx.style().visuals.clone();
-            if self.system_dark_mode.is_none() || self.theme_override.is_none() {
-                self.system_dark_mode = Some(visuals.dark_mode);
-            }
-            let dark = self
-                .theme_override
-                .unwrap_or_else(|| self.system_dark_mode.unwrap_or(visuals.dark_mode));
-            if visuals.dark_mode != dark
-                || visuals.panel_fill != palette::chrome_palette(dark).app_bg
-            {
-                palette::apply_chrome(ctx, dark);
-            }
-        }
+        self.sync_theme(ctx);
 
         // Drag-and-drop video open (U1.4).
         if let Some(dropped) =
@@ -1066,6 +1063,31 @@ mod tests {
     }
 
     #[test]
+    fn auto_theme_follows_an_os_change_made_during_an_override() {
+        use egui::Theme::{Dark, Light};
+        let ctx = egui::Context::default();
+        let mut app = TrackerApp::empty();
+        // Set the field rather than calling `cycle_theme`, which writes the
+        // user's settings file.
+        let mut dark_after_frame = |theme_override: Option<bool>, os: egui::Theme| {
+            app.theme_override = theme_override;
+            let input = egui::RawInput {
+                system_theme: Some(os),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.sync_theme(ctx));
+            ctx.style().visuals.dark_mode
+        };
+
+        assert!(!dark_after_frame(None, Light));
+        assert!(dark_after_frame(Some(true), Light));
+        assert!(dark_after_frame(Some(true), Dark));
+        assert!(!dark_after_frame(Some(false), Dark));
+        assert!(dark_after_frame(None, Dark), "Auto must follow the dark OS");
+        assert!(!dark_after_frame(None, Light), "and follow it back");
+    }
+
+    #[test]
     fn decode_error_does_not_re_request_failed_frame_until_frame_changes() {
         struct CountingFailDecoder {
             calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1089,7 +1111,10 @@ mod tests {
             frame_count: Some(10),
             rotation: None,
         };
-        app.state = Some(AppState::new(PathBuf::from("x.mp4"), meta));
+        app.state = Some(AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta,
+        ));
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         app.decode = Some(decode_worker::spawn_decode_worker(
             CountingFailDecoder {
@@ -1120,5 +1145,363 @@ mod tests {
             1,
             "failed frame must not trigger an infinite retry loop"
         );
+    }
+
+    const VIDEO_SCREEN: [f32; 2] = [800.0, 600.0];
+
+    /// One frame of the video panel alone, returning the strings it painted.
+    fn run_video_frame(
+        ctx: &egui::Context,
+        app: &mut TrackerApp,
+        events: Vec<egui::Event>,
+    ) -> Vec<String> {
+        let mut raw = raw_input(VIDEO_SCREEN[0], VIDEO_SCREEN[1]);
+        raw.events = events;
+        let out = ctx.run(raw, |ctx| video_panel::show(app, ctx));
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Clicks the middle of the video, which is the middle of the picture.
+    fn click_video_center(ctx: &egui::Context, app: &mut TrackerApp) {
+        let pos = egui::pos2(VIDEO_SCREEN[0] / 2.0, VIDEO_SCREEN[1] / 2.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_video_frame(ctx, app, vec![]);
+        run_video_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        run_video_frame(ctx, app, vec![button(true)]);
+        run_video_frame(ctx, app, vec![button(false)]);
+    }
+
+    #[test]
+    fn seed_click_is_refused_while_the_picture_shows_another_frame() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_placing_seed();
+        // The picture still shows frame 0.
+        state.set_frame(40);
+
+        click_video_center(&ctx, &mut app);
+        let state = app.state.as_ref().unwrap();
+        assert_eq!(state.seed, None);
+        assert_eq!(
+            state.status(),
+            "This frame's picture is still loading. Click again when it shows."
+        );
+
+        app.texture_frame = Some(40);
+        click_video_center(&ctx, &mut app);
+        let seed = app.state.as_ref().unwrap().seed;
+        assert_eq!(seed.map(|s| s.frame_index), Some(40));
+    }
+
+    #[test]
+    fn a_refused_seed_click_keeps_the_decode_error_on_screen() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_placing_seed();
+        state.set_frame(40);
+        state.set_status("failed to decode frame 40: broken");
+        app.failed_decode_frame = Some(40);
+
+        click_video_center(&ctx, &mut app);
+        let state = app.state.as_ref().unwrap();
+        assert_eq!(state.seed, None);
+        assert_eq!(state.status(), "failed to decode frame 40: broken");
+    }
+
+    #[test]
+    fn calibration_clicks_do_not_wait_for_the_picture() {
+        let ctx = egui::Context::default();
+        let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_calibrating();
+        state.set_frame(40);
+
+        click_video_center(&ctx, &mut app);
+        assert!(matches!(
+            app.state.as_ref().unwrap().mode(),
+            Mode::Calibrating {
+                first_point: Some(_),
+                ..
+            }
+        ));
+    }
+
+    /// Hovers the picture, scrolls up over it and returns what was painted.
+    fn scroll_over_video(ctx: &egui::Context, app: &mut TrackerApp) -> Vec<String> {
+        let pos = egui::pos2(VIDEO_SCREEN[0] / 2.0, VIDEO_SCREEN[1] / 2.0);
+        run_video_frame(ctx, app, vec![]);
+        run_video_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 200.0),
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_video_frame(ctx, app, vec![wheel]);
+        // Smooth scrolling arrives over several frames.
+        let mut texts = Vec::new();
+        for _ in 0..30 {
+            texts = run_video_frame(ctx, app, vec![]);
+        }
+        texts
+    }
+
+    #[test]
+    fn scrolling_resizes_the_patch_only_before_a_run() {
+        for tracking in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = make_app_with_video(&ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+            let state = app.state.as_mut().unwrap();
+            state.toggle_placing_seed();
+            if tracking {
+                // A run paused for a reseed: seed placement is armed again.
+                state.place_seed(tracker_core::Point::new(200.0, 150.0));
+                state.start_tracking();
+                state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+                state.toggle_placing_seed();
+                assert!(state.is_awaiting_reseed());
+                assert_eq!(state.mode(), Mode::PlacingSeed);
+            }
+            let radius = state.settings().patch_radius;
+
+            let texts = scroll_over_video(&ctx, &mut app);
+            let state = app.state.as_ref().unwrap();
+            let hint = texts.iter().find(|t| t.starts_with("patch "));
+            let hint = hint.unwrap_or_else(|| panic!("no patch hint in {texts:?}"));
+            if tracking {
+                assert_eq!(state.settings().patch_radius, radius);
+                assert!(!hint.contains("scroll to resize"), "{hint}");
+            } else {
+                assert!(state.settings().patch_radius > radius);
+                assert!(hint.contains("scroll to resize"), "{hint}");
+            }
+        }
+    }
+
+    // -- The calibration length field in the toolbar ----------------------
+
+    type Painted = Vec<(String, egui::Pos2)>;
+
+    /// One frame of the toolbar and both panels below it, returning each
+    /// painted string with the middle of where it was painted.
+    fn run_editor_frame(
+        ctx: &egui::Context,
+        app: &mut TrackerApp,
+        events: Vec<egui::Event>,
+    ) -> Painted {
+        fn walk(shape: &egui::Shape, out: &mut Painted) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    shape.visual_bounding_rect().center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut raw = raw_input(1600.0, 900.0);
+        raw.events = events;
+        let out = ctx.run(raw, |ctx| {
+            toolbar::show(ctx, app);
+            side_panel::show(ctx, app.state.as_mut());
+            video_panel::show(app, ctx);
+        });
+        let mut painted = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
+        painted
+    }
+
+    fn position_of(painted: &Painted, text: &str) -> egui::Pos2 {
+        let found = painted.iter().find(|(t, _)| t == text);
+        found
+            .unwrap_or_else(|| panic!("no {text:?} in {painted:?}"))
+            .1
+    }
+
+    fn primary_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Presses and releases at `pos`, over two frames or, as a trackpad tap
+    /// can arrive, within one.
+    fn click_at(ctx: &egui::Context, app: &mut TrackerApp, pos: egui::Pos2, one_frame: bool) {
+        run_editor_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        if one_frame {
+            let tap = vec![primary_button(pos, true), primary_button(pos, false)];
+            run_editor_frame(ctx, app, tap);
+        } else {
+            run_editor_frame(ctx, app, vec![primary_button(pos, true)]);
+            run_editor_frame(ctx, app, vec![primary_button(pos, false)]);
+        }
+        run_editor_frame(ctx, app, vec![]);
+    }
+
+    /// Calibrate open with a 100 px pair placed at the default 0.450 m.
+    fn calibrating_app(ctx: &egui::Context) -> TrackerApp {
+        let mut app = make_app_with_video(ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
+        let state = app.state.as_mut().unwrap();
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        app
+    }
+
+    /// The same, over a finished two-rep run with the second rep selected.
+    fn calibrating_review_app(ctx: &egui::Context) -> TrackerApp {
+        let mut app = calibrating_app(ctx);
+        let state = app.state.as_mut().unwrap();
+        let bar_path = multi_rep_bar_path(2);
+        state.bar_path = Some(bar_path.clone());
+        state.results = Some(state::SessionResults::build(bar_path, state.calibration, 0));
+        state.select_rep(1);
+        app
+    }
+
+    fn px_per_meter(app: &TrackerApp) -> f64 {
+        let calibration = app.state.as_ref().unwrap().calibration;
+        calibration.expect("calibrated").px_per_meter()
+    }
+
+    fn rep_count(app: &TrackerApp) -> usize {
+        let results = app.state.as_ref().unwrap().results.as_ref();
+        results.map_or(0, |r| r.reps.len())
+    }
+
+    /// Opens the length field and types `0.35` a key at a time, asserting
+    /// nothing is applied while the edit is still going on.
+    fn type_length(ctx: &egui::Context, app: &mut TrackerApp) {
+        run_editor_frame(ctx, app, vec![]);
+        let painted = run_editor_frame(ctx, app, vec![]);
+        click_at(ctx, app, position_of(&painted, "0.450"), false);
+        let reps = rep_count(app);
+        let selected = app.state.as_ref().unwrap().selected_rep;
+        for typed in ["0", ".", "3", "5"] {
+            run_editor_frame(ctx, app, vec![egui::Event::Text(typed.to_string())]);
+            run_editor_frame(ctx, app, vec![]);
+            assert!(
+                (px_per_meter(app) - 100.0 / 0.45).abs() < 1e-6,
+                "applied while typing {typed:?}: {} px/m",
+                px_per_meter(app)
+            );
+            assert_eq!(rep_count(app), reps, "after typing {typed:?}");
+            assert_eq!(app.state.as_ref().unwrap().selected_rep, selected);
+        }
+    }
+
+    fn assert_typed_length_applied(app: &TrackerApp, how: &str) {
+        assert!(
+            (px_per_meter(app) - 100.0 / 0.35).abs() < 1e-6,
+            "{how}: {} px/m",
+            px_per_meter(app)
+        );
+    }
+
+    #[test]
+    fn a_typed_length_applies_once_the_edit_ends() {
+        for how in ["Enter", "Tab", "click on the video"] {
+            let ctx = egui::Context::default();
+            let mut app = calibrating_review_app(&ctx);
+            assert_eq!(rep_count(&app), 2);
+            type_length(&ctx, &mut app);
+            match how {
+                "Enter" => drop(run_editor_frame(
+                    &ctx,
+                    &mut app,
+                    vec![key(egui::Key::Enter)],
+                )),
+                "Tab" => drop(run_editor_frame(&ctx, &mut app, vec![key(egui::Key::Tab)])),
+                _ => click_at(&ctx, &mut app, egui::pos2(500.0, 500.0), false),
+            }
+            for _ in 0..3 {
+                run_editor_frame(&ctx, &mut app, vec![]);
+            }
+            assert_typed_length_applied(&app, how);
+            assert_eq!(rep_count(&app), 2, "{how}");
+            assert_eq!(app.state.as_ref().unwrap().selected_rep, Some(1), "{how}");
+        }
+    }
+
+    #[test]
+    fn a_typed_length_survives_leaving_the_field_for_a_mode_button() {
+        for button in ["Calibrating", "Place Seed"] {
+            for one_frame in [false, true] {
+                let ctx = egui::Context::default();
+                let mut app = calibrating_review_app(&ctx);
+                type_length(&ctx, &mut app);
+                let painted = run_editor_frame(&ctx, &mut app, vec![]);
+                click_at(&ctx, &mut app, position_of(&painted, button), one_frame);
+
+                let how = format!("{button}, one_frame={one_frame}");
+                assert!(!matches!(
+                    app.state.as_ref().unwrap().mode(),
+                    Mode::Calibrating { .. }
+                ));
+                assert_typed_length_applied(&app, &how);
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_length_survives_going_straight_to_track() {
+        for one_frame in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = calibrating_app(&ctx);
+            let state = app.state.as_mut().unwrap();
+            state.toggle_placing_seed();
+            state.place_seed(tracker_core::Point::new(200.0, 150.0));
+            state.toggle_calibrating();
+            state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+            state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+
+            type_length(&ctx, &mut app);
+            let painted = run_editor_frame(&ctx, &mut app, vec![]);
+            click_at(&ctx, &mut app, position_of(&painted, "Track"), one_frame);
+
+            assert!(app.state.as_ref().unwrap().is_tracking());
+            assert_typed_length_applied(&app, &format!("Track, one_frame={one_frame}"));
+        }
+    }
+
+    #[test]
+    fn dragging_the_length_applies_while_the_button_is_held() {
+        let ctx = egui::Context::default();
+        let mut app = calibrating_review_app(&ctx);
+        run_editor_frame(&ctx, &mut app, vec![]);
+        let painted = run_editor_frame(&ctx, &mut app, vec![]);
+        let field = position_of(&painted, "0.450");
+        run_editor_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(field)]);
+        run_editor_frame(&ctx, &mut app, vec![primary_button(field, true)]);
+        for dx in [20.0, 40.0] {
+            let to = field + egui::vec2(dx, 0.0);
+            run_editor_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(to)]);
+        }
+        assert!(px_per_meter(&app) < 100.0 / 0.45 - 1.0);
     }
 }

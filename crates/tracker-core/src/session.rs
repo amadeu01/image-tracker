@@ -682,6 +682,34 @@ mod tests {
         assert!(samples[2].position.x < 18.0);
     }
 
+    /// A bar that runs ahead of the coasted guess and then stops while
+    /// hidden must still be there on the frame after it is reacquired.
+    #[test]
+    fn bar_that_stops_during_a_gap_is_still_tracked_afterwards() {
+        let (width, height) = (100, 40);
+        let at = |x: i64| frame_with_square(width, height, x, 10, 4);
+        let seed = Point::new(12.0, 12.0);
+        let config = TemplateTrackerConfig::builder()
+            .patch_radius(2)
+            .search_radius(12)
+            .min_score(0.5)
+            .build();
+        let tracker = TemplateTracker::new(&at(10), seed, config).unwrap();
+        let session_config = TrackingSessionConfig::builder().coast_limit(5).build();
+        let mut session = TrackingSession::new(tracker, 0, seed, session_config);
+
+        session.step(&at(16), 1.0); // centre 18: 6px per frame
+        for _ in 0..3 {
+            session.step(&blank_frame(width, height), 1.0);
+        }
+        session.step(&at(50), 1.0); // reacquired at centre 52, stopped there
+        session.step(&at(50), 1.0);
+
+        let last = *session.samples().last().unwrap();
+        assert_eq!(last.frame_index, 6, "the stationary bar was lost");
+        assert_eq!(last.position, Point::new(52.0, 12.0));
+    }
+
     #[test]
     fn gap_exceeding_coast_limit_pauses_session() {
         let mut session = make_session(2); // limit 2: 3rd consecutive miss trips it

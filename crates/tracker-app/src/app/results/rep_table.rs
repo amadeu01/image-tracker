@@ -247,7 +247,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         col(2, &row.peak, text_color);
         col(3, &row.mean, text_color);
         match row.loss {
-            Some(loss) => col(4, &format!("-{:.1}%", loss.max(0.0)), loss_color),
+            Some(loss) => col(4, &palette::format_velocity_loss(loss), loss_color),
             None => col(4, "—", weak_color),
         }
         // ▶ (or ■ while looping) button, right-aligned; its response is
@@ -317,7 +317,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             state.settings().burn_overlay_in_rep_clips,
         );
     }
-    if ui
+    let button = ui
         .add_enabled(
             state.can_export_rep_clips(),
             egui::Button::new("Export all rep clips"),
@@ -325,9 +325,8 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         .on_hover_text(
             "write one <video>.repNN.mp4 per rep next to the video \
              (ffmpeg, in the background)",
-        )
-        .clicked()
-    {
+        );
+    if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
         state.start_rep_clip_export();
     }
 }
