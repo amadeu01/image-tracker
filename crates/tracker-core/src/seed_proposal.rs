@@ -21,9 +21,7 @@
 //! frames, so confidence is derived from track length, persistence, vertical
 //! travel and ambiguity, never from score differences.
 
-mod config;
-
-pub use config::{SeedProposalConfig, SeedProposalConfigBuilder};
+mod limits;
 
 use crate::geometry::Point;
 use crate::lift::{
@@ -32,6 +30,7 @@ use crate::lift::{
 };
 use crate::plate_finder::PlateCandidate;
 use crate::stroke::strokes;
+use limits::*;
 
 /// Plate candidates found in one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,10 +65,6 @@ struct Linked {
 
 type Track = Vec<Linked>;
 
-fn finite_point(p: Point) -> bool {
-    p.x.is_finite() && p.y.is_finite()
-}
-
 fn median(values: &mut [f64]) -> f64 {
     values.sort_by(|a, b| a.total_cmp(b));
     let n = values.len();
@@ -95,58 +90,37 @@ fn dist_plates(a: Point, b: Point, diameter: f64) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt() / diameter
 }
 
-/// Valid samples, sorted by frame index with duplicate indices merged.
-fn clean_samples(detections: &[FrameDetections]) -> Vec<(u64, Vec<&PlateCandidate>)> {
-    let mut frames: Vec<&FrameDetections> = detections.iter().collect();
-    frames.sort_by_key(|f| f.frame_index);
-    let mut out: Vec<(u64, Vec<&PlateCandidate>)> = Vec::new();
-    for f in frames {
-        let valid = f
-            .candidates
-            .iter()
-            .filter(|c| finite_point(c.center) && c.radius_px.is_finite() && c.radius_px > 0.0);
-        match out.last_mut() {
-            Some((idx, cs)) if *idx == f.frame_index => cs.extend(valid),
-            _ => out.push((f.frame_index, valid.collect())),
-        }
-    }
-    out
-}
-
 fn linked(sample: usize, frame_index: u64, c: &PlateCandidate) -> Linked {
     Linked {
         sample,
         frame_index,
         center: c.center,
-        sleeve: c.sleeve_end.filter(|p| finite_point(*p)),
+        sleeve: c.sleeve_end,
         diameter_px: c.radius_px * 2.0,
     }
 }
 
 /// Tracks of circles followed from sample to sample, occlusions not bridged.
-fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
-    let samples = clean_samples(detections);
+fn link_samples(samples: &[FrameDetections], limits: &ClipLimits) -> Vec<Track> {
     let mut tracks: Vec<Track> = Vec::new();
-    for (s, (frame_index, cands)) in samples.iter().enumerate() {
+    for (s, sample) in samples.iter().enumerate() {
+        let cands = &sample.candidates;
         // All (track, candidate) pairs inside the gates, closest first.
         let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
         for (ti, track) in tracks.iter().enumerate() {
             let last = track[track.len() - 1];
-            if s - last.sample > config.max_gap_samples + 1 {
+            if s - last.sample > limits.link_gap + 1 {
                 continue;
             }
-            let elapsed = frame_index.saturating_sub(last.frame_index);
-            if elapsed == 0 {
-                continue;
-            }
+            let elapsed = sample.frame_index.saturating_sub(last.frame_index);
             let reference = recent_diameter(track);
             for (ci, c) in cands.iter().enumerate() {
-                if !size_consistent(c.radius_px * 2.0, reference, config.size_ratio_tolerance) {
+                if !size_consistent(c.radius_px * 2.0, reference, LINK_SIZE_TOLERANCE) {
                     continue;
                 }
                 let per_frame =
                     dist_plates(c.center, last.center, last.diameter_px) / elapsed as f64;
-                if per_frame <= config.link_gate_plates_per_frame {
+                if per_frame <= limits.link_speed {
                     pairs.push((per_frame, ti, ci));
                 }
             }
@@ -154,14 +128,14 @@ fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> 
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut track_taken = vec![false; tracks.len()];
         let mut cand_taken = vec![false; cands.len()];
-        let make = |c: &PlateCandidate| linked(s, *frame_index, c);
+        let make = |c: &PlateCandidate| linked(s, sample.frame_index, c);
         for (_, ti, ci) in pairs {
             if track_taken[ti] || cand_taken[ci] {
                 continue;
             }
             track_taken[ti] = true;
             cand_taken[ci] = true;
-            tracks[ti].push(make(cands[ci]));
+            tracks[ti].push(make(&cands[ci]));
         }
         for (ci, c) in cands.iter().enumerate() {
             if !cand_taken[ci] {
@@ -175,7 +149,7 @@ fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> 
 /// Bridge occlusions: join a track's end to a later track's start when the
 /// implied speed and the diameter are consistent (merge-only gates). Pairs are
 /// taken cheapest first by combined speed and size deviation.
-fn merge_tracks(tracks: Vec<Track>, config: &SeedProposalConfig) -> Vec<Track> {
+fn merge_tracks(tracks: Vec<Track>, limits: &ClipLimits) -> Vec<Track> {
     let n = tracks.len();
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&i| tracks[i][0].sample);
@@ -187,26 +161,16 @@ fn merge_tracks(tracks: Vec<Track>, config: &SeedProposalConfig) -> Vec<Track> {
         let lo = starts.partition_point(|&s| s <= end.sample);
         for &b in order[lo..].iter() {
             let first = tracks[b][0];
-            if first.sample - end.sample > config.merge_gap_samples {
+            if first.sample - end.sample > limits.merge_gap {
                 break;
             }
+            let size_off = (first.diameter_px / recent_diameter(&tracks[a]) - 1.0).abs();
             let elapsed = first.frame_index.saturating_sub(end.frame_index);
-            if elapsed == 0
-                || !size_consistent(
-                    first.diameter_px,
-                    recent_diameter(&tracks[a]),
-                    config.merge_size_tolerance,
-                )
-            {
-                continue;
-            }
             let per_frame = dist_plates(first.center, end.center, end.diameter_px) / elapsed as f64;
-            if per_frame <= config.merge_speed_gate_plates_per_frame {
+            if size_off <= MERGE_SIZE_TOLERANCE && per_frame <= limits.merge_speed {
                 // Cost normalised by each gate so speed and size weigh equally;
                 // the best-fitting successor takes the slot, not the first.
-                let size_dev = (first.diameter_px / recent_diameter(&tracks[a]) - 1.0).abs();
-                let cost = per_frame / config.merge_speed_gate_plates_per_frame
-                    + size_dev / config.merge_size_tolerance;
+                let cost = per_frame / limits.merge_speed + size_off / MERGE_SIZE_TOLERANCE;
                 pairs.push((cost, a, b));
             }
         }
@@ -239,9 +203,9 @@ fn merge_tracks(tracks: Vec<Track>, config: &SeedProposalConfig) -> Vec<Track> {
 
 /// One consistent bar point per track: the sleeve end only when most samples
 /// carry one, otherwise always the plate centre.
-fn use_sleeve(track: &[Linked], config: &SeedProposalConfig) -> bool {
+fn use_sleeve(track: &[Linked]) -> bool {
     let with = track.iter().filter(|p| p.sleeve.is_some()).count();
-    with as f64 >= config.sleeve_end_min_fraction * track.len() as f64
+    with as f64 >= MIN_SLEEVE_FRACTION * track.len() as f64
 }
 
 fn point_of(p: &Linked, sleeve: bool) -> Point {
@@ -253,18 +217,18 @@ fn point_of(p: &Linked, sleeve: bool) -> Point {
 }
 
 /// Index of the first sample starting a stable run, if any.
-fn first_stable(track: &[Linked], config: &SeedProposalConfig) -> Option<usize> {
+fn first_stable(track: &[Linked], limits: &ClipLimits) -> Option<usize> {
     for i in 0..track.len() {
-        let end = track[i].sample + config.stable_window_samples;
+        let end = track[i].sample + limits.stable_window;
         let window: Vec<&Linked> = track[i..].iter().take_while(|p| p.sample < end).collect();
-        if window.len() < config.min_stable_samples {
+        if window.len() < limits.min_stable {
             continue;
         }
         let mut d: Vec<f64> = window.iter().map(|p| p.diameter_px).collect();
         let m = median(&mut d);
         if window
             .iter()
-            .all(|p| size_consistent(p.diameter_px, m, config.size_ratio_tolerance))
+            .all(|p| size_consistent(p.diameter_px, m, LINK_SIZE_TOLERANCE))
         {
             return Some(i);
         }
@@ -275,7 +239,7 @@ fn first_stable(track: &[Linked], config: &SeedProposalConfig) -> Option<usize> 
 /// Detected points over samples spanned by a track, in `(0, 1]`.
 fn persistence(track: &[Linked]) -> f64 {
     let span = track[track.len() - 1].sample - track[0].sample + 1;
-    (track.len() as f64 / span as f64).min(1.0)
+    track.len() as f64 / span as f64
 }
 
 fn median_diameter(track: &[Linked]) -> f64 {
@@ -303,10 +267,10 @@ impl Movement {
 
 /// The strokes of every track that is dense, steady and large enough to be
 /// the bar's plate.
-fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
+fn movements(tracks: &[Track], limits: &ClipLimits) -> Vec<Movement> {
     // Largest persistent circle, static ones included, so a head cannot become
     // the reference merely because the real plate sits still. Limitation: a
-    // persistent static circle more than 1/min_relative_diameter times the
+    // persistent static circle more than 1/MIN_RELATIVE_DIAMETER times the
     // real plate would hide it.
     let mut largest_px = 0.0_f64;
     let mut found = Vec::new();
@@ -314,24 +278,24 @@ fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
         // Sporadic false circles chained across gaps are sparse; a real plate
         // is present most of the time.
         let seen = persistence(track);
-        if seen < config.min_track_persistence {
+        if seen < MIN_PERSISTENCE {
             continue;
         }
-        let Some(start) = first_stable(track, config) else {
+        let Some(start) = first_stable(track, limits) else {
             continue;
         };
         let track = &track[start..];
-        if track.len() < config.min_track_points {
+        if track.len() < MIN_TRACK_POINTS {
             continue;
         }
         let diameter_px = median_diameter(track);
         largest_px = largest_px.max(diameter_px);
         let heights: Vec<f64> = track.iter().map(|p| p.center.y).collect();
-        let slack = config.stroke_slack_plates * diameter_px;
+        let slack = STROKE_SLACK_PLATES * diameter_px;
         found.extend(
-            strokes(&heights, slack, config.max_step_fraction)
+            strokes(&heights, slack, MAX_STEP_FRACTION)
                 .into_iter()
-                .filter(|s| s.travel >= config.min_vertical_travel_plates * diameter_px)
+                .filter(|s| s.travel >= MIN_STROKE_PLATES * diameter_px)
                 .map(|s| Movement {
                     from: track[s.start],
                     to: track[s.end],
@@ -341,16 +305,16 @@ fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
                 }),
         );
     }
-    found.retain(|m| m.diameter_px >= config.min_relative_diameter * largest_px);
+    found.retain(|m| m.diameter_px >= MIN_RELATIVE_DIAMETER * largest_px);
     found
 }
 
 /// The first movement about as long as the longest one, by weight.
-fn first_rep<'a>(movements: &'a [Movement], config: &SeedProposalConfig) -> Option<&'a Movement> {
+fn first_rep(movements: &[Movement]) -> Option<&Movement> {
     let longest = movements.iter().map(Movement::weight).fold(0.0, f64::max);
     movements
         .iter()
-        .filter(|m| m.weight() >= config.comparable_stroke_fraction * longest)
+        .filter(|m| m.weight() >= COMPARABLE_STROKE * longest)
         .min_by(|a, b| {
             (a.from.frame_index.cmp(&b.from.frame_index)).then(b.travel_px.total_cmp(&a.travel_px))
         })
@@ -377,51 +341,42 @@ fn same_place(a: &Movement, b: &Movement) -> bool {
 fn from_first_sight<'a>(
     track: &'a [Linked],
     movement: &Movement,
-    config: &SeedProposalConfig,
+    limits: &ClipLimits,
 ) -> &'a [Linked] {
     let moves_at = track.partition_point(|p| p.sample < movement.from.sample);
     let without_a_jump = track[..=moves_at]
         .windows(2)
         .rev()
         .take_while(|w| {
-            dist_plates(w[0].center, w[1].center, movement.diameter_px) <= config.max_jump_plates
+            dist_plates(w[0].center, w[1].center, movement.diameter_px) <= MAX_JUMP_PLATES
         })
         .count();
     let seen = &track[moves_at - without_a_jump..];
-    let stable = first_stable(seen, config).unwrap_or(0);
+    let stable = first_stable(seen, limits).unwrap_or(0);
     &seen[stable.min(without_a_jump)..]
 }
 
 /// The plate at `from`, followed back in time through the circles: the nearest
 /// one of its size, as long as it does not jump. The links do not serve here,
 /// as two of them may share one plate and each miss a part of its way.
-fn followed_back(
-    samples: &[(u64, Vec<&PlateCandidate>)],
-    from: &Linked,
-    config: &SeedProposalConfig,
-) -> Track {
+fn followed_back(samples: &[FrameDetections], from: &Linked, limits: &ClipLimits) -> Track {
     let mut back = vec![*from];
-    for (sample, (frame_index, candidates)) in samples[..from.sample].iter().enumerate().rev() {
+    for (s, sample) in samples[..from.sample].iter().enumerate().rev() {
         let next = back[back.len() - 1];
-        if next.sample - sample > config.merge_gap_samples {
+        if next.sample - s > limits.merge_gap {
             break;
         }
-        let elapsed = (next.frame_index - frame_index) as f64;
-        let reach = (config.link_gate_plates_per_frame * elapsed).min(config.max_jump_plates);
-        let nearest = candidates
+        let elapsed = next.frame_index.saturating_sub(sample.frame_index) as f64;
+        let reach = (limits.link_speed * elapsed).min(MAX_JUMP_PLATES);
+        let nearest = sample
+            .candidates
             .iter()
-            .filter(|c| {
-                size_consistent(
-                    c.radius_px * 2.0,
-                    from.diameter_px,
-                    config.merge_size_tolerance,
-                )
-            })
+            .filter(|c| size_consistent(c.radius_px * 2.0, from.diameter_px, MERGE_SIZE_TOLERANCE))
             .map(|c| (dist_plates(c.center, next.center, from.diameter_px), c))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((distance, c)) = nearest {
             if distance <= reach {
-                back.push(linked(sample, *frame_index, c));
+                back.push(linked(s, sample.frame_index, c));
             }
         }
     }
@@ -432,25 +387,19 @@ fn followed_back(
 /// Where on `track` to start following the plate: where it came to rest for
 /// the last time before `movement`, so that the tracker does not have to
 /// follow it out of the rack. Without such a rest, where it is first seen.
-fn start_of_rest<'a>(
-    track: &'a [Linked],
-    movement: &Movement,
-    config: &SeedProposalConfig,
-) -> &'a Linked {
+fn start_of_rest<'a>(track: &'a [Linked], movement: &Movement, limits: &ClipLimits) -> &'a Linked {
     let still = STILL_PLATES * movement.diameter_px;
     let at_height = |p: &&Linked| (p.center.y - movement.from.center.y).abs() <= still;
     let from = track.partition_point(|p| p.sample < movement.from.sample);
     let leaves = from + track[from..].iter().take_while(at_height).count();
-    let Some(last) = track[..leaves].last() else {
-        return &track[0];
-    };
+    let last = &track[leaves - 1];
     let rest = track[..leaves]
         .iter()
         .rev()
         .take_while(|p| at_height(p) && (p.center.x - last.center.x).abs() <= still)
         .count();
     let first = &track[leaves - rest];
-    let seconds = (last.frame_index - first.frame_index) as f64 / config.frames_per_second;
+    let seconds = (last.frame_index - first.frame_index) as f64 / limits.frames_per_second;
     if seconds >= REST_SECONDS {
         first
     } else {
@@ -462,14 +411,13 @@ fn start_of_rest<'a>(
 /// first rep it can be followed back to. That may be an earlier rep than the
 /// one it was found by.
 fn start_of_set(
-    samples: &[(u64, Vec<&PlateCandidate>)],
+    samples: &[FrameDetections],
     track: &[Linked],
     rep: &Movement,
-    config: &SeedProposalConfig,
+    limits: &ClipLimits,
 ) -> Linked {
-    let mut way = followed_back(samples, &rep.from, config);
-    let stable = first_stable(&way, config).unwrap_or(0).min(way.len() - 1);
-    way.drain(..stable);
+    let mut way = followed_back(samples, &rep.from, limits);
+    way.drain(..first_stable(&way, limits).unwrap_or(0));
     if way[0].sample > track[0].sample {
         way = track.to_vec();
     } else {
@@ -477,13 +425,13 @@ fn start_of_set(
     }
     way.truncate(way.partition_point(|p| p.sample <= rep.to.sample));
     let ways = [way];
-    let reps = movements(&ways, config);
+    let reps = movements(&ways, limits);
     // Of rep size: far enough for a lift to be named by it.
     let first = reps
         .iter()
         .filter(|m| m.travel_px >= SQUAT_MIN_DEPTH_PLATES * m.diameter_px)
         .min_by_key(|m| m.from.sample);
-    *start_of_rest(&ways[0], first.unwrap_or(rep), config)
+    *start_of_rest(&ways[0], first.unwrap_or(rep), limits)
 }
 
 /// Propose the seed for tracking: where the moving plate rests before its
@@ -491,14 +439,13 @@ fn start_of_set(
 ///
 /// Returns `None` when no track was seen moving far enough, so a static floor
 /// plate or rack hardware is never proposed.
-pub fn propose_seed(
-    detections: &[FrameDetections],
-    config: &SeedProposalConfig,
-) -> Option<SeedProposal> {
-    let config = &config.at_frame_rate();
-    let tracks = link_samples(detections, config);
-    let found = movements(&tracks, config);
-    let rep = first_rep(&found, config)?;
+///
+/// `samples` are in the order of the clip, which has `frames_per_second`.
+pub fn propose_seed(samples: &[FrameDetections], frames_per_second: f64) -> Option<SeedProposal> {
+    let limits = &ClipLimits::at(frames_per_second);
+    let tracks = link_samples(samples, limits);
+    let found = movements(&tracks, limits);
+    let rep = first_rep(&found)?;
     let rival_travel_px = found
         .iter()
         .filter(|m| !same_place(m, rep))
@@ -508,36 +455,36 @@ pub fn propose_seed(
     let scale = found.iter().map(|m| m.diameter_px).fold(0.0, f64::max);
 
     // Occlusions are bridged only now: strokes must not contain a bridge.
-    let bridged = merge_tracks(tracks, config);
+    let bridged = merge_tracks(tracks, limits);
     let whole = bridged.iter().find(|t| t.contains(&rep.from))?;
-    let track = from_first_sight(whole, rep, config);
-    let sleeve = use_sleeve(track, config);
+    let track = from_first_sight(whole, rep, limits);
+    let sleeve = use_sleeve(track);
     let points: Vec<TrackPoint> = track
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
-            t_seconds: p.frame_index as f64 / config.frames_per_second,
+            t_seconds: p.frame_index as f64 / frames_per_second,
             position: point_of(p, sleeve),
             plate_diameter_px: p.diameter_px,
         })
         .collect();
     let lift = classify_lift(&points);
 
-    let length_term = (track.len() as f64 / config.full_confidence_points.max(1) as f64).min(1.0);
-    let travel_term = (rep.travel_px / scale / config.full_confidence_travel_plates).min(1.0);
+    let length_term = (track.len() as f64 / limits.full_confidence_points as f64).min(1.0);
+    let travel_term = (rep.travel_px / scale / FULL_CONFIDENCE_PLATES).min(1.0);
     let mut confidence = 0.4 * length_term + 0.4 * travel_term + 0.2 * persistence(track);
     let ratio = rival_travel_px / rep.travel_px;
-    if ratio >= config.ambiguity_ratio {
+    if ratio >= RIVAL_TRAVEL {
         confidence *= 1.0 - 0.5 * ratio.min(1.0);
     }
 
-    let seed = start_of_set(&clean_samples(detections), track, rep, config);
+    let seed = start_of_set(samples, track, rep, limits);
     Some(SeedProposal {
         frame_index: seed.frame_index,
         position: point_of(&seed, sleeve),
         plate_diameter_px: rep.diameter_px,
         lift,
-        confidence: confidence.clamp(0.0, 1.0),
+        confidence,
     })
 }
 
@@ -594,9 +541,8 @@ mod tests {
         v.into_iter().map(|(i, c)| frame(i, vec![c])).collect()
     }
 
-    fn cfg() -> SeedProposalConfig {
-        SeedProposalConfig::default_config()
-    }
+    /// Frames per second of the clips here.
+    const FPS: f64 = 30.0;
 
     /// The same clip after the bar rested where it is first seen, which is
     /// what makes a rise a deadlift.
@@ -615,33 +561,31 @@ mod tests {
         let dets: Vec<_> = (0..60)
             .map(|i| frame(i, vec![cand(500.0, 800.0, R)]))
             .collect();
-        assert!(propose_seed(&dets, &cfg()).is_none());
+        assert!(propose_seed(&dets, FPS).is_none());
     }
 
     #[test]
-    fn proposal_frame_is_within_a_small_bound_of_the_first_stable_detection() {
+    fn a_bar_that_enters_moving_is_proposed_in_its_first_picture() {
         let mut dets: Vec<_> = (0..100).map(|i| frame(i, vec![])).collect();
         dets.extend(to_frames(rising(100, 40, 3.0)));
-        let p = propose_seed(&dets, &cfg()).unwrap();
-        let window = cfg().stable_window_samples() as u64;
-        assert!(p.frame_index >= 100);
-        assert!(p.frame_index <= 100 + 2 * window, "got {}", p.frame_index);
+        let p = propose_seed(&dets, FPS).unwrap();
+        assert_eq!(p.frame_index, 100);
     }
 
     #[test]
     fn no_plates_anywhere_returns_none() {
         let dets: Vec<_> = (0..50).map(|i| frame(i, vec![])).collect();
-        assert!(propose_seed(&dets, &cfg()).is_none());
+        assert!(propose_seed(&dets, FPS).is_none());
     }
 
     #[test]
     fn empty_detection_list_returns_none() {
-        assert!(propose_seed(&[], &cfg()).is_none());
+        assert!(propose_seed(&[], FPS).is_none());
     }
 
     #[test]
     fn proposal_carries_lift_classification_from_the_linked_track() {
-        let p = propose_seed(&rested(to_frames(rising(0, 40, 3.0))), &cfg()).unwrap();
+        let p = propose_seed(&rested(to_frames(rising(0, 40, 3.0))), FPS).unwrap();
         assert_eq!(p.lift.lift, LiftType::Deadlift);
         assert!((0.0..=1.0).contains(&p.confidence));
     }
@@ -650,7 +594,7 @@ mod tests {
     fn plate_diameter_comes_from_the_detections_not_a_constant() {
         for radius in [40.0, 90.0] {
             let dets = to_frames(rising_strided(0, 40, 1, 3.0, radius));
-            let p = propose_seed(&dets, &cfg()).unwrap();
+            let p = propose_seed(&dets, FPS).unwrap();
             assert!((p.plate_diameter_px - radius * 2.0).abs() < 1e-9);
         }
     }
@@ -661,7 +605,7 @@ mod tests {
             .into_iter()
             .map(|(i, c)| frame(i, vec![cand(900.0, 1000.0, 70.0), c]))
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert!((p.position.x - 300.0).abs() < 1e-9);
     }
 
@@ -674,7 +618,7 @@ mod tests {
             .filter(|(i, _)| !(18..22).contains(i))
             .map(|(i, c)| frame(i, vec![c]))
             .collect();
-        let p = propose_seed(&rested(dets), &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), FPS).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -688,7 +632,7 @@ mod tests {
                 frame(i, vec![c])
             })
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert!((p.position.x - 305.0).abs() < 1e-9);
     }
 
@@ -710,7 +654,7 @@ mod tests {
                 frame(i, cs)
             })
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert_eq!(p.frame_index, 0);
         assert!((p.position.x - 300.0).abs() < 1e-9);
     }
@@ -731,7 +675,7 @@ mod tests {
                 frame(i, cs)
             })
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
         assert_eq!(p.frame_index, 0);
     }
@@ -749,7 +693,7 @@ mod tests {
             .into_iter()
             .map(|(i, c)| frame(i, vec![cand(900.0, 1000.0, 70.0), c]))
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert!(p.frame_index <= 40, "got {}", p.frame_index);
         assert!((p.position.x - 300.0).abs() < 1e-9);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
@@ -771,7 +715,7 @@ mod tests {
         let dets: Vec<_> = (0..80)
             .map(|i| frame(i, vec![jitter_plate(i, None)]))
             .collect();
-        assert!(propose_seed(&dets, &cfg()).is_none());
+        assert!(propose_seed(&dets, FPS).is_none());
     }
 
     #[test]
@@ -779,7 +723,7 @@ mod tests {
         let dets: Vec<_> = (0..80)
             .map(|i| frame(i, vec![jitter_plate(i, Some(2))]))
             .collect();
-        assert!(propose_seed(&dets, &cfg()).is_none());
+        assert!(propose_seed(&dets, FPS).is_none());
     }
 
     #[test]
@@ -799,7 +743,7 @@ mod tests {
             let t = if k < 30 { k } else { 60 - k } as f64 / 30.0;
             pts.push((12 + k, cand(300.0, Y0 + 1.3 * t * D, R)));
         }
-        let p = propose_seed(&to_frames(pts), &cfg()).unwrap();
+        let p = propose_seed(&to_frames(pts), FPS).unwrap();
         assert!(p.frame_index < 12, "got {}", p.frame_index);
         assert_eq!(p.lift.lift, LiftType::Squat);
     }
@@ -820,7 +764,7 @@ mod tests {
 
     #[test]
     fn gap_longer_than_max_gap_is_merged_when_consistent() {
-        let p = propose_seed(&rested(rise_with_empty_gap(6)), &cfg()).unwrap();
+        let p = propose_seed(&rested(rise_with_empty_gap(6)), FPS).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -839,7 +783,7 @@ mod tests {
                 frame(i, vec![c])
             })
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&dets, FPS).unwrap();
         assert_ne!(p.lift.lift, LiftType::Deadlift);
     }
 
@@ -847,15 +791,15 @@ mod tests {
     fn stride_of_eight_frames_still_links_a_real_bar() {
         // 0.05 plate per frame, sampled every 8 frames.
         let dets = to_frames(rising_strided(0, 9, 8, 3.2, R));
-        let p = propose_seed(&rested(dets), &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), FPS).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
 
     #[test]
     fn confidence_is_lower_for_short_or_ambiguous_tracks_than_for_a_long_clean_one() {
-        let clean = propose_seed(&to_frames(rising(0, 60, 3.0)), &cfg()).unwrap();
-        let short = propose_seed(&to_frames(rising(0, 8, 0.8)), &cfg()).unwrap();
+        let clean = propose_seed(&to_frames(rising(0, 60, 3.0)), FPS).unwrap();
+        let short = propose_seed(&to_frames(rising(0, 8, 0.8)), FPS).unwrap();
         let ambiguous_dets: Vec<_> = rising(0, 60, 3.0)
             .into_iter()
             .map(|(i, c)| {
@@ -863,7 +807,7 @@ mod tests {
                 frame(i, vec![c, other])
             })
             .collect();
-        let ambiguous = propose_seed(&ambiguous_dets, &cfg()).unwrap();
+        let ambiguous = propose_seed(&ambiguous_dets, FPS).unwrap();
         assert!(short.confidence < clean.confidence);
         assert!(ambiguous.confidence < clean.confidence);
         for p in [&clean, &short, &ambiguous] {
@@ -887,9 +831,9 @@ mod tests {
                 cand(f64::INFINITY, 100.0, R),
             ],
         ));
-        let _ = propose_seed(&dets, &cfg());
+        let _ = propose_seed(&dets, FPS);
         let all_bad = vec![frame(0, vec![cand(f64::NAN, f64::NAN, f64::NAN)]); 10];
-        assert!(propose_seed(&all_bad, &cfg()).is_none());
+        assert!(propose_seed(&all_bad, FPS).is_none());
     }
 
     /// Plate (D=120) and a second circle of radius `r2` rising together in
@@ -912,7 +856,7 @@ mod tests {
     #[test]
     fn head_circle_moving_with_the_bar_does_not_outrank_the_plate() {
         // Head D=50 moves the same 120 px = 2.4 head diameters.
-        let p = propose_seed(&plate_and_circle(D, 25.0, D), &cfg()).unwrap();
+        let p = propose_seed(&plate_and_circle(D, 25.0, D), FPS).unwrap();
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
         assert!((p.position.x - 300.0).abs() < 1e-9);
     }
@@ -920,7 +864,7 @@ mod tests {
     #[test]
     fn smaller_moving_circle_never_wins_over_a_larger_moving_one() {
         // Circle D=60 (0.5 of the plate) moves further in pixels.
-        let p = propose_seed(&plate_and_circle(100.0, 30.0, 150.0), &cfg()).unwrap();
+        let p = propose_seed(&plate_and_circle(100.0, 30.0, 150.0), FPS).unwrap();
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
         assert!((p.position.x - 300.0).abs() < 1e-9);
     }
@@ -931,29 +875,19 @@ mod tests {
         // (the largest moving diameter). A much smaller moving circle is not a
         // competitor, so it must not lower confidence; a comparable-size
         // circle with the same travel is, and does.
-        let alone = propose_seed(&to_frames(rising(0, 40, 1.0)), &cfg()).unwrap();
-        let with_head = propose_seed(&plate_and_circle(D, 25.0, D), &cfg()).unwrap();
+        let alone = propose_seed(&to_frames(rising(0, 40, 1.0)), FPS).unwrap();
+        let with_head = propose_seed(&plate_and_circle(D, 25.0, D), FPS).unwrap();
         assert!((with_head.confidence - alone.confidence).abs() < 1e-9);
-        let rival = propose_seed(&plate_and_circle(D, 50.0, 0.9 * D), &cfg()).unwrap();
+        let rival = propose_seed(&plate_and_circle(D, 50.0, 0.9 * D), FPS).unwrap();
         assert!(rival.confidence < alone.confidence);
         assert!((rival.plate_diameter_px - D).abs() < 1e-9);
     }
 
     #[test]
-    fn zero_stable_window_is_clamped_or_rejected() {
-        let c = SeedProposalConfig::builder()
-            .stable_window_samples(0)
-            .min_stable_samples(0)
-            .build();
-        assert!(c.stable_window_samples() >= 1);
-        assert!(c.min_stable_samples() >= 1);
-        assert!(c.min_stable_samples() <= c.stable_window_samples());
-        let _ = propose_seed(&to_frames(rising(0, 40, 3.0)), &c);
-        let c = SeedProposalConfig::builder()
-            .stable_window_samples(2)
-            .min_stable_samples(9)
-            .build();
-        assert!(c.min_stable_samples() <= c.stable_window_samples());
+    fn a_clip_of_a_picture_per_second_is_read_too() {
+        // So few pictures that every number of samples would round to none.
+        let p = propose_seed(&to_frames(rising(0, 40, 3.0)), 1.0).unwrap();
+        assert_eq!(p.frame_index, 0);
     }
 
     /// Persistent plate at x=100 plus a sporadic chain of same-size circles at
@@ -999,7 +933,7 @@ mod tests {
     #[test]
     fn sporadic_false_chain_with_large_vertical_range_never_beats_a_persistent_plate() {
         let dets = persistent_plate_and_false_chain(1.0, |_| true);
-        let p = propose_seed(&dets, &cfg()).expect("persistent plate proposed");
+        let p = propose_seed(&dets, FPS).expect("persistent plate proposed");
         assert!(
             (p.position.x - 100.0).abs() < 1.0,
             "followed x={}",
@@ -1019,7 +953,7 @@ mod tests {
                 )
             })
             .collect();
-        let alone = propose_seed(&plate_only, &cfg()).unwrap();
+        let alone = propose_seed(&plate_only, FPS).unwrap();
         assert_eq!(p.lift.lift, alone.lift.lift);
         assert_eq!(p.frame_index, alone.frame_index);
     }
@@ -1051,7 +985,7 @@ mod tests {
         // Runs of 3 empty samples, 30% of all samples: persistence 0.7.
         let dets = plate_with_absent_samples(&[2, 3, 4, 12, 13, 14]);
         assert_eq!(dets.iter().filter(|f| f.candidates.is_empty()).count(), 30);
-        let p = propose_seed(&dets, &cfg()).expect("70% persistent plate survives");
+        let p = propose_seed(&dets, FPS).expect("70% persistent plate survives");
         assert!((p.position.x - 300.0).abs() < 1.0);
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
         assert!(p.frame_index < 100, "got {}", p.frame_index);
@@ -1061,36 +995,9 @@ mod tests {
     fn plate_occluded_sixty_percent_is_dropped_by_the_persistence_filter() {
         // Boundary of the default 0.5: 0.55 survives, 0.45 is dropped.
         let kept = plate_with_absent_samples(&ABSENT_55);
-        assert!(propose_seed(&kept, &cfg()).is_some());
+        assert!(propose_seed(&kept, FPS).is_some());
         let dropped = plate_with_absent_samples(&ABSENT_45);
-        assert!(propose_seed(&dropped, &cfg()).is_none());
-        // The filter, not the gaps, decides: a lower threshold keeps it.
-        let lenient = SeedProposalConfig::builder()
-            .min_track_persistence(0.4)
-            .build();
-        assert!(propose_seed(&dropped, &lenient).is_some());
-        // And a stricter one drops the 0.55 plate.
-        let strict = SeedProposalConfig::builder()
-            .min_track_persistence(0.6)
-            .build();
-        assert!(propose_seed(&kept, &strict).is_none());
-    }
-
-    #[test]
-    fn min_track_persistence_clamps_and_rejects_nan() {
-        assert_eq!(cfg().min_track_persistence(), 0.5);
-        let hi = SeedProposalConfig::builder()
-            .min_track_persistence(7.0)
-            .build();
-        assert_eq!(hi.min_track_persistence(), 1.0);
-        let lo = SeedProposalConfig::builder()
-            .min_track_persistence(-1.0)
-            .build();
-        assert_eq!(lo.min_track_persistence(), 0.0);
-        let nan = SeedProposalConfig::builder()
-            .min_track_persistence(f64::NAN)
-            .build();
-        assert_eq!(nan.min_track_persistence(), 0.5);
+        assert!(propose_seed(&dropped, FPS).is_none());
     }
 
     #[test]
@@ -1098,7 +1005,7 @@ mod tests {
         // Persistent plate barely moves (static test fails); the chain has
         // huge range. The chain must not be proposed either way.
         let dets = persistent_plate_and_false_chain(0.2, |_| true);
-        if let Some(p) = propose_seed(&dets, &cfg()) {
+        if let Some(p) = propose_seed(&dets, FPS) {
             assert!(
                 (p.position.x - 100.0).abs() < 1.0,
                 "chain proposed at x={}",
@@ -1113,7 +1020,7 @@ mod tests {
         // ~0.2, huge range). If it were allowed to set the shared scale the
         // plate (0.55 of it) would fall under min_relative_diameter.
         let dets = plate_and_false_chain_of_radius(1.0, |_| true, 1.8 * R);
-        let p = propose_seed(&dets, &cfg()).expect("plate proposed, chain ignored");
+        let p = propose_seed(&dets, FPS).expect("plate proposed, chain ignored");
         assert!((p.position.x - 100.0).abs() < 1.0, "x={}", p.position.x);
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
     }
@@ -1142,7 +1049,7 @@ mod tests {
 
     #[test]
     fn plate_step_above_link_gate_at_lift_start_is_still_one_track() {
-        let p = propose_seed(&plate_with_fast_first_step(), &cfg()).expect("proposed");
+        let p = propose_seed(&plate_with_fast_first_step(), FPS).expect("proposed");
         assert_eq!(p.frame_index, 0, "proposal must start at the first sample");
         assert!((p.position.x - 300.0).abs() < 1e-9);
         assert!((p.plate_diameter_px - D).abs() < 1e-9);
@@ -1168,15 +1075,10 @@ mod tests {
             .collect();
         // Faster (0.1 plate/frame) but the exact size: cost 0.5.
         let best: Track = (6..9).map(|s| linked(s, 300.0, Y0 - 24.0, D)).collect();
-        let merged = merge_tracks(vec![head, near_slow, best], &cfg());
+        let merged = merge_tracks(vec![head, near_slow, best], &ClipLimits::at(FPS));
         let joined = merged.iter().find(|t| t.len() == 8).expect("one join");
         assert!((joined[5].diameter_px - D).abs() < 1e-9, "wrong successor");
         assert_eq!(merged.len(), 2);
-    }
-
-    /// Linking and then merging, as `propose_seed` does.
-    fn link_tracks(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
-        merge_tracks(link_samples(detections, config), config)
     }
 
     #[test]
@@ -1188,34 +1090,14 @@ mod tests {
                 frame(k * 4, vec![cand(300.0, y, R)])
             })
             .collect();
-        // Merge disabled: only linking happens, and it must not bridge.
-        let link_only = SeedProposalConfig::builder().merge_gap_samples(0).build();
-        assert_eq!(link_tracks(&dets, &link_only).len(), 2);
-        // Default merge bridges the short gap with its looser gate.
-        let merged = link_tracks(&dets, &cfg());
+        // Linking alone must not bridge the gap; merging does, with its looser
+        // gate.
+        let limits = ClipLimits::at(FPS);
+        let links = link_samples(&dets, &limits);
+        assert_eq!(links.len(), 2);
+        let merged = merge_tracks(links, &limits);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].len(), 8);
-    }
-
-    #[test]
-    fn merge_gate_fields_reject_nan_and_non_positive() {
-        let d = SeedProposalConfig::default_config();
-        assert_eq!(d.merge_speed_gate_plates_per_frame(), 0.2);
-        assert_eq!(d.merge_size_tolerance(), 0.15);
-        for bad in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
-            let c = SeedProposalConfig::builder()
-                .merge_speed_gate_plates_per_frame(bad)
-                .merge_size_tolerance(bad)
-                .build();
-            assert_eq!(c.merge_speed_gate_plates_per_frame(), 0.2);
-            assert_eq!(c.merge_size_tolerance(), 0.15);
-        }
-        let ok = SeedProposalConfig::builder()
-            .merge_speed_gate_plates_per_frame(0.3)
-            .merge_size_tolerance(0.1)
-            .build();
-        assert_eq!(ok.merge_speed_gate_plates_per_frame(), 0.3);
-        assert_eq!(ok.merge_size_tolerance(), 0.1);
     }
 
     #[test]
@@ -1228,7 +1110,7 @@ mod tests {
             .into_iter()
             .map(|(i, h)| frame(i, vec![cand(500.0, 800.0, R), h]))
             .collect();
-        assert!(propose_seed(&dets, &cfg()).is_none());
+        assert!(propose_seed(&dets, FPS).is_none());
     }
 
     fn plate_and_static_ring(ring_radius_factor: f64) -> Vec<FrameDetections> {
@@ -1243,14 +1125,14 @@ mod tests {
     fn a_large_static_ring_does_not_erase_a_real_moving_plate() {
         // Static ring 1.4x the plate, persistent in every sample.
         let p =
-            propose_seed(&plate_and_static_ring(1.4), &cfg()).expect("moving plate still proposed");
+            propose_seed(&plate_and_static_ring(1.4), FPS).expect("moving plate still proposed");
         assert!((p.plate_diameter_px - 2.0 * R).abs() < 1.0);
     }
 
     #[test]
     fn static_ring_just_inside_the_relative_diameter_bound_keeps_the_plate() {
         // 1 / 0.6 = 1.667: a ring 1.6x the plate leaves the plate at 0.625.
-        assert!(propose_seed(&plate_and_static_ring(1.6), &cfg()).is_some());
+        assert!(propose_seed(&plate_and_static_ring(1.6), FPS).is_some());
     }
 
     #[test]
@@ -1258,7 +1140,7 @@ mod tests {
         // Documented limitation: a ring 1.8x the plate (plate = 0.556 < 0.6)
         // makes the plate "too small"; nothing is proposed rather than a
         // wrong bar.
-        assert!(propose_seed(&plate_and_static_ring(1.8), &cfg()).is_none());
+        assert!(propose_seed(&plate_and_static_ring(1.8), FPS).is_none());
     }
 
     #[test]
@@ -1284,8 +1166,7 @@ mod tests {
                 .collect()
         };
         for fps in [24.0, 30.0, 60.0] {
-            let config = SeedProposalConfig::builder().frames_per_second(fps).build();
-            let p = propose_seed(&clip(fps), &config).unwrap();
+            let p = propose_seed(&clip(fps), fps).unwrap();
             assert_eq!(p.frame_index, 0, "at {fps} fps");
             assert_eq!(
                 p.lift.lift,

@@ -6,10 +6,7 @@
 //! in the four ways the pre-pass could, which looks at every fourth one. Where
 //! the bar really is was read off the pictures by eye.
 
-use tracker_core::{
-    propose_seed, FrameDetections, LiftType, PlateCandidate, Point, SeedProposal,
-    SeedProposalConfig,
-};
+use tracker_core::{propose_seed, FrameDetections, LiftType, PlateCandidate, Point, SeedProposal};
 
 struct Recording {
     fps: f64,
@@ -41,12 +38,7 @@ impl Recording {
     }
 
     fn propose(&self, first: u64) -> Option<SeedProposal> {
-        propose_seed(
-            &self.sampled_from(first),
-            &SeedProposalConfig::builder()
-                .frames_per_second(self.fps)
-                .build(),
-        )
+        propose_seed(&self.sampled_from(first), self.fps)
     }
 
     fn is_on_the_bar(&self, p: &SeedProposal) -> bool {

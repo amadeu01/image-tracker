@@ -25,9 +25,23 @@
 //! so the finder is resolution independent.
 
 use crate::geometry::{Frame, Point};
+use crate::patch::luma;
+use std::f64::consts::PI;
+use std::ops::RangeInclusive;
 
 /// The coarse stage works on an image whose shorter side is about this.
-const TARGET_SHORT_SIDE: u32 = 96;
+const TARGET_SHORT_SIDE: usize = 96;
+/// Smallest and largest plate radius, as a fraction of the shorter frame side.
+const MIN_RADIUS_FRACTION: f64 = 0.12;
+const MAX_RADIUS_FRACTION: f64 = 0.30;
+/// Minimum Sobel gradient (luma units per pixel) for an edge pixel.
+const EDGE_THRESHOLD: f32 = 4.0;
+/// Minimum share of the rim that must be seen for a coarse circle.
+const MIN_SUPPORT: f64 = 0.25;
+/// Candidates whose rim score is below this are dropped.
+const MIN_SCORE: f64 = 0.4;
+/// Maximum number of candidates returned.
+const MAX_CANDIDATES: usize = 5;
 
 /// A detected plate.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,119 +60,6 @@ pub struct PlateCandidate {
     pub score: f64,
 }
 
-/// Configuration for [`find_plates`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PlateFinderConfig {
-    min_radius_fraction: f64,
-    max_radius_fraction: f64,
-    edge_threshold: f64,
-    min_support: f64,
-    min_score: f64,
-    max_candidates: usize,
-}
-
-impl PlateFinderConfig {
-    pub fn builder() -> PlateFinderConfigBuilder {
-        PlateFinderConfigBuilder::default()
-    }
-
-    pub fn default_config() -> Self {
-        PlateFinderConfigBuilder::default().build()
-    }
-
-    /// Smallest plate radius, as a fraction of the shorter frame side.
-    pub fn min_radius_fraction(&self) -> f64 {
-        self.min_radius_fraction
-    }
-    /// Largest plate radius, as a fraction of the shorter frame side.
-    pub fn max_radius_fraction(&self) -> f64 {
-        self.max_radius_fraction
-    }
-    /// Minimum Sobel gradient (luma units per pixel) for an edge pixel.
-    pub fn edge_threshold(&self) -> f64 {
-        self.edge_threshold
-    }
-    /// Minimum rim support fraction to accept a candidate.
-    pub fn min_support(&self) -> f64 {
-        self.min_support
-    }
-    /// Candidates whose final score is below this are dropped.
-    pub fn min_score(&self) -> f64 {
-        self.min_score
-    }
-    /// Maximum number of candidates returned.
-    pub fn max_candidates(&self) -> usize {
-        self.max_candidates
-    }
-}
-
-impl Default for PlateFinderConfig {
-    fn default() -> Self {
-        Self::default_config()
-    }
-}
-
-/// Builder for [`PlateFinderConfig`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PlateFinderConfigBuilder {
-    min_radius_fraction: f64,
-    max_radius_fraction: f64,
-    edge_threshold: f64,
-    min_support: f64,
-    min_score: f64,
-    max_candidates: usize,
-}
-
-impl Default for PlateFinderConfigBuilder {
-    fn default() -> Self {
-        Self {
-            min_radius_fraction: 0.12,
-            max_radius_fraction: 0.30,
-            edge_threshold: 4.0,
-            min_support: 0.25,
-            min_score: 0.4,
-            max_candidates: 5,
-        }
-    }
-}
-
-impl PlateFinderConfigBuilder {
-    pub fn min_radius_fraction(mut self, v: f64) -> Self {
-        self.min_radius_fraction = v;
-        self
-    }
-    pub fn max_radius_fraction(mut self, v: f64) -> Self {
-        self.max_radius_fraction = v;
-        self
-    }
-    pub fn edge_threshold(mut self, v: f64) -> Self {
-        self.edge_threshold = v;
-        self
-    }
-    pub fn min_support(mut self, v: f64) -> Self {
-        self.min_support = v;
-        self
-    }
-    pub fn min_score(mut self, v: f64) -> Self {
-        self.min_score = v;
-        self
-    }
-    pub fn max_candidates(mut self, v: usize) -> Self {
-        self.max_candidates = v;
-        self
-    }
-    pub fn build(self) -> PlateFinderConfig {
-        PlateFinderConfig {
-            min_radius_fraction: self.min_radius_fraction,
-            max_radius_fraction: self.max_radius_fraction,
-            edge_threshold: self.edge_threshold,
-            min_support: self.min_support,
-            min_score: self.min_score,
-            max_candidates: self.max_candidates,
-        }
-    }
-}
-
 /// Single-channel float image.
 struct Gray {
     w: usize,
@@ -167,64 +68,43 @@ struct Gray {
 }
 
 impl Gray {
-    fn from_frame(frame: &Frame, scale: usize) -> Self {
-        let r = Rect {
-            x0: 0,
-            y0: 0,
-            x1: frame.width() as i64,
-            y1: frame.height() as i64,
-        };
-        Self::from_frame_rect(frame, r, scale).0
-    }
-
-    /// Box-downsampled luma of the `rect` crop (clamped to the frame).
-    /// Returns the image and the full-resolution origin of its pixel (0, 0).
-    fn from_frame_rect(frame: &Frame, rect: Rect, scale: usize) -> (Self, (i64, i64)) {
-        let fw = frame.width() as usize;
-        let fh = frame.height() as usize;
-        let rect = rect.clamp_to(fw, fh);
-        let (ox, oy) = (rect.x0 as usize, rect.y0 as usize);
-        let w = (rect.w() / scale).max(1);
-        let h = (rect.h() / scale).max(1);
-        let rgb = frame.rgb();
-        let mut data = vec![0f32; w * h];
+    /// Luma of `rect`, which lies in the frame, box-downsampled by `scale`.
+    fn from_frame(frame: &Frame, rect: Rect, scale: usize) -> Self {
+        let (w, h) = (rect.w() / scale, rect.h() / scale);
+        let (fw, x0, y0) = (frame.width() as usize, rect.x0 as usize, rect.y0 as usize);
+        let (pixels, _) = frame.rgb().as_chunks::<3>();
         let norm = 1.0 / (scale * scale) as f32;
+        let mut data = Vec::with_capacity(w * h);
         for y in 0..h {
             for x in 0..w {
                 let mut sum = 0f32;
                 for dy in 0..scale {
-                    let row = (oy + y * scale + dy).min(fh - 1) * fw;
-                    for dx in 0..scale {
-                        let i = (row + (ox + x * scale + dx).min(fw - 1)) * 3;
-                        sum += 0.299 * rgb[i] as f32
-                            + 0.587 * rgb[i + 1] as f32
-                            + 0.114 * rgb[i + 2] as f32;
+                    let first = (y0 + y * scale + dy) * fw + x0 + x * scale;
+                    for &rgb in &pixels[first..first + scale] {
+                        sum += luma(rgb);
                     }
                 }
-                data[y * w + x] = sum * norm;
+                data.push(sum * norm);
             }
         }
-        (Self { w, h, data }, (ox as i64, oy as i64))
+        Self { w, h, data }
     }
 
-    #[inline]
-    fn at(&self, x: usize, y: usize) -> f32 {
-        self.data[y * self.w + x]
+    fn rect(&self) -> Rect {
+        Rect::sized(self.w, self.h)
     }
 
-    /// Sobel gradient (normalised to luma units per pixel) at an interior pixel.
+    /// Sobel gradient (normalised to luma units per pixel); none on the
+    /// outermost pixels, which have no neighbours on one side.
     #[inline]
-    fn sobel(&self, x: usize, y: usize) -> (f32, f32) {
-        let a = self.at(x - 1, y - 1);
-        let b = self.at(x, y - 1);
-        let c = self.at(x + 1, y - 1);
-        let d = self.at(x - 1, y);
-        let f = self.at(x + 1, y);
-        let g = self.at(x - 1, y + 1);
-        let h = self.at(x, y + 1);
-        let i = self.at(x + 1, y + 1);
-        let gx = (c + 2.0 * f + i) - (a + 2.0 * d + g);
-        let gy = (g + 2.0 * h + i) - (a + 2.0 * b + c);
+    fn gradient(&self, x: usize, y: usize) -> (f32, f32) {
+        if x == 0 || y == 0 || x + 1 == self.w || y + 1 == self.h {
+            return (0.0, 0.0);
+        }
+        let row = |y: usize| &self.data[y * self.w + x - 1..][..3];
+        let (above, beside, below) = (row(y - 1), row(y), row(y + 1));
+        let gx = (above[2] + 2.0 * beside[2] + below[2]) - (above[0] + 2.0 * beside[0] + below[0]);
+        let gy = (below[0] + 2.0 * below[1] + below[2]) - (above[0] + 2.0 * above[1] + above[2]);
         (gx * 0.125, gy * 0.125)
     }
 }
@@ -239,19 +119,35 @@ struct Rect {
 }
 
 impl Rect {
+    fn sized(w: usize, h: usize) -> Self {
+        Rect {
+            x0: 0,
+            y0: 0,
+            x1: w as i64,
+            y1: h as i64,
+        }
+    }
+    /// The part of `self` within `reach` pixels of (`x`, `y`) on each side.
+    fn around(self, x: f64, y: f64, reach: i64) -> Self {
+        let (x, y) = (x.round() as i64, y.round() as i64);
+        Rect {
+            x0: (x - reach).clamp(self.x0, self.x1),
+            y0: (y - reach).clamp(self.y0, self.y1),
+            x1: (x + reach + 1).clamp(self.x0, self.x1),
+            y1: (y + reach + 1).clamp(self.y0, self.y1),
+        }
+    }
     fn w(&self) -> usize {
-        (self.x1 - self.x0).max(0) as usize
+        (self.x1 - self.x0) as usize
     }
     fn h(&self) -> usize {
-        (self.y1 - self.y0).max(0) as usize
+        (self.y1 - self.y0) as usize
     }
-    fn clamp_to(self, w: usize, h: usize) -> Rect {
-        Rect {
-            x0: self.x0.clamp(0, w as i64),
-            y0: self.y0.clamp(0, h as i64),
-            x1: self.x1.clamp(0, w as i64),
-            y1: self.y1.clamp(0, h as i64),
-        }
+    /// Place of a pixel when the rectangle is stored row by row.
+    #[inline]
+    fn index(&self, x: i64, y: i64) -> Option<usize> {
+        let inside = (self.x0..self.x1).contains(&x) && (self.y0..self.y1).contains(&y);
+        inside.then(|| (y - self.y0) as usize * self.w() + (x - self.x0) as usize)
     }
 }
 
@@ -272,64 +168,34 @@ struct EdgePt {
     uy: f32,
 }
 
-/// Thin edge pixels inside `rect` whose Sobel magnitude exceeds `edge_threshold`.
-fn edge_points(gray: &Gray, rect: Rect, edge_threshold: f64) -> Vec<EdgePt> {
-    let rect = rect.clamp_to(gray.w, gray.h);
-    let thr2 = (edge_threshold * edge_threshold) as f32;
-    let mut out = Vec::new();
-    if gray.w < 3 || gray.h < 3 {
-        return out;
-    }
-    let ex0 = rect.x0.max(1) as usize;
-    let ey0 = rect.y0.max(1) as usize;
-    let ex1 = (rect.x1 as usize).min(gray.w - 1);
-    let ey1 = (rect.y1 as usize).min(gray.h - 1);
-    if ex1 <= ex0 || ey1 <= ey0 {
-        return out;
-    }
-    // Gradient + magnitude over the window plus a 1px margin (for NMS).
-    let gx0 = ex0.saturating_sub(1).max(1);
-    let gy0 = ey0.saturating_sub(1).max(1);
-    let gx1 = (ex1 + 1).min(gray.w - 1);
-    let gy1 = (ey1 + 1).min(gray.h - 1);
-    let gw = gx1.saturating_sub(gx0);
-    let gh = gy1.saturating_sub(gy0);
-    let mut grad = vec![(0f32, 0f32, 0f32); gw * gh];
-    for y in gy0..gy1 {
-        for x in gx0..gx1 {
-            let (gx, gy) = gray.sobel(x, y);
-            grad[(y - gy0) * gw + (x - gx0)] = (gx, gy, gx * gx + gy * gy);
+/// Thin edge pixels whose gradient reaches [`EDGE_THRESHOLD`].
+fn edge_points(gray: &Gray) -> Vec<EdgePt> {
+    let mut gradients = Vec::with_capacity(gray.data.len());
+    for y in 0..gray.h {
+        for x in 0..gray.w {
+            let (gx, gy) = gray.gradient(x, y);
+            gradients.push((gx, gy, gx * gx + gy * gy));
         }
     }
-    for y in ey0..ey1 {
-        for x in ex0..ex1 {
-            let (gx, gy, m2) = grad[(y - gy0) * gw + (x - gx0)];
-            if m2 < thr2 {
-                continue;
-            }
-            // Non-maximum suppression along the gradient: keep thin edges only.
-            let inv = 1.0 / m2.sqrt();
-            let nx = (gx * inv).round() as i64;
-            let ny = (gy * inv).round() as i64;
-            let mag_at = |xx: i64, yy: i64| -> f32 {
-                let lx = xx - gx0 as i64;
-                let ly = yy - gy0 as i64;
-                if lx < 0 || ly < 0 || lx >= gw as i64 || ly >= gh as i64 {
-                    0.0
-                } else {
-                    grad[ly as usize * gw + lx as usize].2
-                }
-            };
-            if m2 < mag_at(x as i64 + nx, y as i64 + ny)
-                || m2 <= mag_at(x as i64 - nx, y as i64 - ny)
-            {
-                continue;
-            }
+    let mut out = Vec::new();
+    for (i, &(gx, gy, m2)) in gradients.iter().enumerate() {
+        if m2 < EDGE_THRESHOLD * EDGE_THRESHOLD {
+            continue;
+        }
+        let inv = 1.0 / m2.sqrt();
+        let (ux, uy) = (gx * inv, gy * inv);
+        // Non-maximum suppression along the gradient: keep thin edges only.
+        // The outermost pixels have no gradient, so both neighbours exist.
+        let step = uy.round() as isize * gray.w as isize + ux.round() as isize;
+        let strength = |i: usize| gradients[i].2;
+        if m2 >= strength(i.wrapping_add_signed(step))
+            && m2 > strength(i.wrapping_add_signed(-step))
+        {
             out.push(EdgePt {
-                x: x as f32,
-                y: y as f32,
-                ux: gx * inv,
-                uy: gy * inv,
+                x: (i % gray.w) as f32,
+                y: (i / gray.w) as f32,
+                ux,
+                uy,
             });
         }
     }
@@ -378,9 +244,6 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<
                 + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
         };
         let d = det(&m);
-        if d.abs() < 1e-9 {
-            return fitted;
-        }
         let mut sol = [0.0; 3];
         for (k, s) in sol.iter_mut().enumerate() {
             let mut mk = m;
@@ -391,9 +254,6 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<
         }
         let (a, b, c) = (sol[0], sol[1], sol[2]);
         let r2 = c + (a * a + b * b) / 4.0;
-        if r2 <= 0.0 {
-            return fitted;
-        }
         cx += a / 2.0;
         cy += b / 2.0;
         r = r2.sqrt();
@@ -403,77 +263,59 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<
     fitted
 }
 
-/// Gradient-directed circular Hough. Edge pixels inside `edge_rect` vote for
-/// centres inside `center_rect`, for integer radii `r_min..=r_max`. Returns
-/// per-centre best peaks with support >= `min_support`, best first, with
-/// greedy suppression of nearby centres.
+/// Gradient-directed circular Hough. `edges` vote for centres inside `centers`
+/// at the given radii. Returns per-centre best peaks with enough support, highest
+/// `key` first, with greedy suppression of nearby centres.
 fn hough(
-    gray: &Gray,
-    edge_rect: Rect,
-    center_rect: Rect,
-    (r_min, r_max): (usize, usize),
-    edge_threshold: f64,
-    (min_support, max_peaks): (f64, usize),
-    radius_weight: f64,
+    edges: &[EdgePt],
+    centers: Rect,
+    radii: RangeInclusive<usize>,
+    max_peaks: usize,
+    key: impl Fn(&Peak) -> f64,
 ) -> Vec<Peak> {
-    let edge_rect = edge_rect.clamp_to(gray.w, gray.h);
-    let cw = center_rect.w();
-    let ch = center_rect.h();
-    if cw == 0 || ch == 0 || r_max < r_min || gray.w < 3 || gray.h < 3 {
-        return Vec::new();
-    }
-    let nr = r_max - r_min + 1;
-    let mut acc = vec![0u16; cw * ch * nr];
-    for e in edge_points(gray, edge_rect, edge_threshold) {
-        for sign in [1.0f32, -1.0] {
-            for ri in 0..nr {
-                let r = (r_min + ri) as f32;
-                let px = (e.x + sign * e.ux * r).round() as i64 - center_rect.x0;
-                let py = (e.y + sign * e.uy * r).round() as i64 - center_rect.y0;
-                if px >= 0 && py >= 0 && (px as usize) < cw && (py as usize) < ch {
-                    let idx = (ri * ch + py as usize) * cw + px as usize;
-                    acc[idx] = acc[idx].saturating_add(1);
+    // Votes per radius and centre. Each one counts for the pixels around it as
+    // well, as the edges of a real rim do not point at one pixel exactly.
+    let mut votes: Vec<(f64, Vec<u32>)> = Vec::new();
+    for r in radii {
+        let mut plane = vec![0; centers.w() * centers.h()];
+        for e in edges {
+            for r in [r as f32, -(r as f32)] {
+                let x = (e.x + e.ux * r).round() as i64;
+                let y = (e.y + e.uy * r).round() as i64;
+                if centers.index(x, y).is_none() {
+                    continue;
                 }
-            }
-        }
-    }
-
-    // Per-centre best radius, with 3x3 centre pooling.
-    let mut cells: Vec<Peak> = Vec::new();
-    for cy in 0..ch {
-        for cx in 0..cw {
-            let mut best = (0.0f64, 0usize);
-            let mut best_key = 0.0f64;
-            for ri in 0..nr {
-                let mut sum = 0u32;
-                for dy in -1i64..=1 {
-                    for dx in -1i64..=1 {
-                        let x = cx as i64 + dx;
-                        let y = cy as i64 + dy;
-                        if x >= 0 && y >= 0 && (x as usize) < cw && (y as usize) < ch {
-                            sum += acc[(ri * ch + y as usize) * cw + x as usize] as u32;
+                for y in y - 1..=y + 1 {
+                    for x in x - 1..=x + 1 {
+                        if let Some(i) = centers.index(x, y) {
+                            plane[i] += 1;
                         }
                     }
                 }
-                let r = (r_min + ri) as f64;
-                let support = sum as f64 / (2.0 * std::f64::consts::PI * r);
-                let k = support * r.powf(radius_weight);
-                if k > best_key {
-                    best_key = k;
-                    best = (support, ri);
-                }
-            }
-            if best.0 >= min_support {
-                cells.push(Peak {
-                    cx: (center_rect.x0 + cx as i64) as f64,
-                    cy: (center_rect.y0 + cy as i64) as f64,
-                    r: (r_min + best.1) as f64,
-                    support: best.0,
-                });
             }
         }
+        votes.push((r as f64, plane));
     }
-    let key = |p: &Peak| p.support * p.r.powf(radius_weight);
+
+    let mut cells: Vec<Peak> = Vec::new();
+    for y in centers.y0..centers.y1 {
+        for x in centers.x0..centers.x1 {
+            let i = (y - centers.y0) as usize * centers.w() + (x - centers.x0) as usize;
+            let mut best: Option<Peak> = None;
+            for (r, plane) in &votes {
+                let peak = Peak {
+                    cx: x as f64,
+                    cy: y as f64,
+                    r: *r,
+                    support: plane[i] as f64 / (2.0 * PI * r),
+                };
+                if best.is_none_or(|b| key(&peak) > key(&b)) {
+                    best = Some(peak);
+                }
+            }
+            cells.extend(best.filter(|b| b.support >= MIN_SUPPORT));
+        }
+    }
     cells.sort_by(|a, b| key(b).total_cmp(&key(a)));
 
     let mut out: Vec<Peak> = Vec::new();
@@ -481,11 +323,8 @@ fn hough(
         if out.len() >= max_peaks {
             break;
         }
-        let clash = out.iter().any(|p| {
-            let d = ((p.cx - c.cx).powi(2) + (p.cy - c.cy).powi(2)).sqrt();
-            d < 0.5 * p.r.max(c.r)
-        });
-        if !clash {
+        let clash = |p: &Peak| (p.cx - c.cx).hypot(p.cy - c.cy) < 0.5 * p.r.max(c.r);
+        if !out.iter().any(clash) {
             out.push(c);
         }
     }
@@ -495,21 +334,16 @@ fn hough(
 /// Rim score of a circle: radial thin edge pixels within 1.5 px of it per
 /// unit of circumference.
 fn rim_score(pts: &[EdgePt], cx: f64, cy: f64, r: f64) -> f64 {
-    if r <= 0.0 {
-        return 0.0;
-    }
     let n = pts
         .iter()
         .filter(|e| {
             let dx = e.x as f64 - cx;
             let dy = e.y as f64 - cy;
             let d = dx.hypot(dy);
-            d > 1e-6
-                && (d - r).abs() <= 1.5
-                && ((dx * e.ux as f64 + dy * e.uy as f64) / d).abs() >= 0.7
+            (d - r).abs() <= 1.5 && ((dx * e.ux as f64 + dy * e.uy as f64) / d).abs() >= 0.7
         })
         .count();
-    n as f64 / (2.0 * std::f64::consts::PI * r)
+    n as f64 / (2.0 * PI * r)
 }
 
 /// Fit a circle near (`cx`, `cy`, `r`) (full-frame pixels) on a full-resolution
@@ -520,99 +354,52 @@ fn refine_in_crop(
     (cx, cy, r): (f64, f64, f64),
     band: f64,
     max_shift: f64,
-    thr: f64,
 ) -> ((f64, f64, f64), f64) {
     let reach = (r + band + max_shift).ceil() as i64 + 2;
-    let rect = Rect {
-        x0: cx.round() as i64 - reach,
-        y0: cy.round() as i64 - reach,
-        x1: cx.round() as i64 + reach + 1,
-        y1: cy.round() as i64 + reach + 1,
-    };
-    let (crop, (ox, oy)) = Gray::from_frame_rect(frame, rect, 1);
-    let (ox, oy) = (ox as f64, oy as f64);
-    let whole = Rect {
-        x0: 0,
-        y0: 0,
-        x1: crop.w as i64,
-        y1: crop.h as i64,
-    };
-    let pts = edge_points(&crop, whole, thr);
+    let rect = Rect::sized(frame.width() as usize, frame.height() as usize).around(cx, cy, reach);
+    let pts = edge_points(&Gray::from_frame(frame, rect, 1));
+    let (ox, oy) = (rect.x0 as f64, rect.y0 as f64);
     let (lx, ly) = (cx - ox, cy - oy);
-    let (fx, fy, fr) = match refine_circle(&pts, lx, ly, r, band) {
-        Some((fx, fy, fr))
-            if (fx - lx).hypot(fy - ly) <= max_shift && (fr - r).abs() <= max_shift =>
-        {
-            (fx, fy, fr)
-        }
-        _ => (lx, ly, r),
-    };
-    let score = rim_score(&pts, fx, fy, fr);
-    ((fx + ox, fy + oy, fr), score)
+    let (fx, fy, fr) = refine_circle(&pts, lx, ly, r, band)
+        .filter(|(fx, fy, fr)| (fx - lx).hypot(fy - ly) <= max_shift && (fr - r).abs() <= max_shift)
+        .unwrap_or((lx, ly, r));
+    ((fx + ox, fy + oy, fr), rim_score(&pts, fx, fy, fr))
 }
 
 /// Find plates anywhere in `frame`, best (highest rim score) first.
 ///
 /// Pass 1 (outer plate): the frame is box-downsampled by an integer factor so
 /// its shorter side is about 96 px, and a gradient-directed circular Hough runs
-/// over the configured radius range. Each peak is then refined by a
+/// over the radii a plate can have. Each peak is then refined by a
 /// least-squares fit on a full-resolution crop around it (never the whole
-/// frame) and scored; candidates below `min_score` are dropped.
+/// frame) and scored; candidates below [`MIN_SCORE`] are dropped.
 ///
 /// Pass 2 (collar/hub): for each kept plate, a small-radius Hough inside the
 /// plate (radius 0.1 to 0.55 of the plate radius) on the same downsampled
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
-pub fn find_plates(frame: &Frame, config: &PlateFinderConfig) -> Vec<PlateCandidate> {
-    let fw = frame.width() as usize;
-    let fh = frame.height() as usize;
-    let short = fw.min(fh);
-    if short < 16 {
-        return Vec::new();
-    }
-    let scale = (short / TARGET_SHORT_SIDE as usize).max(1);
-    let small = Gray::from_frame(frame, scale);
+pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
+    let whole = Rect::sized(frame.width() as usize, frame.height() as usize);
+    let short = whole.w().min(whole.h());
+    let scale = (short / TARGET_SHORT_SIDE).max(1);
+    let small = Gray::from_frame(frame, whole, scale);
+    let edges = edge_points(&small);
     let s = scale as f64;
-
-    let rmin = ((config.min_radius_fraction * short as f64 / s).round() as usize).max(3);
-    let rmax = (config.max_radius_fraction * short as f64 / s).round() as usize;
-    let whole = Rect {
-        x0: 0,
-        y0: 0,
-        x1: small.w as i64,
-        y1: small.h as i64,
-    };
-    let coarse = hough(
-        &small,
-        whole,
-        whole,
-        (rmin, rmax),
-        config.edge_threshold,
-        (config.min_support, config.max_candidates),
-        0.0,
-    );
+    let radius = |fraction: f64| (fraction * short as f64 / s).round() as usize;
+    let radii = radius(MIN_RADIUS_FRACTION).max(3)..=radius(MAX_RADIUS_FRACTION);
 
     let mut out = Vec::new();
-    for p in coarse {
-        // Coarse pixel i covers full pixels [i*s, (i+1)*s): centre (i+0.5)*s - 0.5.
-        let ccx = (p.cx + 0.5) * s - 0.5;
-        let ccy = (p.cy + 0.5) * s - 0.5;
-        let ((cx, cy, r), score) = refine_in_crop(
-            frame,
-            (ccx, ccy, p.r * s),
-            (s * 2.5).max(2.0),
-            s * 3.0,
-            config.edge_threshold,
-        );
-        if score < config.min_score {
+    for p in hough(&edges, small.rect(), radii, MAX_CANDIDATES, |p| p.support) {
+        let rough = (full_pixel(p.cx, s), full_pixel(p.cy, s), p.r * s);
+        let ((cx, cy, r), score) = refine_in_crop(frame, rough, s * 2.5, s * 3.0);
+        if score < MIN_SCORE {
             continue;
         }
         let center = Point::new(cx, cy);
-        let sleeve_end = find_collar(frame, &small, scale, center, r, config);
         out.push(PlateCandidate {
             center,
             radius_px: r,
-            sleeve_end,
+            sleeve_end: find_collar(frame, &edges, small.rect(), s, center, r),
             score,
         });
     }
@@ -624,58 +411,35 @@ pub fn find_plates(frame: &Frame, config: &PlateFinderConfig) -> Vec<PlateCandid
     out
 }
 
+/// Middle, in the frame, of pixel `coarse` of the image downsampled by `s`,
+/// which covers the pixels `[coarse * s, (coarse + 1) * s)`.
+fn full_pixel(coarse: f64, s: f64) -> f64 {
+    (coarse + 0.5) * s - 0.5
+}
+
 /// Search for the collar/hub circle inside a plate, at the coarse scale.
 fn find_collar(
     frame: &Frame,
-    small: &Gray,
-    scale: usize,
+    edges: &[EdgePt],
+    small: Rect,
+    s: f64,
     center: Point,
     plate_r: f64,
-    config: &PlateFinderConfig,
 ) -> Option<Point> {
-    let s = scale as f64;
     let rc = plate_r / s;
-    let r_lo = ((0.10 * rc).round() as usize).max(2);
-    let r_hi = (0.55 * rc).round() as usize;
-    if r_hi < r_lo + 1 {
-        return None;
-    }
-    let cx = ((center.x + 0.5) / s - 0.5).round() as i64;
-    let cy = ((center.y + 0.5) / s - 0.5).round() as i64;
-    let slack = ((0.25 * rc).ceil() as i64).max(1);
-    let reach = r_hi as i64 + slack + 1;
-    let center_rect = Rect {
-        x0: cx - slack,
-        y0: cy - slack,
-        x1: cx + slack + 1,
-        y1: cy + slack + 1,
-    };
-    let edge_rect = Rect {
-        x0: cx - reach,
-        y0: cy - reach,
-        x1: cx + reach + 1,
-        y1: cy + reach + 1,
-    };
-    let peaks = hough(
-        small,
-        edge_rect,
-        center_rect.clamp_to(small.w, small.h),
-        (r_lo, r_hi),
-        config.edge_threshold,
-        (config.min_support, 1),
-        // Rank by absolute vote count so the hub beats the tiny axle circle.
-        1.0,
+    let radii = ((0.10 * rc).round() as usize).max(2)..=(0.55 * rc).round() as usize;
+    let coarse = |full: f64| (full + 0.5) / s - 0.5;
+    let near_center = small.around(
+        coarse(center.x),
+        coarse(center.y),
+        (0.25 * rc).ceil() as i64,
     );
+    // Rank by absolute vote count so the hub beats the tiny axle circle.
+    let peaks = hough(edges, near_center, radii, 1, |p| p.support * p.r);
     let p = peaks.first()?;
-    let (hx, hy) = ((p.cx + 0.5) * s - 0.5, (p.cy + 0.5) * s - 0.5);
-    let ((fx, fy, _), _) = refine_in_crop(
-        frame,
-        (hx, hy, p.r * s),
-        (s * 2.0).max(2.0),
-        s * 2.0,
-        config.edge_threshold,
-    );
-    Some(Point::new(fx, fy))
+    let rough = (full_pixel(p.cx, s), full_pixel(p.cy, s), p.r * s);
+    let ((x, y, _), _) = refine_in_crop(frame, rough, s * 2.0, s * 2.0);
+    Some(Point::new(x, y))
 }
 
 #[cfg(test)]
@@ -706,7 +470,7 @@ mod tests {
     fn finds_filled_disc_within_two_pixels_of_true_centre() {
         let mut f = blank(300, 400, 90);
         fill_disc(&mut f, 140.3, 210.7, 50.0, [20, 40, 200]);
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(!found.is_empty());
         let best = &found[0];
         assert!(dist(best.center, 140.3, 210.7) <= 2.0, "{:?}", best);
@@ -719,7 +483,7 @@ mod tests {
         let mut f = blank(300, 400, 90);
         fill_disc(&mut f, 150.0, 200.0, 60.0, [20, 40, 200]);
         fill_disc(&mut f, 153.0, 201.0, 9.0, [240, 240, 240]);
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(!found.is_empty());
         let best = &found[0];
         assert!(dist(best.center, 150.0, 200.0) <= 2.0, "{:?}", best);
@@ -743,7 +507,7 @@ mod tests {
                 f.set_pixel(x, y, [250, 250, 250]);
             }
         }
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(found.is_empty(), "{:?}", found);
     }
 
@@ -758,7 +522,7 @@ mod tests {
                 f.set_pixel(x, y, [90, 90, 90]);
             }
         }
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(found.len() >= 2, "{:?}", found);
         assert!(found[0].score > found[1].score, "{:?}", found);
         assert!(dist(found[0].center, 90.0, 100.0) <= 2.5, "{:?}", found);
@@ -768,7 +532,7 @@ mod tests {
     #[test]
     fn blank_frame_returns_no_candidates() {
         let f = blank(300, 400, 120);
-        assert!(find_plates(&f, &PlateFinderConfig::default_config()).is_empty());
+        assert!(find_plates(&f).is_empty());
     }
 
     #[test]
@@ -776,7 +540,7 @@ mod tests {
         // Same scene at 2x resolution must give the same result scaled by 2.
         let mut f = blank(600, 800, 90);
         fill_disc(&mut f, 280.0, 420.0, 100.0, [20, 40, 200]);
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(!found.is_empty());
         assert!(dist(found[0].center, 280.0, 420.0) <= 3.0, "{:?}", found[0]);
         assert!((found[0].radius_px - 100.0).abs() <= 5.0);
@@ -796,7 +560,7 @@ mod tests {
         let n = 5;
         let mut found = Vec::new();
         for _ in 0..n {
-            found = find_plates(&f, &PlateFinderConfig::default_config());
+            found = find_plates(&f);
         }
         eprintln!("find_plates: {:?}/frame", t.elapsed() / n);
         assert!(!found.is_empty());
@@ -836,7 +600,7 @@ mod tests {
             f.set_pixel(x, 351, [10, 10, 10]);
         }
         lcg_noise(&mut f, 8, 7);
-        let found = find_plates(&f, &PlateFinderConfig::builder().min_score(0.4).build());
+        let found = find_plates(&f);
         assert_eq!(found.len(), 1, "{:?}", found);
         assert!(dist(found[0].center, 150.0, 200.0) <= 2.5, "{:?}", found);
     }
@@ -845,7 +609,7 @@ mod tests {
     fn pure_speckle_floor_has_no_candidates_above_min_score() {
         let mut f = blank(300, 400, 120);
         lcg_noise(&mut f, 10, 99);
-        let found = find_plates(&f, &PlateFinderConfig::builder().min_score(0.4).build());
+        let found = find_plates(&f);
         assert!(found.is_empty(), "{:?}", found);
     }
 
@@ -855,7 +619,7 @@ mod tests {
             let (w, h) = ((300.0 * k) as u32, (400.0 * k) as u32);
             let mut f = blank(w, h, 90);
             fill_disc(&mut f, 140.0 * k, 210.0 * k, 50.0 * k, [20, 40, 200]);
-            let found = find_plates(&f, &PlateFinderConfig::default_config());
+            let found = find_plates(&f);
             assert!(!found.is_empty(), "k={k}");
             assert!(
                 dist(found[0].center, 140.0 * k, 210.0 * k) <= 1.0 + k,
@@ -874,10 +638,10 @@ mod tests {
     fn out_of_range_radius_discs_are_not_returned() {
         let mut small = blank(300, 400, 90);
         fill_disc(&mut small, 150.0, 200.0, 18.0, [20, 40, 200]);
-        assert!(find_plates(&small, &PlateFinderConfig::default_config()).is_empty());
+        assert!(find_plates(&small).is_empty());
         let mut big = blank(300, 400, 90);
         fill_disc(&mut big, 150.0, 200.0, 140.0, [20, 40, 200]);
-        let found = find_plates(&big, &PlateFinderConfig::default_config());
+        let found = find_plates(&big);
         assert!(
             found.iter().all(|c| c.radius_px <= 0.30 * 300.0 + 3.0),
             "{:?}",
@@ -904,7 +668,7 @@ mod tests {
                 (w.min(h) as f64) / 3.0,
                 [250, 10, 10],
             );
-            let _ = find_plates(&f, &PlateFinderConfig::default_config());
+            let _ = find_plates(&f);
         }
     }
 
@@ -912,7 +676,7 @@ mod tests {
     fn disc_partly_off_frame_does_not_panic_and_stays_in_range() {
         let mut f = blank(300, 400, 90);
         fill_disc(&mut f, 12.0, 200.0, 60.0, [20, 40, 200]);
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         for c in &found {
             assert!(c.radius_px >= 30.0 && c.radius_px <= 100.0, "{:?}", c);
         }
@@ -923,7 +687,7 @@ mod tests {
         let mut f = blank(300, 400, 90);
         fill_disc(&mut f, 150.0, 200.0, 70.0, [20, 40, 200]);
         fill_disc(&mut f, 152.0, 201.0, 30.0, [225, 215, 180]);
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
+        let found = find_plates(&f);
         assert!(!found.is_empty());
         let best = &found[0];
         assert!((best.radius_px - 70.0).abs() <= 4.0, "{:?}", best);
@@ -934,14 +698,17 @@ mod tests {
 
     #[test]
     fn candidates_below_min_score_are_dropped() {
-        let mut f = blank(300, 400, 90);
-        fill_disc(&mut f, 150.0, 200.0, 60.0, [20, 40, 200]);
-        let all = find_plates(&f, &PlateFinderConfig::builder().min_score(0.0).build());
-        assert!(!all.is_empty());
-        let none = find_plates(&f, &PlateFinderConfig::builder().min_score(100.0).build());
-        assert!(none.is_empty(), "{:?}", none);
-        let cfg = PlateFinderConfig::default_config();
-        assert!(cfg.min_score() > 0.0);
+        // The same plate with its lower half and with all but a third hidden.
+        for (hidden_from, plates) in [(200, 1), (175, 0)] {
+            let mut f = blank(300, 400, 90);
+            fill_disc(&mut f, 150.0, 200.0, 60.0, [20, 40, 200]);
+            for y in hidden_from..400 {
+                for x in 0..300 {
+                    f.set_pixel(x, y, [90, 90, 90]);
+                }
+            }
+            assert_eq!(find_plates(&f).len(), plates, "from {hidden_from}");
+        }
     }
 
     #[test]
@@ -955,7 +722,7 @@ mod tests {
                 f.set_pixel(x, y, [90, 90, 90]);
             }
         }
-        let found = find_plates(&f, &PlateFinderConfig::builder().min_score(0.0).build());
+        let found = find_plates(&f);
         assert!(found.len() >= 2);
         assert!(found[0].score != found[1].score);
     }
@@ -976,7 +743,7 @@ mod tests {
         let el = (0..5)
             .map(|_| {
                 let t = std::time::Instant::now();
-                found = find_plates(&f, &PlateFinderConfig::default_config());
+                found = find_plates(&f);
                 t.elapsed()
             })
             .min()

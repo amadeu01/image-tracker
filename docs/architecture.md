@@ -467,17 +467,18 @@ graph LR
 
 ### Core pieces (`tracker-core`, still dependency-free)
 
-- **`plate_finder`** - `find_plates(frame, &PlateFinderConfig) -> Vec<PlateCandidate>`:
+- **`plate_finder`** - `find_plates(frame) -> Vec<PlateCandidate>`:
   whole-frame gradient-directed circular Hough transform (no seed needed).
   Radius range is a fraction of the shorter side, so it is resolution
   independent. `PlateCandidate.radius_px` is the **outer plate radius**,
   `sleeve_end` is the centre of the small inner collar circle (the **hub
   centre**; found by a second small-radius pass inside the plate, `None` if
-  not found), and `score` is unclamped rim evidence. `min_score` (default
-  0.4) is a floor on `score`.
-- **`seed_proposal`** - `propose_seed(&[FrameDetections], &SeedProposalConfig)
-  -> Option<SeedProposal>`. Candidates are linked sample to sample by global
-  nearest-neighbour with a speed gate (plate diameters per elapsed frame) and
+  not found), and `score` is unclamped rim evidence, at least 0.4. Its limits
+  are constants, in fractions of the picture's shorter side or of the rim.
+- **`seed_proposal`** - `propose_seed(&[FrameDetections], frames_per_second)
+  -> Option<SeedProposal>`. Its limits are constants (`limits.rs`); those per
+  frame or per sample are fitted to the frame rate. Candidates are linked
+  sample to sample by global nearest-neighbour with a speed gate (plate diameters per elapsed frame) and
   a plate-size consistency check; short occlusions are bridged by a separate
   **merge** step with its own, looser **merge-only gates** (speed 0.2, size
   0.15, best successor first). Tracks with low **persistence** (detections /
@@ -583,10 +584,10 @@ lift type and rep count against the owner's `lift` / `reps`. See
   labels (`reps`, `plate_px`, bar position) are still empty. The only
   evidence so far is the four clips below, run by hand.
 - **Thresholds were tuned on four clips** (v5-v8: two deadlifts, two
-  squats): finder `min_score` 0.4, link gate 0.12 plate/frame, merge gates
+  squats): lowest rim score 0.4, link gate 0.12 plate/frame, merge gates
   0.2 / 0.15, persistence 0.5, the 0.6 relative-diameter rule, lift
   classifier rise/depth values. Treat them as a starting point; expect to
-  retune once labels exist. Known weak spots: `min_score` 0.4 is borderline on
+  retune once labels exist. Known weak spots: 0.4 is borderline on
   blurred or low-contrast plates (true plates 0.40-0.42, spurious up to
   0.50); the merge size tolerance 0.15 can leave a plate track split after a
   blurred re-acquisition, which would make the proposal late; an oversized
