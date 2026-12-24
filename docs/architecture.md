@@ -542,12 +542,15 @@ graph LR
   manual seeding when no proposal comes back. The single-job invariant and the
   `place_seed` table are in section 4.
 - **`run_info`** - `<stem>.run.json` sidecar (`RunInfo`: `lift`,
-  `lift_reason`, `verified`, `seed_frame`, `seed`, `detected_plate_px`). Written **only
-  for auto runs**; a manual run removes a stale sidecar of the same stem so
-  `grade` never reads a lift for a seeded run. The existing export shapes
-  (`<stem>.json` is a top-level array) are untouched; this is why the
-  provenance lives in a separate file. No sidecar means "verified" (older
-  runs).
+  `lift_reason`, `lift_chosen_by`, `verified`, `seed_frame`, `seed`,
+  `detected_plate_px`). Written for every run, from the CLI and the window.
+  `lift_chosen_by` is `person` or `app`; `grade` checks only a lift the app
+  named. `detected_plate_px` is absent when the seed was placed by hand. The
+  existing export shapes (`<stem>.json` is a top-level array) are untouched;
+  this is why the provenance lives in a separate file.
+- **`lift_choice`** - the names Squat, Bench press and Deadlift, the question
+  for an unknown lift and the `--lift` words. In the window the person's
+  choice (`state/lift.rs`) is kept apart from the app's answer and wins.
 - **`bench/`** - the strategy shootout, moved from `compare.rs` as a pure
   move (`strategy`, `runner`, `report`, `command`). **`tracking/`** - the old
   `tracking.rs` split into `config`, `state`, `worker`, `run_loop`.

@@ -89,7 +89,7 @@ painfully.
 
 ```bash
 cargo run --release -p tracker-app -- track <video> \
-  [--seed-frame N --seed X,Y] --out <dir> \
+  [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir> \
   [--tracker auto|template|color|circle] \
   [--filter gaussian:<sigma>|median:<k>]... \
   [--patch-radius N] [--search-radius N] [--min-score F] \
@@ -105,6 +105,7 @@ Flags:
 | `<video>` | yes | Positional path to the input video. |
 | `--seed-frame N` | with `--seed` | Frame index to seed the tracker on. Omit both seed flags for auto mode (below). |
 | `--seed X,Y` | with `--seed-frame` | Pixel coordinates of the seed point on that frame. |
+| `--lift squat\|bench\|deadlift` | no | Say which lift it is: Squat, Bench press or Deadlift. Works with and without a seed, and wins over the automatic answer. Bench press is not tested on real video yet. |
 | `--out <dir>` | yes | Output directory (created if missing). |
 | `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
 | `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |
@@ -125,8 +126,8 @@ Headless runs have no UI to place a new seed if the tracker loses the bar, so
 `track` auto-resumes from the last known tracked position on every `NeedsReseed`
 pause and counts the reseed events, rather than stopping the run.
 
-Output written to `--out/<video-stem>.{csv,json,overlay.mp4}` and
-`--out/<video-stem>.reps.{csv,json}`.
+Output written to `--out/<video-stem>.{csv,json,overlay.mp4}`,
+`--out/<video-stem>.reps.{csv,json}` and `--out/<video-stem>.run.json`.
 
 #### Auto mode: no seed
 
@@ -162,21 +163,21 @@ UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
   `error: no bar could be found automatically (no moving plate-like circle);
   pass --seed-frame and --seed to track manually`. A seed given on only one of
   the two flags is a usage error (exit 2).
-- A seed you give always wins: no pre-pass runs, no sidecar is written, and a
-  stale `<stem>.run.json` from an earlier auto run of the same stem is
-  removed.
+- A seed you give always wins: no pre-pass runs.
+- An unknown lift asks you to choose one with `--lift`.
 
-Auto runs also write `--out/<stem>.run.json` (and print
+Every run writes `--out/<stem>.run.json` (auto runs print
 `run info (UNVERIFIED) -> <path>`):
 
 | Field | Meaning |
 |-------|---------|
 | `lift` | `deadlift`, `squat`, `bench` or `unknown` |
 | `lift_reason` | why the classifier said so (also the reason for `unknown`) |
+| `lift_chosen_by` | `person` (`--lift`, or chosen in the window) or `app` |
 | `verified` | `false` for CLI auto runs (nobody confirmed the proposal) |
 | `seed_frame` | frame the proposal was made on and tracking started from |
 | `seed` | `[x, y]` Bar Point in pixels |
-| `detected_plate_px` | apparent plate diameter in pixels, from the detections (the detector's estimate; never the grading scale, which is the owner's manifest `plate_px`) |
+| `detected_plate_px` | absent for a seed placed by hand; else the apparent plate diameter in pixels, from the detections (the detector's estimate; never the grading scale, which is the owner's manifest `plate_px`) |
 
 The export `<stem>.json` is unchanged (still a top-level array); `grade` reads
 the lift from this sidecar.
@@ -234,7 +235,7 @@ to the manifest, and two run checks are printed:
 
 | Check | PASS | MISS | UNKNOWN |
 |-------|------|------|---------|
-| `LIFT TYPE` | the run's `<stem>.run.json` lift equals the manifest `lift` | a different lift, or the run said `unknown` | no sidecar (e.g. a manual run) or it is unreadable |
+| `LIFT TYPE` | the run's `<stem>.run.json` lift equals the manifest `lift` | a different lift, or the run said `unknown` | no sidecar, an unreadable one, a lift chosen by hand, or a manual seed with no lift looked for |
 | `REP COUNT` | `<stem>.reps.json` has exactly the manifest `reps` | a different count | manifest `reps` is `null` (owner has not counted yet) or no `.reps.json` |
 
 Every report starts with `plate_px: <value> (source: manifest | --plate-px |
@@ -431,6 +432,10 @@ result.
    plate in the frame.
    *Expected*: after the second click, the status section shows a
    pixels-per-meter (or similar) calibration value.
+   The **Lift** card at the top of the side panel chooses Squat, Bench press
+   or Deadlift (mouse, or Tab then Enter), before tracking or afterwards in
+   Results. Changing it afterwards counts the reps again at once and marks the
+   files written before as out of date.
 5. **Track** — click "Track".
    *Expected*: a live crosshair follows the bar frame by frame; the side
    panel's events list appends entries (tracking started, any reseed
