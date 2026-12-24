@@ -206,19 +206,10 @@ impl RgbRegion {
     /// `ColorTracker::learn_and_new` to learn a model in the same filtered
     /// space candidate windows will be scanned in).
     fn to_frame(&self) -> Frame {
-        let mut rgb = Vec::with_capacity(self.width * self.height * 3);
-        for i in 0..self.width * self.height {
-            let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-            rgb.push(clamp(self.r[i]));
-            rgb.push(clamp(self.g[i]));
-            rgb.push(clamp(self.b[i]));
-        }
-        // Construction from a region of a valid frame always yields a
-        // correctly-sized buffer, but crate rules forbid `unwrap`/`expect`
-        // outside tests: fall back to a degenerate 1x1 black frame rather
-        // than panic in the unreachable mismatch case.
-        Frame::new(self.width as u32, self.height as u32, rgb)
-            .unwrap_or_else(|_| Frame::new(1, 1, vec![0, 0, 0]).unwrap_or_else(|_| unreachable!()))
+        let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        Frame::from_pixels(self.width as u32, self.height as u32, |i| {
+            [clamp(self.r[i]), clamp(self.g[i]), clamp(self.b[i])]
+        })
     }
 }
 

@@ -26,6 +26,10 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      # A tag can be put on any commit, so CI may never have run on this one.
+      - name: cargo test
+        run: cargo test --workspace
+
       - name: cargo build --release
         run: cargo build --workspace --release
 
@@ -61,7 +65,7 @@ jobs:
             local dir="$1" min="$2"
             local csv
             # exclude per-rep summary files (*.reps.csv) — assert on the per-frame CSV
-            csv=$(find "$dir" -maxdepth 1 -name '*.csv' ! -name '*.reps.csv' | head -n1)
+            csv=$(find "$dir" -maxdepth 1 -name '*.csv' ! -name '*.reps.csv' | sed -n 1p)
             if [ -z "$csv" ]; then
               echo "no CSV output found under $dir"
               exit 1

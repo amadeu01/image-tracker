@@ -89,7 +89,10 @@ pub struct StrategyRun {
 /// overridden by `strategy.filter`; every other tuning field (patch/search
 /// radius etc) is shared across all six strategies so only the filter and
 /// tracker kind vary.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 pub fn run_strategy(
     video_path: &Path,
     width: u32,
@@ -152,7 +155,9 @@ pub fn run_strategy(
             )
             .map_err(|_| "no plate rim found at the seed")?,
         ),
-        TrackerSelection::Auto => unreachable!("strategy_matrix never produces Auto"),
+        // `strategy_matrix` has no such strategy; should one appear, it gets
+        // a failed row like any other strategy that cannot start.
+        TrackerSelection::Auto => return Err("Auto is not a strategy to compare".into()),
     };
 
     // `frames` may be u64::MAX for a `--full` run on a video whose frame
@@ -219,7 +224,10 @@ pub(super) fn failed_row(strategy: Strategy, error: &str, coast_limit: u32) -> B
 /// failing outright (e.g. seed patch out of bounds) is recorded as a
 /// zero-frame result with the error as its note, rather than aborting the
 /// whole benchmark -- the other five strategies' results are still useful.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 pub fn run_benchmark(
     video_path: &Path,
     width: u32,
@@ -309,7 +317,10 @@ impl BenchmarkHandle {
 /// (task 11.4 GUI "Test strategies" button). Mirrors `tracking::spawn_tracking`'s
 /// thread/channel shape so `app/state.rs` can poll it the same way
 /// `poll_tracking` polls a `TrackingHandle`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 pub fn spawn_benchmark(
     video_path: PathBuf,
     width: u32,
