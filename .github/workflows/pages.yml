@@ -40,7 +40,7 @@ jobs:
           cp -RL site _site
           test -f _site/index.html
           test -f _site/guide.html
-          for v in seed calibrate track results reseed; do
+          for v in seed calibrate track results reseed find choose change; do
             test -s "_site/assets/video/guide-$v.mp4"
             test -s "_site/assets/video/guide-$v.jpg"
           done
