@@ -1,0 +1,11 @@
+# Close the window while the overlay is being encoded. gui-e2e.sh then
+# checks that no unfinished file is left.
+waitfor Place Seed
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+click Track
+waitfile .partial.mp4
+close

@@ -1,0 +1,17 @@
+# Open, seed, track to the end, see the results.
+waitfor Place Seed
+shot 1-opened
+waitfor Place Seed
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+shot 2-seeded
+click Track
+waitfor Finish
+wait 1
+shot 3-live
+waitfor Re-track
+waitfor Exports written next
+shot 4-results
