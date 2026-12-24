@@ -8,7 +8,7 @@
 //! `test_videos/` clip from a script, without a human driving the GUI for
 //! each one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tracker_core::{
     all_rep_metrics, export_csv, export_json, export_reps_csv, export_reps_json, hue_histogram,
@@ -19,6 +19,7 @@ use tracker_core::{
 use crate::ffprobe;
 use crate::frame_cache::FrameDecoder;
 use crate::overlay_export::render_overlay_video;
+use crate::partial_file;
 use crate::seek_source::SeekingFrameDecoder;
 use crate::tracking;
 
@@ -389,20 +390,16 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     let reps_json_path = args.out_dir.join(format!("{stem}.reps.json"));
     let overlay_path = args.out_dir.join(format!("{stem}.overlay.mp4"));
 
-    std::fs::write(
+    write_export(
         &csv_path,
-        export_csv(&bar_path, cal.as_ref(), velocity.as_deref()),
-    )
-    .map_err(|e| format!("failed to write {}: {e}", csv_path.display()))?;
-    std::fs::write(
+        &export_csv(&bar_path, cal.as_ref(), velocity.as_deref()),
+    )?;
+    write_export(
         &json_path,
-        export_json(&bar_path, cal.as_ref(), velocity.as_deref()),
-    )
-    .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
-    std::fs::write(&reps_csv_path, export_reps_csv(&metrics))
-        .map_err(|e| format!("failed to write {}: {e}", reps_csv_path.display()))?;
-    std::fs::write(&reps_json_path, export_reps_json(&metrics))
-        .map_err(|e| format!("failed to write {}: {e}", reps_json_path.display()))?;
+        &export_json(&bar_path, cal.as_ref(), velocity.as_deref()),
+    )?;
+    write_export(&reps_csv_path, &export_reps_csv(&metrics))?;
+    write_export(&reps_json_path, &export_reps_json(&metrics))?;
     tracing::info!(
         csv_path = %csv_path.display(),
         json_path = %json_path.display(),
@@ -464,6 +461,11 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     );
 
     Ok(())
+}
+
+fn write_export(path: &Path, contents: &str) -> Result<(), String> {
+    partial_file::write_whole(path, contents)
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
 // --- `advise` subcommand (task 6.2) ---

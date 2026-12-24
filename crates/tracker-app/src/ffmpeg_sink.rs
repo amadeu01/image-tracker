@@ -38,6 +38,8 @@ pub enum FfmpegEncodeError {
     },
     /// The child process exited with a non-zero status.
     ProcessFailed { stderr: String },
+    /// `finish` was called before any frame was written.
+    NoFrames,
 }
 
 impl std::fmt::Display for FfmpegEncodeError {
@@ -62,6 +64,7 @@ impl std::fmt::Display for FfmpegEncodeError {
             FfmpegEncodeError::ProcessFailed { stderr } => {
                 write!(f, "ffmpeg exited with an error: {stderr}")
             }
+            FfmpegEncodeError::NoFrames => write!(f, "no frames to encode"),
         }
     }
 }
@@ -85,6 +88,7 @@ pub struct FfmpegVideoSink<W: Write> {
     child: Option<Child>,
     /// The child's stderr, drained as it runs.
     log: StderrTail,
+    frames_written: u64,
     /// The file the child writes until `finish` gives it the real name;
     /// `None` when not writing to a file (tests).
     output: Option<PartialFile>,
@@ -101,6 +105,7 @@ impl<W: Write> FfmpegVideoSink<W> {
             height,
             child: None,
             log: StderrTail::drain(None),
+            frames_written: 0,
             output: None,
         }
     }
@@ -124,6 +129,15 @@ impl<W: Write> FfmpegVideoSink<W> {
         }
     }
 
+    /// The child's log, with its output file named as a plain path.
+    fn join_log(&mut self) -> String {
+        let log = self.log.join();
+        match &self.output {
+            Some(output) => timeline::without_file_arg(&log, output.path()),
+            None => log,
+        }
+    }
+
     /// The child stopped reading. Its stderr says why, which "Broken pipe"
     /// does not: reap it and report that instead.
     fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
@@ -135,7 +149,7 @@ impl<W: Write> FfmpegVideoSink<W> {
         if let Err(e) = child.wait() {
             return e.into();
         }
-        let stderr = self.log.join();
+        let stderr = self.join_log();
         tracing::error!(stderr = %stderr, "ffmpeg encode process stopped taking frames");
         FfmpegEncodeError::ProcessFailed { stderr }
     }
@@ -224,6 +238,7 @@ impl FfmpegVideoSink<ChildStdin> {
             height,
             child: Some(child),
             log,
+            frames_written: 0,
             output: None,
         })
     }
@@ -234,10 +249,11 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
 
     fn write_frame(&mut self, frame: &Frame) -> Result<(), Self::Error> {
         let written = self.write_frame_bytes(frame);
-        if written.is_err() {
+        match written {
+            Ok(()) => self.frames_written += 1,
             // A video missing a frame must never be committed: with the
             // writer gone, `finish` fails.
-            self.writer.take();
+            Err(_) => drop(self.writer.take()),
         }
         written
     }
@@ -253,11 +269,15 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
 
         if let Some(mut child) = self.child.take() {
             let status = child.wait()?;
-            let stderr_buf = self.log.join();
+            let stderr_buf = self.join_log();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
                 return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
             }
+        }
+        // ffmpeg exits 0 after no input and leaves a file with no streams.
+        if self.frames_written == 0 {
+            return Err(FfmpegEncodeError::NoFrames);
         }
         if let Some(output) = self.output.take() {
             output.commit()?;
@@ -329,9 +349,16 @@ mod tests {
     }
 
     #[test]
-    fn finish_with_no_frames_succeeds() {
-        let sink = FfmpegVideoSink::from_writer(Vec::new(), 4, 3);
-        sink.finish().unwrap();
+    fn an_encode_with_no_frames_fails_and_the_previous_export_stays() {
+        let dir = TempDir::new("empty-encode");
+        let out = dir.path().join("clip.overlay.mp4");
+        std::fs::write(&out, b"the last good export").expect("write");
+
+        let sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+
+        assert!(sink.finish().is_err());
+        assert_eq!(std::fs::read(&out).expect("read"), b"the last good export");
+        assert_eq!(files_in(dir.path()), ["clip.overlay.mp4"]);
     }
 
     #[test]
@@ -541,5 +568,22 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn an_encode_failure_names_its_output_without_the_protocol() {
+        let dir = TempDir::new("encode-nowhere");
+        let out = dir.path().join("no-such-dir").join("clip.overlay.mp4");
+
+        let mut sink = FfmpegVideoSink::spawn(&out, 64, 48, 30, 1).expect("spawn");
+        // Whichever call notices that ffmpeg has quit carries its log.
+        let err = match sink.write_frame(&synthetic_frame(64, 48, 0)) {
+            Ok(()) => sink.finish().expect_err("no such directory"),
+            Err(e) => e,
+        };
+
+        let message = err.to_string();
+        assert!(message.contains("no-such-dir"), "{message}");
+        assert!(!message.contains("file:"), "{message}");
     }
 }

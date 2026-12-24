@@ -225,7 +225,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .map_err(|_| ProbeError::FfprobeNotFound)?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stderr = timeline::without_file_arg(&String::from_utf8_lossy(&output.stderr), path);
         tracing::error!(stderr = %stderr, "ffprobe exited with an error");
         return Err(ProbeError::FfprobeFailed { stderr });
     }
@@ -600,5 +600,28 @@ mod tests {
         assert_eq!(probe_clip("05 at 14.11.05").frame_count, Some(2112));
         assert_eq!(probe_clip("08 at 22.55.51").frame_count, Some(3187));
         assert_eq!(probe_clip("08 at 22.56.32").frame_count, Some(3777));
+    }
+
+    #[test]
+    fn a_probe_failure_names_the_video_as_the_user_does() {
+        let dir = TempDir::new("probe-missing");
+        let missing = dir.path().join("nothere.mp4");
+
+        let message = probe(&missing).expect_err("no such file").to_string();
+
+        assert!(message.contains(&*missing.to_string_lossy()), "{message}");
+        assert!(!message.contains("file:"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_failure_keeps_a_file_prefix_that_is_part_of_the_name() {
+        let dir = TempDir::new("probe-file-colon");
+        let missing = dir.path().join("file:nothere.mp4");
+
+        let message = probe(&missing).expect_err("no such file").to_string();
+
+        assert!(message.contains(&*missing.to_string_lossy()), "{message}");
+        assert_eq!(message.matches("file:").count(), 1, "{message}");
     }
 }

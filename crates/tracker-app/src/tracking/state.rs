@@ -3,7 +3,7 @@
 //! `TrackingHandle`, `TrackingJob`). No threads are spawned here.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use tracker_core::{
     BarPath, Calibration, ColorTrackerConfig, Point, SessionState, Source as SampleSource,
@@ -393,10 +393,9 @@ pub struct TrackingHandle {
 }
 
 impl TrackingHandle {
-    /// The handle of a worker that died without `Done` or `Error`.
+    /// A handle fed by the test instead of by a worker.
     #[cfg(test)]
-    pub(crate) fn dead() -> Self {
-        let (_, messages) = std::sync::mpsc::channel();
+    pub(crate) fn from_receiver(messages: Receiver<TrackingMessage>) -> Self {
         let (reseed_tx, _) = std::sync::mpsc::channel();
         let (control_tx, _) = std::sync::mpsc::channel();
         Self {
@@ -406,9 +405,28 @@ impl TrackingHandle {
         }
     }
 
-    /// Takes every message the worker has sent so far, without blocking.
+    /// Takes every message the worker has sent so far, without blocking. A
+    /// worker that ended without saying how the run did is reported by a
+    /// final `Error`.
     pub fn drain(&self) -> Vec<TrackingMessage> {
-        self.messages.try_iter().collect()
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return messages,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        // `Done` or `Error` is the last thing a worker sends.
+        if !matches!(
+            messages.last(),
+            Some(TrackingMessage::Done(_) | TrackingMessage::Error(_))
+        ) {
+            messages.push(TrackingMessage::Error(
+                "the tracking run stopped unexpectedly".to_string(),
+            ));
+        }
+        messages
     }
 
     /// Sends a reseed command to a paused worker, so it resumes tracking

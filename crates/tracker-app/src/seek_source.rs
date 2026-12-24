@@ -117,7 +117,7 @@ impl FrameDecoder for SeekingFrameDecoder {
 
         if !output.status.success() {
             return Err(SeekError::ProcessFailed {
-                stderr: stderr_tail::tail(&output.stderr),
+                stderr: timeline::without_file_arg(&stderr_tail::tail(&output.stderr), &self.path),
             });
         }
         let buf = output.stdout;
@@ -248,5 +248,16 @@ mod tests {
     fn a_failure_other_than_a_missing_binary_is_an_io_error() {
         let err = run(Command::new("/dev/null")).unwrap_err();
         assert!(matches!(err, SeekError::Io(_)), "got {err}");
+    }
+
+    #[test]
+    fn a_seek_failure_names_the_video_as_the_user_does() {
+        let missing = std::env::temp_dir().join("tracker-app-no-such-video.mp4");
+        let mut dec = SeekingFrameDecoder::new(missing.clone(), 4, 4, 30, 1);
+
+        let message = dec.decode_frame(0).expect_err("no such file").to_string();
+
+        assert!(message.contains(&*missing.to_string_lossy()), "{message}");
+        assert!(!message.contains("file:"), "{message}");
     }
 }

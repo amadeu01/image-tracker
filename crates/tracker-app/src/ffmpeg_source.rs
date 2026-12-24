@@ -9,7 +9,7 @@
 //! buffer without spawning a real process.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tracker_core::{Frame, FrameSource};
@@ -76,6 +76,9 @@ pub struct FfmpegFrameSource<R: Read> {
     child: Option<Child>,
     /// The child's stderr, drained as it runs.
     log: StderrTail,
+    /// The video the child decodes, to name it in an error; `None` for a
+    /// source that is not decoding a file (tests).
+    input: Option<PathBuf>,
 }
 
 impl<R: Read> FfmpegFrameSource<R> {
@@ -90,6 +93,7 @@ impl<R: Read> FfmpegFrameSource<R> {
             frame_len: width as usize * height as usize * 3,
             child: None,
             log: StderrTail::drain(None),
+            input: None,
         }
     }
 
@@ -136,7 +140,9 @@ impl FfmpegFrameSource<ChildStdout> {
         );
         let mut command = Command::new("ffmpeg");
         command.args(timeline::sequential_decode_args(path, fps_num, fps_den));
-        Self::from_command(command, width, height)
+        let mut source = Self::from_command(command, width, height)?;
+        source.input = Some(path.to_owned());
+        Ok(source)
     }
 
     /// Spawns `command`, which must write raw RGB24 frames of
@@ -163,6 +169,7 @@ impl FfmpegFrameSource<ChildStdout> {
             frame_len: width as usize * height as usize * 3,
             child: Some(child),
             log,
+            input: None,
         })
     }
 
@@ -182,7 +189,10 @@ impl FfmpegFrameSource<ChildStdout> {
     fn reap(&mut self) -> Result<(), FfmpegDecodeError> {
         if let Some(mut child) = self.child.take() {
             let status = child.wait()?;
-            let stderr_buf = self.log.join();
+            let mut stderr_buf = self.log.join();
+            if let Some(input) = &self.input {
+                stderr_buf = timeline::without_file_arg(&stderr_buf, input);
+            }
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg decode process exited with an error");
                 return Err(FfmpegDecodeError::ProcessFailed { stderr: stderr_buf });
@@ -366,5 +376,19 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("decoder hung on its child's stderr");
         assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn a_decode_failure_names_the_video_as_the_user_does() {
+        let missing = std::env::temp_dir().join("tracker-app-no-such-video.mp4");
+        let mut source = FfmpegFrameSource::spawn(&missing, 4, 4, 30, 1).expect("spawn");
+
+        let message = source
+            .next_frame_checked()
+            .expect_err("no such file")
+            .to_string();
+
+        assert!(message.contains(&*missing.to_string_lossy()), "{message}");
+        assert!(!message.contains("file:"), "{message}");
     }
 }

@@ -154,6 +154,12 @@ pub fn file_arg(path: &Path) -> OsString {
     arg
 }
 
+/// `log`, from ffmpeg or ffprobe, naming `path` as the user knows it instead
+/// of as [`file_arg`] passed it. Text meant for the user goes through this.
+pub(crate) fn without_file_arg(log: &str, path: &Path) -> String {
+    log.replace(&*file_arg(path).to_string_lossy(), &path.to_string_lossy())
+}
+
 /// Seconds-since-start timestamp of `frame_index`.
 fn seek_seconds(frame_index: u64, fps_num: u64, fps_den: u64) -> f64 {
     if fps_num == 0 {
