@@ -40,13 +40,26 @@ impl AppAnswer {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RunStart {
     seed: Seed,
+    /// What the search said about the proposal.
     answer: Option<AppAnswer>,
+    /// What the tracked path of this run said instead. It goes with the run:
+    /// the next one starts from the proposal's answer again.
+    from_path: Option<LiftClassification>,
 }
 
 impl AppState {
     /// The lift a run started now would count reps for.
     pub fn lift(&self) -> LiftType {
         self.chosen_lift.unwrap_or(self.confirmed_lift)
+    }
+
+    /// The lift the finished run counts reps for: the person's, else the
+    /// tracked path's, else the proposal's.
+    pub(super) fn run_lift(&self) -> LiftType {
+        let from_path = self.run_start.as_ref().and_then(|s| s.from_path.as_ref());
+        self.chosen_lift
+            .or(from_path.map(|a| a.lift))
+            .unwrap_or(self.confirmed_lift)
     }
 
     /// The lift to show as chosen: the person's, else the one behind the
@@ -65,8 +78,12 @@ impl AppState {
 
     /// What an unknown lift can still be narrowed down to.
     pub fn lift_hint(&self) -> Option<LiftHint> {
-        match &self.proposal {
-            Some(p) => p.lift.hint,
+        if let Some(p) = &self.proposal {
+            return p.lift.hint;
+        }
+        let run = self.results.as_ref().and(self.run_start.as_ref());
+        match run.and_then(|s| s.from_path.as_ref()) {
+            Some(from_path) => from_path.hint,
             None => self.app_answer.as_ref().and_then(|a| a.hint),
         }
     }
@@ -121,19 +138,13 @@ impl AppState {
         else {
             return;
         };
-        self.confirmed_lift = after.lift;
-        let answer = AppAnswer {
-            hint: after.hint,
-            reason: after.reason,
-            ..answer
-        };
-        self.app_answer = Some(answer.clone());
+        let label = lift_label(after.lift);
         if let Some(start) = &mut self.run_start {
-            start.answer = Some(answer);
+            start.from_path = Some(after);
         }
         self.push_event(
             EventLevel::Info,
-            format!("lift from the tracked path: {}", lift_label(after.lift)),
+            format!("lift from the tracked path: {label}"),
         );
     }
 
@@ -161,6 +172,7 @@ impl AppState {
         self.run_start = Some(RunStart {
             seed,
             answer: self.app_answer.clone(),
+            from_path: None,
         });
         self.tracking_run.plate_px = self.run_plate_px();
     }
@@ -170,7 +182,11 @@ impl AppState {
         let start = self.run_start.as_ref()?;
         let (lift_reason, lift_chosen_by) = run_info::lift_provenance(
             self.chosen_lift.is_some(),
-            start.answer.as_ref().map(|a| a.reason.as_str()),
+            start
+                .from_path
+                .as_ref()
+                .map(|a| a.reason.as_str())
+                .or(start.answer.as_ref().map(|a| a.reason.as_str())),
         );
         Some(RunInfo {
             lift: run_info::lift_name(lift).to_string(),
@@ -571,6 +587,22 @@ mod tests {
         run_over_path(&mut state, LiftType::Deadlift, 100.0, &dip(87));
         assert_eq!(state.results().unwrap().lift, LiftType::Unknown);
         assert_eq!(state.lift_hint(), Some(LiftHint::SquatOrBench));
+    }
+
+    #[test]
+    fn a_later_run_whose_path_says_nothing_keeps_the_proposals_answer() {
+        let video = TempVideo::new("lift-retrack");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        run_over_a_cut_off_squat(&mut state, LiftType::Deadlift);
+        assert_eq!(state.results().unwrap().lift, LiftType::Squat);
+
+        state.job = Job::Idle;
+        finish_run(&mut state);
+
+        assert_eq!(state.results().unwrap().lift, LiftType::Deadlift);
+        assert_eq!(state.shown_lift(), LiftType::Deadlift);
+        let info = state.run_info(LiftType::Deadlift).unwrap();
+        assert_eq!(info.lift_reason, "test reason");
     }
 
     #[test]
