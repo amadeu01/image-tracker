@@ -153,3 +153,35 @@ fn the_rewrite_button_is_offered_only_while_the_files_are_out_of_date() {
     finish(&mut state);
     assert!(!shows(&mut state, "Rewrite CSV/JSON"));
 }
+
+const MIXED_NOTE: &str = "A rewrite failed, so these files may not match each other.";
+
+#[test]
+fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
+    let dir = TempDir::new("rewrite-mixed");
+    let (mut state, files) = state_with_stale_files(dir.path());
+    state.start_data_rewrite();
+    finish(&mut state);
+    assert!(!state.exports_predate_calibration());
+
+    // Written at 1 m; rewrite at 2 m, the JSON failing; back to 1 m.
+    state.set_calibration_length(2.0);
+    std::fs::remove_file(&files[1]).expect("remove");
+    std::fs::create_dir(&files[1]).expect("a folder where the JSON goes");
+    state.start_data_rewrite();
+    finish(&mut state);
+    state.set_calibration_length(1.0);
+
+    assert!(
+        state.exports_predate_calibration(),
+        "the CSV holds 2 m values"
+    );
+    assert!(shows(&mut state, MIXED_NOTE));
+    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+
+    std::fs::remove_dir(&files[1]).expect("remove");
+    state.start_data_rewrite();
+    finish(&mut state);
+    assert!(!state.exports_predate_calibration());
+    assert!(!shows(&mut state, MIXED_NOTE));
+}

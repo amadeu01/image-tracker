@@ -488,6 +488,7 @@ impl AppState {
         self.exported_files.clear();
         self.export_errors.clear();
         self.exported_calibration = self.calibration;
+        self.data_files_unsettled = false;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_export(job),

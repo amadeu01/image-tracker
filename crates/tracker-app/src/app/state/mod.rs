@@ -286,6 +286,9 @@ pub struct AppState {
     exported_calibration: Option<tracker_core::Calibration>,
     /// The Calibration a running rewrite of the data files uses.
     rewriting_calibration: Option<tracker_core::Calibration>,
+    /// Set from the start of a rewrite until one writes every file: until
+    /// then the data files may be of two Calibrations.
+    data_files_unsettled: bool,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
@@ -417,6 +420,7 @@ impl AppState {
             calibration: None,
             exported_calibration: None,
             rewriting_calibration: None,
+            data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,

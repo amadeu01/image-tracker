@@ -614,7 +614,11 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
     if state.exports_predate_calibration() {
-        let note = "The calibration changed after these files were written.";
+        let note = if state.data_files_may_be_mixed() {
+            "A rewrite failed, so these files may not match each other."
+        } else {
+            "The calibration changed after these files were written."
+        };
         ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
         let button = ui
             .add_enabled(

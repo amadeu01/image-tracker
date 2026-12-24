@@ -22,6 +22,7 @@ impl AppState {
         let job = self.export_job_for(results);
         self.export_errors.clear();
         self.rewriting_calibration = self.calibration;
+        self.data_files_unsettled = true;
         self.push_event(EventLevel::Info, "rewriting CSV/JSON".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_data_rewrite(job),
@@ -29,11 +30,18 @@ impl AppState {
         };
     }
 
+    /// Whether the data files may be of two Calibrations, a rewrite of them
+    /// not having finished whole.
+    pub fn data_files_may_be_mixed(&self) -> bool {
+        self.data_files_unsettled
+    }
+
     /// Called when an export ends: after a rewrite that wrote every file, the
     /// files are of the Calibration it started with.
     pub(super) fn finish_data_rewrite(&mut self) {
         if self.exporting_kind() == Some(ExportKind::DataRewrite) && self.export_errors.is_empty() {
             self.exported_calibration = self.rewriting_calibration;
+            self.data_files_unsettled = false;
         }
     }
 }
