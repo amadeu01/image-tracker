@@ -7,7 +7,7 @@
 //!
 //! The plate finder reports no cut-off plates, so a plate that the top edge
 //! cuts off is judged from the path the tracker follows: after tracking, ask
-//! `cut_off_squat` about that path.
+//! `lift_from_path` about that path.
 //!
 //! `Bench` is never returned from a bar track alone: a bench press bar path
 //! is indistinguishable from a short squat path, so such tracks are
@@ -160,7 +160,7 @@ fn plate_diameter(track: &[TrackPoint]) -> Option<f64> {
 }
 
 /// The `Unknown` answer that asks which of the two it is.
-fn squat_or_bench(depth: f64) -> LiftClassification {
+pub(crate) fn squat_or_bench(depth: f64) -> LiftClassification {
     LiftClassification {
         hint: Some(LiftHint::SquatOrBench),
         ..unknown(&format!(
@@ -175,7 +175,7 @@ const REST_SECONDS: f64 = 1.0;
 /// Whether the track starts with the bar resting for `REST_SECONDS`: every
 /// point up to the first one that far in within `tolerance` pixels of the
 /// first.
-fn rests_at_start(track: &[TrackPoint], tolerance: f64) -> bool {
+pub(crate) fn rests_at_start(track: &[TrackPoint], tolerance: f64) -> bool {
     let Some(first) = track.first() else {
         return false;
     };

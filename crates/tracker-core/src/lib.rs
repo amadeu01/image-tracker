@@ -19,6 +19,7 @@ pub mod metric;
 pub mod motion;
 pub mod overlay;
 pub mod patch;
+pub mod path_lift;
 pub mod plate_finder;
 pub mod preprocessor;
 pub mod rep;
@@ -58,6 +59,7 @@ pub use overlay::{
     OverlayStyleBuilder,
 };
 pub use patch::{extract_patch, Patch};
+pub use path_lift::lift_from_path;
 pub use plate_finder::{find_plates, PlateCandidate, PlateFinderConfig, PlateFinderConfigBuilder};
 pub use preprocessor::{Preprocessor, PreprocessorChain};
 pub use rep::{

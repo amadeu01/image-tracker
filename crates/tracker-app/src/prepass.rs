@@ -6,9 +6,8 @@ use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracker_core::{
-    cut_off_squat, find_plates, propose_seed, Frame, FrameDetections, LiftClassification,
+    find_plates, lift_from_path, propose_seed, Frame, FrameDetections, LiftClassification,
     LiftClassifierConfig, PathPoint, PlateFinderConfig, SeedProposal, SeedProposalConfig,
-    TrackPoint,
 };
 
 use crate::frame_cache::FrameDecoder;
@@ -88,24 +87,21 @@ where
     ))
 }
 
-/// The lift once the bar has been tracked. The pre-pass sees only whole
-/// plates, so a squat whose plate the top edge cuts off shows in the tracked
-/// path and not in `proposed`; `plate_diameter_px` is the proposal's.
+/// The lift once the bar has been tracked: what the whole path says, and
+/// `proposed` where it says nothing. The pre-pass sees every few pictures and
+/// only whole plates; the path has the reps. `plate_diameter_px` is the
+/// proposal's.
 pub fn lift_after_tracking(
     proposed: LiftClassification,
     path: &[PathPoint],
     plate_diameter_px: f64,
 ) -> LiftClassification {
-    let track: Vec<TrackPoint> = path
-        .iter()
-        .map(|p| TrackPoint {
-            frame_index: p.frame_index,
-            t_seconds: p.t_seconds,
-            position: p.position,
-            plate_diameter_px,
-        })
-        .collect();
-    cut_off_squat(&track, &LiftClassifierConfig::default_config()).unwrap_or(proposed)
+    lift_from_path(
+        path,
+        plate_diameter_px,
+        &LiftClassifierConfig::default_config(),
+    )
+    .unwrap_or(proposed)
 }
 
 #[cfg(test)]
