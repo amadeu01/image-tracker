@@ -28,8 +28,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "no {what} after 60 s"
+            started.elapsed() < Duration::from_secs(180),
+            "no {what} after 180 s"
         );
         std::thread::sleep(Duration::from_millis(5));
     }

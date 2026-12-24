@@ -26,6 +26,11 @@ impl Worker {
         Self { cancel, thread }
     }
 
+    /// Asks the thread to give up; does not wait for it.
+    pub(crate) fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     pub fn is_finished(&self) -> bool {
         self.thread.is_finished()
     }
@@ -34,7 +39,7 @@ impl Worker {
 /// Cancels every worker, then waits up to `patience` for all of them to end.
 pub fn stop_all(workers: Vec<Worker>, patience: Duration) {
     for worker in &workers {
-        worker.cancel.store(true, Ordering::Relaxed);
+        worker.cancel();
     }
     let deadline = Instant::now() + patience;
     for worker in workers {

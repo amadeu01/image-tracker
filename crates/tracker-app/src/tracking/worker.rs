@@ -313,8 +313,9 @@ fn finish_tracking_run(
 
 /// Decodes frames sequentially from `source`, discarding all but the last,
 /// up to and including index `target` (0-based). Returns `Ok(None)` if the
-/// source ends before reaching it, or if `cancel` is raised on the way. Generic over any `FrameSource` so it's
-/// unit-testable against an in-memory reader, not just a real ffmpeg pipe.
+/// source ends before reaching it, or if `cancel` is raised on the way.
+/// Generic over any `FrameSource` so it's unit-testable against an in-memory
+/// reader, not just a real ffmpeg pipe.
 pub(crate) fn decode_up_to<S: FrameSource>(
     source: &mut S,
     target: u64,
