@@ -7,13 +7,7 @@
 //! followed by one concentric phase. A deadlift rep is one concentric pull
 //! followed by its eccentric lowering to the floor; every pull is its own
 //! rep (owner ruling 2026-10-28), so a touch-and-go set counts one rep per
-//! pull. The lowering is the whole `Descending`/`Idle` span after the pull
-//! up to the next pull; a qualifying pull at the end of the data is kept
-//! even if its lowering is truncated or absent (see `segment_reps_for_lift`).
-//! The rep ends at the first sample where 95% of the lowering's total travel
-//! is done (`LOWERING_END_FRACTION`), not at the last above-dead-band sample,
-//! and a sub-gate `Ascending` blip between `Descending` runs does not end the
-//! lowering.
+//! pull. Its rules are in `deadlift.rs` (see `segment_reps_for_lift`).
 //!
 //! ## Robustness
 //! Real velocity series are noisy, so a naive "first sign change starts a
@@ -189,11 +183,9 @@ pub struct Rep {
     /// the pull: neither a lockout pause nor the lowering is ascent time.
     pub concentric_stop: usize,
     /// Last sample of the rep, in time order: the end of the ascent
-    /// (`EccentricFirst`) or the end of the lowering (`ConcentricFirst`: the
-    /// first sample where 95% of the lowering's total travel is done, so tail
-    /// noise never extends it and a tiny `Ascending` blip inside the lowering
-    /// does not end it; for a pull at the end of the data with no lowering,
-    /// the end of the pull). Use `end_index()`.
+    /// (`EccentricFirst`) or the end of the lowering (`ConcentricFirst`: see
+    /// `segment_reps_for_lift`; for a pull at the end of the data with no
+    /// lowering, the end of the pull). Use `end_index()`.
     pub concentric_end: usize,
 }
 
@@ -257,17 +249,17 @@ impl Rep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     Idle,
     Descending,
     Ascending,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Run {
-    phase: Phase,
-    start: usize,
-    end: usize, // inclusive
+pub(crate) struct Run {
+    pub(crate) phase: Phase,
+    pub(crate) start: usize,
+    pub(crate) end: usize, // inclusive
 }
 
 /// Segments `velocity` into `Rep`s by the sign of `vy` (see module docs for
@@ -340,7 +332,7 @@ pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) 
 
 /// Labels each sample Idle/Descending/Ascending (dead-band), folds
 /// too-short runs into Idle, and returns the regrouped runs.
-fn label_runs(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Run> {
+pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Run> {
     let raw_labels: Vec<Phase> = velocity
         .iter()
         .map(|s| {
@@ -383,27 +375,28 @@ fn label_runs(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec
 /// rep's `concentric_span()` is that pull alone. Every other lift segments
 /// exactly like `segment_reps` (EccentricFirst).
 ///
-/// Definitions for the deadlift:
-/// - **Pull**: a run of `Ascending` samples. `Ascending, Idle..., Ascending`
-///   with no `Descending` between is ONE pull (a sticking point or a pause
-///   mid-pull), whatever the length of the `Idle` gap: no `Descending`
-///   sample means the bar never came down, so there is nothing to split on.
+/// Definitions for the deadlift (heights are measured from where the pull
+/// started, by integrating `vy`):
+/// - **Pull**: a run of `Ascending` samples, joined with a later one while the
+///   bar has not come down half of the way it went up, when only `Idle` lies
+///   between (a sticking point or a pause) or when the later one takes the bar
+///   higher by more than a tenth of the pull (a hitch). It starts at the last
+///   rest of over 2 s that follows a rise of a tenth of the pull or less.
 ///   The `turn` is the end of the pull, or the midpoint of the lockout pause
 ///   (`Idle`) between the pull and its lowering.
-/// - **Lowering**: the contiguous `Descending`/`Idle` samples after the
-///   pull up to (not including) the next qualifying `Ascending` run, or to the
-///   end of the data. A stalled lowering (`Descending, Idle, Descending`) is
-///   one lowering. A sub-gate `Ascending` run (travel below `min_displacement`)
-///   is a blip inside the lowering, not its end, when the lowering already
-///   holds a `Descending` run and the next non-`Idle`, non-blip run is
-///   `Descending` again. The rep ends at the first sample where cumulative
-///   lowering travel reaches `LOWERING_END_FRACTION` (95%) of the span total
-///   (samples under `LOWERING_NOISE_FRACTION` of the peak speed add no
-///   travel); trailing noise and floor rest are not part of the rep. The next
-///   pull's first sample follows the span; samples between belong to no rep.
-/// - **Gate**: the pull AND the whole lowering (total travel over the span)
-///   must each reach `min_displacement`, otherwise the candidate is jitter
-///   and is skipped without affecting its neighbours (it never merges them).
+/// - **Lowering**: everything after the pull up to the next one, which can
+///   start only once the bar is half way down. A sub-gate `Ascending` run
+///   there is a blip when the descent resumes after it.
+/// - **End**: the first sample back within a tenth of the pull's height of
+///   where it started; when there is none (blocks, a tilted camera, a bar
+///   that settles elsewhere), the first sample where 95% of the lowering's
+///   travel is done. Both look no further than the first rest of 1 s once the
+///   bar is half way down.
+/// - **Gate**: the pull AND the whole lowering must each travel at least
+///   `min_displacement`, otherwise the candidate is jitter.
+/// - **False pulls**: a small hop within 1 s of a rep is the bar bouncing.
+///   Of the rest, a pull outside 0.5 to 1.5 times the median height of those
+///   that came back to the floor is not a rep; with none back, all stay.
 /// - **End of data**: a pull that reaches `min_displacement` but whose
 ///   lowering is truncated by the end of the data (or absent) is KEPT: the
 ///   lift happened. The lowering gate is not applied there; with no
@@ -420,170 +413,7 @@ pub fn segment_reps_for_lift(
     if lift != LiftType::Deadlift {
         return segment_reps(velocity, config);
     }
-    if velocity.len() < 2 {
-        return Vec::new();
-    }
-    let runs = label_runs(velocity, config);
-    let mut reps = Vec::new();
-    // Travel of the last counted rep's lowering: the descent an unfinished
-    // pull is measured against.
-    let mut last_lowering = None;
-    let mut i = 0;
-    while i < runs.len() {
-        if runs[i].phase != Phase::Ascending {
-            i += 1;
-            continue;
-        }
-        // Pull: Ascending runs joined across Idle-only gaps.
-        let mut p = i;
-        while runs.get(p + 1).is_some_and(|r| r.phase == Phase::Idle)
-            && runs.get(p + 2).is_some_and(|r| r.phase == Phase::Ascending)
-        {
-            p += 2;
-        }
-        let pull_travel: f64 = runs[i..=p]
-            .iter()
-            .filter(|r| r.phase == Phase::Ascending)
-            .map(|r| run_displacement(velocity, r))
-            .sum();
-        // Lowering span: runs after the pull up to the next Ascending run
-        // that is not a blip inside the lowering (see `blip_is_bridged`).
-        let mut q = p;
-        while let Some(next) = runs.get(q + 1) {
-            if next.phase == Phase::Ascending && !blip_is_bridged(velocity, &runs, p, q, config) {
-                break;
-            }
-            q += 1;
-        }
-        let lowering = &runs[p + 1..=q];
-        let at_data_end = q + 1 == runs.len();
-        let lowering_travel: f64 = lowering
-            .iter()
-            .filter(|r| r.phase != Phase::Ascending)
-            .map(|r| run_displacement(velocity, r))
-            .sum();
-        // Rule 5: still pulling at the last sample, and not known to be at
-        // the top yet.
-        let unfinished = runs[p].end == velocity.len() - 1
-            && last_lowering.is_none_or(|lowered| lowered - pull_travel >= config.min_displacement);
-        let qualifies = !unfinished
-            && pull_travel >= config.min_displacement
-            && (at_data_end || lowering_travel >= config.min_displacement);
-        if qualifies {
-            let (turn, end) = if lowering.iter().any(|r| r.phase == Phase::Descending) {
-                let turn = if lowering[0].phase == Phase::Idle {
-                    // Idle pause between pull and lowering: its midpoint.
-                    (lowering[0].start + lowering[0].end) / 2
-                } else {
-                    runs[p].end
-                };
-                (turn, lowering_end(velocity, lowering))
-            } else {
-                (runs[p].end, runs[p].end)
-            };
-            last_lowering = Some(lowering_travel);
-            reps.push(Rep {
-                order: PhaseOrder::ConcentricFirst,
-                eccentric_start: runs[i].start,
-                bottom: turn,
-                concentric_start: runs[i].start,
-                concentric_stop: runs[p].end,
-                concentric_end: end,
-            });
-        }
-        i = q + 1;
-    }
-    reps
-}
-
-/// Fraction of a deadlift lowering's total travel after which the rep is
-/// over: the rep ends at the first sample where the cumulative lowering
-/// displacement (from the start of the lowering span) has reached this share
-/// of the span's total. The bar is then essentially on the floor; slow tail
-/// samples just above the dead-band (noise, settling) never extend the rep.
-const LOWERING_END_FRACTION: f64 = 0.95;
-
-/// Descending samples slower than this fraction of the lowering's peak speed
-/// are treated as noise when measuring lowering travel for
-/// `LOWERING_END_FRACTION` (they contribute no displacement), so a long tail
-/// of 6-13 px/s samples cannot shift the 95% point into the noise.
-const LOWERING_NOISE_FRACTION: f64 = 0.10;
-
-/// True when the `Ascending` run `runs[q + 1]` is a blip inside the lowering
-/// that follows the pull ending at `runs[p]`, i.e. NOT the start of the next
-/// pull. All of: (1) its own travel is below `min_displacement` (it could not
-/// qualify as a pull); (2) the lowering so far (`runs[p+1..=q]`) already
-/// contains a `Descending` run; (3) looking ahead past `Idle` and further
-/// sub-gate `Ascending` runs, the next run is `Descending` (the same descent
-/// resumes). A blip at the start (no lowering yet), or one followed by rest
-/// and then a qualifying pull / the end of the data, is not bridged.
-fn blip_is_bridged(
-    velocity: &[VelocitySample],
-    runs: &[Run],
-    p: usize,
-    q: usize,
-    config: RepSegmentationConfig,
-) -> bool {
-    let sub_gate = |r: &Run| {
-        r.phase == Phase::Ascending && run_displacement(velocity, r) < config.min_displacement
-    };
-    if !sub_gate(&runs[q + 1]) {
-        return false;
-    }
-    if !runs[p + 1..=q].iter().any(|r| r.phase == Phase::Descending) {
-        return false;
-    }
-    runs[q + 2..]
-        .iter()
-        .find(|r| r.phase != Phase::Idle && !sub_gate(r))
-        .is_some_and(|r| r.phase == Phase::Descending)
-}
-
-/// End sample of a lowering span (`runs` after the pull, containing at least
-/// one `Descending` run): the first `Descending` sample at which the
-/// cumulative travel reaches `LOWERING_END_FRACTION` of the total travel.
-/// Only steps between two consecutive `Descending` samples of one run that are
-/// both at least `LOWERING_NOISE_FRACTION` of the peak speed count; `Ascending`
-/// blips and `Idle` runs add nothing.
-fn lowering_end(velocity: &[VelocitySample], lowering: &[Run]) -> usize {
-    let peak = lowering
-        .iter()
-        .filter(|r| r.phase == Phase::Descending)
-        .flat_map(|r| velocity[r.start..=r.end].iter().map(|s| s.vy))
-        .fold(0.0_f64, f64::max);
-    let floor = peak * LOWERING_NOISE_FRACTION;
-    let step = |k: usize| -> f64 {
-        let (a, b) = (velocity[k].vy, velocity[k + 1].vy);
-        if a < floor || b < floor {
-            return 0.0;
-        }
-        let dt = (velocity[k + 1].t_seconds - velocity[k].t_seconds).max(0.0);
-        0.5 * (a + b) * dt
-    };
-    let total: f64 = lowering
-        .iter()
-        .filter(|r| r.phase == Phase::Descending)
-        .map(|r| (r.start..r.end).map(step).sum::<f64>())
-        .sum();
-    let last_descending = lowering
-        .iter()
-        .rfind(|r| r.phase == Phase::Descending)
-        .map_or(0, |r| r.end);
-    if total <= 0.0 {
-        return last_descending;
-    }
-    let mut cumulative = 0.0;
-    for run in lowering.iter().filter(|r| r.phase == Phase::Descending) {
-        for k in run.start..=run.end {
-            if k > run.start {
-                cumulative += step(k - 1);
-            }
-            if cumulative >= LOWERING_END_FRACTION * total {
-                return k;
-            }
-        }
-    }
-    last_descending
+    crate::deadlift::segment(velocity, config)
 }
 
 /// Absolute vertical travel over a run, by trapezoidal integration of `vy`
@@ -597,7 +427,7 @@ fn lowering_end(velocity: &[VelocitySample], lowering: &[Run]) -> usize {
 /// Slight underestimate vs true ROM is inherent: only samples inside the
 /// run are integrated, excluding sub-dead-band ramp tails — fine given the
 /// 40 px gate vs ~190 px real-rep margin.
-fn run_displacement(velocity: &[VelocitySample], run: &Run) -> f64 {
+pub(crate) fn run_displacement(velocity: &[VelocitySample], run: &Run) -> f64 {
     let mut displacement = 0.0;
     for k in run.start..run.end {
         let dt = (velocity[k + 1].t_seconds - velocity[k].t_seconds).max(0.0);
@@ -918,11 +748,11 @@ mod tests {
         assert_eq!(reps[0].order, PhaseOrder::ConcentricFirst);
         assert_eq!(reps[0].eccentric_start, 10);
         assert_eq!(reps[0].bottom, 39);
-        assert_eq!(reps[0].concentric_end, 68);
+        assert_eq!(reps[0].concentric_end, 67);
         assert_eq!(reps[0].concentric_span(), 10..=39);
         assert_eq!(reps[0].bottom_index(), 10);
         assert_eq!(reps[0].turn_index(), 39);
-        assert_eq!(reps[0].eccentric_span(), 39..=68);
+        assert_eq!(reps[0].eccentric_span(), 39..=67);
     }
 
     /// Owner ruling 2026-10-28: each pull is a rep, even when the bar only
@@ -940,9 +770,9 @@ mod tests {
             let s = 10 + 60 * k;
             assert_eq!(rep.order, PhaseOrder::ConcentricFirst);
             assert_eq!(rep.concentric_span(), s..=s + 29);
-            assert_eq!(rep.eccentric_span(), s + 29..=s + 58);
+            assert_eq!(rep.eccentric_span(), s + 29..=s + 57);
             assert_eq!(rep.bottom_index(), s);
-            assert_eq!(rep.end_index(), s + 58);
+            assert_eq!(rep.end_index(), s + 57);
         }
     }
 
@@ -968,6 +798,20 @@ mod tests {
         assert_eq!(b[0].order, PhaseOrder::EccentricFirst);
     }
 
+    /// A made-up bench press, chosen by hand: counted down, then up.
+    #[test]
+    fn a_bench_press_counts_down_then_up() {
+        let mut vys = vec![0.0; 10];
+        for _ in 0..3 {
+            vys.extend(leg(120.0, 30));
+            vys.extend(leg(-120.0, 30));
+            vys.extend(leg(0.0, 15));
+        }
+        let reps = segment_reps_for_lift(LiftType::Bench, &series(&vys), default_config());
+        assert_eq!(reps.len(), 3);
+        assert!(reps.iter().all(|r| r.order == PhaseOrder::EccentricFirst));
+    }
+
     #[test]
     fn unknown_lift_falls_back_to_eccentric_first() {
         let v = series(&clean_rep(30, 30));
@@ -990,7 +834,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].concentric_span(), 10..=41);
         assert_eq!(reps[0].turn_index(), 41);
-        assert_eq!(reps[0].eccentric_span(), 41..=72);
+        assert_eq!(reps[0].eccentric_span(), 41..=71);
     }
 
     #[test]
@@ -1004,7 +848,7 @@ mod tests {
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[1].concentric_span(), 70..=101);
-        assert_eq!(reps[1].end_index(), 132);
+        assert_eq!(reps[1].end_index(), 131);
     }
 
     #[test]
@@ -1030,9 +874,9 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 94);
-        assert_eq!(reps[1].end_index(), 152);
+        assert_eq!(reps[1].end_index(), 151);
     }
 
     #[test]
@@ -1057,7 +901,7 @@ mod tests {
         vys.extend(leg(-200.0, 30));
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 70);
         assert_eq!(reps[1].turn_index(), 99);
         assert_eq!(reps[1].end_index(), 99);
@@ -1110,7 +954,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].concentric_span(), 10..=43);
-        assert_eq!(reps[0].end_index(), 72);
+        assert_eq!(reps[0].end_index(), 71);
     }
 
     /// `n` samples ramping linearly from `a` to `b`, both inclusive.
@@ -1164,10 +1008,10 @@ mod tests {
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].turn_index(), 42);
-        assert_eq!(reps[0].end_index(), 73);
+        assert_eq!(reps[0].end_index(), 72);
         assert_eq!(reps[1].start_frame_index(), 81);
         assert_eq!(reps[1].turn_index(), 113);
-        assert_eq!(reps[1].end_index(), 144);
+        assert_eq!(reps[1].end_index(), 143);
     }
 
     /// Slow sustained drift after the set (the lifter walking away) is below
@@ -1181,7 +1025,7 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 1);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
     }
 
     #[test]
@@ -1218,11 +1062,12 @@ mod tests {
         assert_eq!(sq.eccentric_span(), 5..=20);
     }
 
-    // ---- task 13c: 95% lowering end, blips inside a lowering ----
+    // ---- task 13c: the lowering's end, blips inside a lowering ----
 
     /// Trailing noise above the dead-band after a clean lowering must not
     /// stretch the rep. Lowering = samples 40..=69 at 200 px/s (6.67 px per
-    /// step, 193.3 px total); 95% = 183.7 px is first reached at 40 + 28 = 68.
+    /// step); the bar is back within a tenth of the pull's 196.7 px at
+    /// sample 67.
     #[test]
     fn tail_noise_after_the_lowering_does_not_stretch_the_rep() {
         let mut vys = vec![0.0; 10];
@@ -1232,7 +1077,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].turn_index(), 39);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
     }
 
     /// Mirror of v5: lowering, a ~5 px Ascending blip, lowering continues.
@@ -1267,7 +1112,7 @@ mod tests {
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[0].concentric_span(), 10..=39);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         // Ascending, Idle, Ascending is one pull whatever the gap (unchanged
         // sticking-point rule), so the blip is absorbed into the next pull's
         // start; it is never a rep of its own and the neighbours stay apart.
@@ -1287,7 +1132,7 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 70);
         assert_eq!(reps[1].turn_index(), 108);
         assert_eq!(reps[1].end_index(), 137);
