@@ -24,6 +24,25 @@ Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 o
 
 No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
+<p align="center">
+  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and the velocity chart" width="880"/></a>
+</p>
+
+**[Download the latest release](https://github.com/amadeu01/image-tracker/releases/latest)** (macOS on Apple Silicon, Linux x86_64) · **[App manual with videos](https://amadeu01.github.io/image-tracker/guide.html#first-video)** · **[Command line manual](https://amadeu01.github.io/image-tracker/guide.html#cli)** · **[Troubleshooting](https://amadeu01.github.io/image-tracker/guide.html#troubleshooting)**
+
+## New in 0.8.0
+
+- **It finds the bar.** The app looks for the plate, puts a ring on it and asks you to confirm.
+- **Squat, deadlift and bench press.** Reps are counted by the rules of the lift. The app suggests squat or deadlift; you choose bench press by hand.
+- **Live panel.** Reps and speed appear while the app follows the bar.
+- **Better results.** Velocity loss, a chart and a clip of each rep.
+
+| Find the bar | Calibrate | Track |
+| --- | --- | --- |
+| [![The app with a ring on the plate and the buttons Confirm and Not the bar](site/assets/video/guide-find.jpg)](https://amadeu01.github.io/image-tracker/guide.html#find-bar) | [![Clicking the edges of a plate](site/assets/video/guide-calibrate.jpg)](https://amadeu01.github.io/image-tracker/guide.html#calibrate) | [![The Live panel with the rep count and the speed](site/assets/video/guide-track.jpg)](https://amadeu01.github.io/image-tracker/guide.html#track) |
+
+Faces and parts of the gym are pixelated for privacy. Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video.
+
 ## Why
 
 Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensive, and phone apps lock your own lifting data behind subscriptions. The physics here is simple: a fixed camera, a known length in frame (a plate is a standard size), and decent tracking. That's a weekend of Rust, not a $500 device.
@@ -44,13 +63,13 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Also on `main`, and in no release yet: finding the bar without a Seed, naming a squat or a deadlift, and counting reps for squat, deadlift and bench press ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press is not tested on real video.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.8.0. New in it: finding the bar without a Seed, naming a squat or a deadlift, and counting reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press is not tested on real video.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
 ## Requirements
 
-- Rust (stable)
+- Rust (stable), only to build it yourself
 - `ffmpeg` and `ffprobe` on your `PATH` (decode/encode is done via subprocess — see [ADR 0001](docs/adr/0001-shell-out-to-ffmpeg.md))
 
 See [RUNNING.md](RUNNING.md) for full run/install instructions (dev, end user, `cargo install`) and a manual test script used to validate releases.

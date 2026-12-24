@@ -22,7 +22,7 @@
       <a class="brand" href="#">
         <img src="assets/image-tracker.png" alt="image-tracker icon">
         <span class="brand-mono">image-tracker</span>
-        <span class="version-pill">v0.7 · Rust</span>
+        <span class="version-pill">v0.8 · Rust</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="guide.html">Guide</a>
@@ -98,7 +98,18 @@
         <div class="section-header">
           <div class="section-kicker">The app</div>
           <h2>What the app looks like</h2>
-          <p>These screens show the current source code. Faces and parts of the gym are pixelated for privacy. Click one to open that step in the guide, with a video. The v0.7.0 download is older and looks different: it does not find the bar or name the lift, and it has no Live panel, velocity loss, chart or rep clips. <a href="guide.html#install">Build from source</a> to get them.</p>
+          <p>These screens are from version 0.8.0. Faces and parts of the gym are pixelated for privacy. Click a picture to open that step in the guide, with a video.</p>
+        </div>
+
+        <div class="callout-box" id="new">
+          <strong>New in version 0.8.0</strong>
+          <ul>
+            <li><strong>It finds the bar.</strong> The app looks for the plate and puts a ring on it. You confirm it, or click the bar yourself.</li>
+            <li><strong>Squat, deadlift and bench press.</strong> Reps are counted by the rules of the lift. The app suggests squat or deadlift, and you choose bench press by hand.</li>
+            <li><strong>Live panel.</strong> Reps and speed appear while the app follows the bar.</li>
+            <li><strong>Better results.</strong> Velocity loss, a chart and a clip of each rep.</li>
+          </ul>
+          <p>Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video. <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download it</a> or <a href="guide.html#first-video">read the manual</a>.</p>
         </div>
 
         <div class="shot-grid">
@@ -584,8 +595,8 @@ cargo install --path crates/tracker-app</code></pre>
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Download the latest tarball for Linux (x86_64) or macOS (Apple Silicon)</span>
 <span class="tok-comment"># from https://github.com/amadeu01/image-tracker/releases/latest</span>
-tar xzf image-tracker-v0.7.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.7.0-aarch64-apple-darwin
+tar xzf image-tracker-v0.8.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.8.0-aarch64-apple-darwin
 
 <span class="tok-comment"># macOS note: release binaries are unsigned; clear Gatekeeper quarantine once:</span>
 xattr -d com.apple.quarantine ./tracker-app
