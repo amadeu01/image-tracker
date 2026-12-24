@@ -20,7 +20,9 @@
 //!    reps).
 //! 2. **Minimum phase duration** — a run of consecutive `Descending` (or
 //!    `Ascending`) samples shorter than `min_phase_duration_seconds` is
-//!    jitter, not a real phase, and gets folded back into `Idle`.
+//!    jitter, not a real phase, and gets folded back into `Idle`. A
+//!    slip that short does not end a phase that goes on afterwards for at
+//!    least `min_displacement`.
 //! 3. **Idle is free-form** — `Idle` runs of any length/position are
 //!    allowed between and inside reps (rest between reps, or a pause at
 //!    the bottom of a squat); they never need to meet a minimum duration.
@@ -363,7 +365,7 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 
     // Fold Descending/Ascending runs shorter than min_phase_duration back
     // into Idle (jitter, not a real phase).
-    let mut filtered_labels = raw_labels;
+    let mut filtered_labels = raw_labels.clone();
     for run in &runs {
         if run.phase == Phase::Idle {
             continue;
@@ -378,6 +380,25 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 
     // Regroup now that short runs have been folded into Idle, so adjacent
     // Idle runs merge into one.
+    let runs = group_runs(&filtered_labels);
+
+    // A slip the other way, that short, does not end a phase that then goes on
+    // for a real distance. Bobbing at the top after the way up does end it.
+    for w in runs.windows(3) {
+        let (phase, pause) = (w[0].phase, &w[1]);
+        let slipped = raw_labels[pause.start..=pause.end]
+            .iter()
+            .any(|&label| label != Phase::Idle && label != phase);
+        let duration = velocity[pause.end].t_seconds - velocity[pause.start].t_seconds;
+        if pause.phase == Phase::Idle
+            && w[2].phase == phase
+            && slipped
+            && duration < config.min_phase_duration_seconds
+            && run_displacement(velocity, &w[2]) >= config.min_displacement
+        {
+            filtered_labels[pause.start..=pause.end].fill(phase);
+        }
+    }
     group_runs(&filtered_labels)
 }
 
@@ -516,6 +537,51 @@ mod tests {
         }
         vys.extend(vec![0.0; idle_after]);
         vys
+    }
+
+    /// Heights at 30 samples a second, as velocities.
+    fn at_heights(ys: &[f64]) -> Vec<VelocitySample> {
+        let points: Vec<crate::bar_path::PathPoint> = ys
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| crate::bar_path::PathPoint {
+                frame_index: i as u64,
+                t_seconds: i as f64 / 30.0,
+                position: crate::geometry::Point::new(0.0, y),
+                source: crate::session::Source::Tracked,
+                confidence: None,
+            })
+            .collect();
+        crate::velocity::velocity_series(&points, 5, None).unwrap()
+    }
+
+    #[test]
+    fn a_slip_of_a_few_samples_does_not_end_the_way_up() {
+        // Down 240, 25 up, the tracked point slips back 20 and goes on up.
+        let mut ys: Vec<f64> = (0..=40).map(|i| 100.0 + 6.0 * f64::from(i)).collect();
+        ys.extend((1..=10).map(|i| 340.0 - 2.5 * f64::from(i)));
+        ys.extend((0..=43).map(|i| 335.0 - 5.5 * f64::from(i)));
+        ys.extend([98.0; 30]);
+        let velocity = at_heights(&ys);
+        let reps = segment_reps(&velocity, RepSegmentationConfig::default_config());
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        let top = reps[0].end_index();
+        assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
+    }
+
+    #[test]
+    fn bobbing_at_the_top_is_not_part_of_the_way_up() {
+        // Down 240 and up again, 6 back down, then 12 up while standing.
+        let mut ys: Vec<f64> = (0..=40).map(|i| 100.0 + 6.0 * f64::from(i)).collect();
+        ys.extend((1..=40).map(|i| 340.0 - 6.0 * f64::from(i)));
+        let top = ys.len() - 1;
+        ys.extend([103.0, 106.0]);
+        ys.extend((1..=12).map(|i| 106.0 - f64::from(i)));
+        ys.extend([94.0; 30]);
+        let velocity = at_heights(&ys);
+        let reps = segment_reps(&velocity, RepSegmentationConfig::default_config());
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        assert!(reps[0].end_index() <= top + 2, "{reps:?}, top at {top}");
     }
 
     #[test]
