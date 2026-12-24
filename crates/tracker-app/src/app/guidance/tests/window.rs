@@ -9,6 +9,7 @@ use crate::app::state::test_support::start_export;
 use crate::app::state::ExportKind;
 use crate::app::test_window::{Shown, Window};
 use crate::app::MIN_WINDOW_SIZE;
+use crate::export_job::ExportMessage;
 use crate::save_error::SaveProblem;
 
 const USUAL: [f32; 2] = [1280.0, 820.0];
@@ -472,6 +473,31 @@ fn the_buttons_about_missing_reps() {
     state(&mut app).results_mut().as_mut().unwrap().reps.clear();
     let app = click(app, "Keep deadlift");
     assert_eq!(guidance(&app).title, "No reps found");
+}
+
+#[test]
+fn show_the_files_shows_the_one_written_last_where_the_files_go_now() {
+    thread_local!(static SHOWN: std::cell::RefCell<Vec<PathBuf>> = Default::default());
+    let show = |mut app: TrackerApp| {
+        app.show_file = |file| SHOWN.with_borrow_mut(|shown| shown.push(file.to_path_buf()));
+        let app = click(app, "Show the files");
+        (app, SHOWN.take())
+    };
+    let (mut app, shown) = show(squats());
+    let overlay = PathBuf::from("/nonexistent-tracker-test/x.overlay.mp4");
+    assert_eq!(shown, [overlay]);
+
+    let folder = PathBuf::from("/nonexistent-tracker-test/y");
+    let state = state(&mut app);
+    state.choose_export_folder(folder.clone(), vec![]);
+    let tx = start_export(state, ExportKind::Auto);
+    for name in ["x.csv", "x.json"] {
+        tx.send(ExportMessage::Written(folder.join(name))).unwrap();
+    }
+    tx.send(ExportMessage::Done).unwrap();
+    assert!(state.poll_export());
+    let (_, shown) = show(app);
+    assert_eq!(shown, [folder.join("x.json")]);
 }
 
 #[test]

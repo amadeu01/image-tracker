@@ -164,7 +164,10 @@ fn rep_clips_left_by_an_earlier_run_are_still_warned_about() {
     finish(&mut state);
     assert!(state.rep_clips_are_of_an_earlier_run());
     state.export_errors.clear();
-    assert!(shows(&mut state, CLIPS_NOTE));
+    state.exported_files.clear();
+    let told = card(&mut state);
+    assert_eq!(told.title, CLIPS_NOTE);
+    assert_eq!(told.text, "They are from the earlier run.");
 
     state.start_rep_clip_export();
     finish(&mut state);

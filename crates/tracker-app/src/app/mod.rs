@@ -93,6 +93,8 @@ pub struct TrackerApp {
     /// Set when `Space+drag` panned the video so releasing `Space` does not
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
+    /// Shows a file in the system's file manager.
+    show_file: fn(&std::path::Path),
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
     pending_file_dialog: Option<opening::Dialog>,
     /// The folder chosen for the files, until it is known what is in it.
@@ -144,6 +146,7 @@ impl TrackerApp {
             viewport: viewport::VideoViewport::default(),
             canvas: None,
             space_pan_used: false,
+            show_file: side_panel::open_containing_folder,
             pending_file_dialog: None,
             folder_check: None,
             probe: None,

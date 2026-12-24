@@ -1,6 +1,7 @@
 //! The rows about a finished run and its files.
 
 use super::*;
+use crate::app::guidance::review;
 use crate::app::state::test_support::{deadlift_bar_path, one_rep_bar_path, start_export};
 use crate::app::state::ExportKind;
 use crate::export_job::ExportMessage;
@@ -314,6 +315,52 @@ fn an_old_overlay_video_is_said_with_a_way_to_renew_it() {
         "You changed the lift after it was made, so its rep marks can differ.",
         &["Make it again"],
     );
+}
+
+/// The card called `title` among all there are about the results.
+fn card_about(app: &mut TrackerApp, title: &str) -> Guidance {
+    let mut cards = review::cards(state(app)).into_iter();
+    let card = cards.find(|card| card.title == title);
+    card.unwrap_or_else(|| panic!("nothing about {title}"))
+}
+
+#[test]
+fn every_change_is_named_in_a_whole_sentence() {
+    let bench = |app: &mut TrackerApp| state(app).choose_lift(LiftType::Bench);
+    let scale = |app: &mut TrackerApp| set_scale(app, 100.0);
+    let changes: [(&str, fn(&mut TrackerApp)); 3] = [
+        ("the lift", bench),
+        ("the scale", scale),
+        ("the scale and the lift", |app| {
+            set_scale(app, 100.0);
+            state(app).choose_lift(LiftType::Bench);
+        }),
+    ];
+    let ends_well = |app: &mut TrackerApp, kind| {
+        let tx = start_export(state(app), kind);
+        tx.send(ExportMessage::Done).unwrap();
+        assert!(state(app).poll_export());
+    };
+    for (what, change) in changes {
+        let mut app = squats();
+        state(&mut app).start_rep_clip_export();
+        ends_well(&mut app, ExportKind::RepClips);
+        change(&mut app);
+        let files = card_about(&mut app, "Your saved files are out of date");
+        let said = format!("You changed {what} after they were saved.");
+        assert_eq!(files.text, said);
+
+        ends_well(&mut app, ExportKind::DataRewrite);
+        let overlay = card_about(&mut app, "The overlay video is out of date");
+        let said = format!("You changed {what} after it was made, so its rep marks can differ.");
+        assert_eq!(overlay.text, said);
+        let clips = card_about(&mut app, "The rep clips are out of date");
+        assert_eq!(
+            clips.text,
+            format!("You changed {what} after they were made.")
+        );
+        assert_eq!(labels(&clips), ["Export rep clips"]);
+    }
 }
 
 #[test]

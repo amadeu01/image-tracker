@@ -4,7 +4,6 @@
 use eframe::egui;
 
 use super::GuidanceAction;
-use crate::app::side_panel::open_containing_folder;
 use crate::app::state::{AppState, Mode};
 use crate::app::TrackerApp;
 
@@ -30,7 +29,7 @@ impl TrackerApp {
             GuidanceAction::ShowFiles => {
                 // The one written last: the folder may have been changed.
                 if let Some(file) = state.exported_files().last() {
-                    open_containing_folder(file);
+                    (self.show_file)(file);
                 }
             }
             _ => carry_out_on(state, action),
