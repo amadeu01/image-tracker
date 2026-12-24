@@ -14,6 +14,8 @@ mod results;
 mod settings_section;
 mod side_panel;
 mod state;
+#[cfg(test)]
+mod symbol_tests;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;

@@ -96,7 +96,7 @@ const STEPS: [(u8, &str); 5] = [
 const STEP_HOWTO: [(u8, &str); 5] = [
     (
         1,
-        "Drag the scrub bar (or use ←/→, Shift+←/→ for ±10 frames) until \
+        "Drag the scrub bar (or use the Left/Right arrow keys, with Shift for ±10 frames) until \
          the barbell is clearly visible in the frame.",
     ),
     (
@@ -260,7 +260,7 @@ fn guide_step_row(ui: &mut egui::Ui, id: u8, label: &str, done: bool, is_current
         egui::RichText::new(format!("▶ {text}"))
             .color(palette::status_color(dark_mode, StatusKind::Info))
     } else if done {
-        egui::RichText::new(format!("✓ {text}"))
+        egui::RichText::new(format!("✔ {text}"))
             .color(palette::status_color(dark_mode, StatusKind::Neutral))
     } else {
         egui::RichText::new(format!("   {text}"))
