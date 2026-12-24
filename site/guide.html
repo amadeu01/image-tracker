@@ -67,13 +67,13 @@
 <h1>How to use image-tracker</h1>
 <p class="guide-lead">You film a set. The app looks for the bar, or you click it. The app follows it and tells you how many reps you did, how deep they were and how fast the bar moved.</p>
 <nav class="step-strip" aria-label="The app in five pictures">
-<a href="#find-bar"><img src="assets/video/guide-find.jpg" width="1280" height="820" alt=""><span>1. Find the bar</span></a>
-<a href="#seed"><img src="assets/video/guide-seed.jpg" width="1280" height="820" alt=""><span>2. Or click it yourself</span></a>
-<a href="#calibrate"><img src="assets/video/guide-calibrate.jpg" width="1280" height="820" alt=""><span>3. Calibrate</span></a>
-<a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>4. Track</span></a>
-<a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>5. Results</span></a>
+<a href="#find-bar"><img src="assets/video/guide-find.jpg" width="1280" height="820" alt=""><span>Find the bar</span></a>
+<a href="#seed"><img src="assets/video/guide-seed.jpg" width="1280" height="820" alt=""><span>Or click it yourself</span></a>
+<a href="#calibrate"><img src="assets/video/guide-calibrate.jpg" width="1280" height="820" alt=""><span>Calibrate</span></a>
+<a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>Track</span></a>
+<a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>Results</span></a>
 </nav>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. Some screens and numbers differ, and it does not have the deadlift, bench press or bar finding described here. To match the guide, <a href="#install">build from source</a>.</div>
+<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. It looks different and does not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here. To match the guide, <a href="#install">build from source</a>.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
@@ -195,19 +195,19 @@ cargo build --release
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app
 tracker-app path/to/squat.mp4</code></pre></div>
 <h3 id="window">The window <a class="anchor" href="#window" aria-label="Link to section: The window">#</a></h3>
-<p>The window has the same parts all the way through.</p>
+<p>The layout stays the same. After tracking, the filmstrip folds up and a row of rep blocks appears.</p>
 <figure class="annotated" id="picture-window">
 <div class="annotated-picture">
 <img src="assets/video/guide-find.jpg" width="1280" height="820" loading="lazy" alt="The app window before tracking, with seven numbered parts">
 <span class="pin" style="left:36%;top:2.2%" aria-hidden="true">1</span>
 <span class="pin" style="left:40%;top:8.5%" aria-hidden="true">2</span>
-<span class="pin" style="left:10%;top:47%" aria-hidden="true">3</span>
+<span class="pin" style="left:24%;top:72%" aria-hidden="true">3</span>
 <span class="pin" style="left:97%;top:47%" aria-hidden="true">4</span>
 <span class="pin" style="left:97.5%;top:87%" aria-hidden="true">5</span>
-<span class="pin" style="left:24%;top:95.2%" aria-hidden="true">6</span>
-<span class="pin" style="left:57%;top:98.6%" aria-hidden="true">7</span>
+<span class="pin" style="left:52%;top:95.2%" aria-hidden="true">6</span>
+<span class="pin" style="left:65%;top:98.6%" aria-hidden="true">7</span>
 </div>
-<figcaption>The window after the app proposed a bar.</figcaption>
+<figcaption>The window after the app proposed a bar. This clip was pixelated before the app opened it.</figcaption>
 </figure>
 <ol class="pin-list">
 <li><strong>Toolbar:</strong> the buttons to open a video, place the Seed, calibrate and track. <strong>Live</strong> and <strong>Results</strong> on the right switch the side panel.</li>
@@ -278,10 +278,10 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <figure class="annotated" id="picture-results">
 <div class="annotated-picture">
 <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The Results screen, with six numbered parts">
-<span class="pin" style="left:27%;top:45%" aria-hidden="true">1</span>
+<span class="pin" style="left:40%;top:30%" aria-hidden="true">1</span>
 <span class="pin" style="left:97%;top:28.5%" aria-hidden="true">2</span>
 <span class="pin" style="left:97%;top:48%" aria-hidden="true">3</span>
-<span class="pin" style="left:80.5%;top:66.5%" aria-hidden="true">4</span>
+<span class="pin" style="left:85.5%;top:66.5%" aria-hidden="true">4</span>
 <span class="pin" style="left:97%;top:80%" aria-hidden="true">5</span>
 <span class="pin" style="left:20%;top:91%" aria-hidden="true">6</span>
 </div>
