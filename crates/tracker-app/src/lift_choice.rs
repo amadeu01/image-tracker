@@ -28,11 +28,20 @@ pub fn lift_question(hint: Option<LiftHint>) -> &'static str {
     }
 }
 
-/// The lift named by a `--lift` word.
+/// The app's reason for a lift, in everyday words.
+pub fn plain_reason(reason: &str) -> String {
+    if reason.contains("no known lift pattern") {
+        "The app could not tell which lift this is.".to_string()
+    } else {
+        reason.to_string()
+    }
+}
+
+/// The lift named by a `--lift` word, in any case.
 pub fn parse_lift(word: &str) -> Result<LiftType, String> {
-    match word {
+    match word.to_lowercase().as_str() {
         "squat" => Ok(LiftType::Squat),
-        "bench" => Ok(LiftType::Bench),
+        "bench" | "bench press" => Ok(LiftType::Bench),
         "deadlift" => Ok(LiftType::Deadlift),
         _ => Err(format!(
             "unknown lift \"{word}\": use squat, bench or deadlift"
@@ -60,11 +69,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_is_said_without_jargon() {
+        assert_eq!(
+            plain_reason("track matches no known lift pattern"),
+            "The app could not tell which lift this is."
+        );
+        assert_eq!(plain_reason("the bar starts high"), "the bar starts high");
+    }
+
+    #[test]
     fn the_lift_words_are_read_and_others_name_the_three() {
         assert_eq!(parse_lift("squat"), Ok(LiftType::Squat));
         assert_eq!(parse_lift("bench"), Ok(LiftType::Bench));
         assert_eq!(parse_lift("deadlift"), Ok(LiftType::Deadlift));
-        for wrong in ["Bench press", "row", "unknown", ""] {
+        assert_eq!(parse_lift("Squat"), Ok(LiftType::Squat));
+        assert_eq!(parse_lift("bench press"), Ok(LiftType::Bench));
+        assert_eq!(parse_lift("Deadlift"), Ok(LiftType::Deadlift));
+        for wrong in ["benchpress", "row", "unknown", ""] {
             let e = parse_lift(wrong).unwrap_err();
             assert!(e.contains("squat, bench or deadlift"), "{e}");
         }

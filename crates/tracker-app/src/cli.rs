@@ -26,6 +26,7 @@ use crate::seek_source::SeekingFrameDecoder;
 use crate::tracking;
 
 mod seed;
+use seed::run_warnings;
 pub use seed::{lift_line, resolve_seed, write_run_sidecar, AutoSeedInfo, ResolvedSeed};
 
 /// Parsed `track` subcommand arguments.
@@ -559,6 +560,14 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         json_path.display(),
         overlay_path.display(),
     );
+
+    let gave_up = run_state.session_state == Some(tracker_core::SessionState::Lost);
+    let gaps = bar_path.gaps().len() as u64;
+    let path = bar_path.points();
+    let found_reps = metrics.len();
+    for warning in run_warnings(&seed, path, found_reps, gaps, reseed_events, gave_up) {
+        println!("{warning}");
+    }
 
     for (i, m) in metrics.iter().enumerate() {
         let unit = match m.unit {
@@ -1315,6 +1324,7 @@ mod tests {
             auto: Some(AutoSeedInfo {
                 lift_reason: "rises from floor".into(),
                 detected_plate_px: 88.0,
+                lift: LiftType::Squat,
                 confidence: 0.9,
                 hint: None,
             }),
@@ -1347,6 +1357,16 @@ mod tests {
     }
 
     #[test]
+    fn only_an_automatic_run_warns_that_the_bar_was_lost() {
+        assert_eq!(
+            run_warnings(&auto_seed(), &[], 0, 1, 3, false),
+            ["The bar was lost 3 times. Check the path against the video."]
+        );
+        let manual = ResolvedSeed::manual(0, Point::new(1.0, 1.0));
+        assert!(run_warnings(&manual, &[], 0, 1, 3, false).is_empty());
+    }
+
+    #[test]
     fn auto_run_overwrites_an_existing_sidecar() {
         let dir = fresh_dir("overwrite");
         std::fs::write(dir.join("clip.run.json"), "stale").unwrap();
@@ -1366,6 +1386,7 @@ mod tests {
             auto: Some(AutoSeedInfo {
                 lift_reason: "rises from floor".into(),
                 detected_plate_px: 88.0,
+                lift: LiftType::Squat,
                 confidence: 0.9,
                 hint: None,
             }),

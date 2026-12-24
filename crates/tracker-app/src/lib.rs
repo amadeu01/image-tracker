@@ -23,6 +23,7 @@ pub mod probe_worker;
 #[cfg(test)]
 mod recorded_paths;
 pub mod run_info;
+pub mod run_notes;
 pub mod screen_map;
 pub mod seek_source;
 mod stderr_tail;

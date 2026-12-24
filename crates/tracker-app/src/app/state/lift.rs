@@ -8,8 +8,9 @@
 
 use super::{AppState, EventLevel, Job, Seed};
 use crate::counting_start::counting_start_note;
-use crate::lift_choice::lift_label;
+use crate::lift_choice::{lift_label, plain_reason};
 use crate::run_info::{self, RunInfo};
+use crate::run_notes::{lost_bar_note, no_reps_note};
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -17,6 +18,8 @@ use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedPropos
 pub(super) struct AppAnswer {
     hint: Option<LiftHint>,
     reason: String,
+    /// The lift the search named, whatever the person chose.
+    lift: LiftType,
     plate_px: f64,
     /// The Seed as the search proposed it, before any correction by hand.
     proposed: Seed,
@@ -26,7 +29,8 @@ impl AppAnswer {
     pub(super) fn of(p: &SeedProposal) -> Self {
         Self {
             hint: p.lift.hint,
-            reason: p.lift.reason.clone(),
+            reason: plain_reason(&p.lift.reason),
+            lift: p.lift.lift,
             plate_px: p.plate_diameter_px,
             proposed: Seed {
                 position: p.position,
@@ -141,7 +145,8 @@ impl AppState {
         };
         let label = lift_label(after.lift);
         if let Some(start) = &mut self.run_start {
-            start.from_path = Some(after);
+            let reason = plain_reason(&after.reason);
+            start.from_path = Some(LiftClassification { reason, ..after });
         }
         self.push_event(
             EventLevel::Info,
@@ -162,6 +167,36 @@ impl AppState {
         let start = self.run_start.as_ref()?;
         let automatic = start.answer.as_ref()?.proposed == start.seed;
         automatic.then(|| self.counting_start_at(start.seed.frame_index))?
+    }
+
+    /// For results of a run from the Seed the search proposed: that the bar
+    /// was lost on the way.
+    pub fn lost_bar_note(&self) -> Option<String> {
+        let quality = &self.results.as_ref()?.quality;
+        let start = self.run_start.as_ref()?;
+        if start.answer.as_ref()?.proposed != start.seed {
+            return None;
+        }
+        let gave_up = self.tracking_run.session_state == Some(tracker_core::SessionState::Lost);
+        lost_bar_note(quality.gap_count, quality.reseed_count, gave_up)
+    }
+
+    /// Says that the chosen lift found no reps where the app sees another one.
+    pub fn no_reps_note(&self) -> Option<String> {
+        let results = self.results.as_ref()?;
+        let chosen = self.chosen_lift?;
+        if !results.reps.is_empty() {
+            return None;
+        }
+        let answer = self.run_start.as_ref()?.answer.as_ref()?;
+        let before = LiftClassification {
+            lift: answer.lift,
+            hint: answer.hint,
+            reason: answer.reason.clone(),
+        };
+        let path = results.bar_path.points();
+        let app = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
+        no_reps_note(chosen, app.lift)
     }
 
     pub(super) fn counting_start_at(&self, frame: u64) -> Option<String> {
@@ -372,6 +407,34 @@ mod tests {
         let info = state.run_info(state.lift()).unwrap();
         assert_eq!(info.lift_reason, run_info::NOT_LOOKED_FOR);
         assert_eq!(info.detected_plate_px, None);
+    }
+
+    #[test]
+    fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
+        let mut state = state_with(LiftType::Deadlift, None);
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.results.as_mut().unwrap().quality.reseed_count = 3;
+        assert_eq!(
+            state.lost_bar_note().unwrap(),
+            "The bar was lost 3 times. Check the path against the video."
+        );
+        // A Seed placed by hand is a manual run.
+        state.run_start.as_mut().unwrap().answer = None;
+        assert_eq!(state.lost_bar_note(), None);
+    }
+
+    #[test]
+    fn a_chosen_lift_without_reps_names_the_lift_the_path_shows() {
+        let mut state = state_with(LiftType::Deadlift, None);
+        state.confirm_proposal().unwrap();
+        state.choose_lift(LiftType::Squat);
+        finish_run(&mut state);
+        state.results.as_mut().unwrap().reps.clear();
+        assert_eq!(
+            state.no_reps_note().unwrap(),
+            "No reps found as Squat. The path looks like a Deadlift."
+        );
     }
 
     #[test]

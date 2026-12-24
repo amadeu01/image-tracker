@@ -72,7 +72,7 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
                         line(ui, label.to_string());
                     }
                     lift_control::radios(ui, state);
-                    lift_control::bench_note(ui, state);
+                    lift_control::bench_note(ui, state, text);
                     ui.separator();
                 }
                 let show = unseen || state.proposal_is_elsewhere();
