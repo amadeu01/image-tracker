@@ -49,7 +49,7 @@ smoke() {
 step format cargo fmt --all --check
 step file-sizes ./scripts/check-file-sizes.sh
 step core-dependencies ./scripts/check-core-deps.sh
-step clippy cargo clippy --workspace --all-targets -- -D warnings
+step clippy cargo clippy --locked --workspace --all-targets -- -D warnings
 step test ./scripts/check-clean.sh cargo test --workspace
 step build-release cargo build --workspace --release
 step smoke-gate-test ./scripts/test-smoke-gate.sh

@@ -110,7 +110,7 @@ expect() {
   shift 4
   rm -rf "$FAKE/docs"
   local status=0
-  env PATH="$WORK/bin:$PATH" HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
+  env -u CARGO_TARGET_DIR PATH="$WORK/bin:$PATH" HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
     TMPDIR="$WORK/tmp" SMOKE_TESTER="smoke gate test" \
     REAL_BIN="$REAL_BIN" FAKE_ROOT="$FAKE" STUB_POINTS="$points" \
     STUB_DRIFT_V3="$drift3" STUB_DRIFT_V4="$drift4" \

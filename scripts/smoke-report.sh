@@ -59,7 +59,8 @@ V4="test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4"
 TMP_OUT="$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX")"
 trap 'rm -rf "$TMP_OUT"' EXIT
 
-BIN="target/release/tracker-app"
+# Where cargo puts it: another folder would hold an older program.
+BIN="${CARGO_TARGET_DIR:-target}/release/tracker-app"
 
 echo "== building release binary =="
 cargo build --release -p tracker-app
@@ -234,7 +235,7 @@ cat > "$REPORT_FILE" <<EOF
 
 | # | Check | Result | Detail |
 |---|-------|--------|--------|
-| 1 | Invalid CLI args (\`track\` with no seed) exit non-zero and print usage | $CHECK1_STATUS | $CHECK1_DETAIL |
+| 1 | Invalid CLI args (\`track\` with no arguments) exit non-zero and print usage | $CHECK1_STATUS | $CHECK1_DETAIL |
 | 2 | \`track\` on v3 (seed 296,66) grades >= 80% within 0.1 plate-dia vs groundtruth/v3.csv | $CHECK2_STATUS | $CHECK2_DETAIL |
 | 3 | \`track\` on v4 (seed 243,120) grades >= 90% within 0.1 plate-dia vs groundtruth/v4.csv | $CHECK3_STATUS | $CHECK3_DETAIL |
 | 4 | All five export files (csv/json/reps.csv/reps.json/overlay.mp4) written | $CHECK4_STATUS | $CHECK4_DETAIL |
