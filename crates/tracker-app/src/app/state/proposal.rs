@@ -544,7 +544,8 @@ mod tests {
 
     #[test]
     fn a_late_proposal_leaves_the_picture_of_a_person_who_has_done_something() {
-        let acts: [(&str, fn(&mut AppState)); 4] = [
+        type Act = fn(&mut AppState);
+        let acts: [(&str, Act); 4] = [
             ("scrubbed", |s| s.scrub_frame(20)),
             ("scrubbed and came back", |s| {
                 s.scrub_frame(20);
