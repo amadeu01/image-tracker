@@ -918,8 +918,13 @@ mod tests {
     fn new_session_drops_the_previous_benchmark_rows() {
         let mut state = test_support::state_in_review();
         state.benchmark_rows = Some(Vec::new());
+        state.benchmark_tested = Some(state.tested_now());
         state.start_new_session();
         assert!(state.benchmark_rows().is_none());
+        assert!(
+            !state.benchmark_is_stale(),
+            "there is no result to be stale"
+        );
     }
 
     #[test]

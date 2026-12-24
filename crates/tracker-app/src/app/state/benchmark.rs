@@ -28,11 +28,13 @@ impl AppState {
         }
     }
 
-    /// Whether the last strategy test no longer describes the Seed and
-    /// settings on screen.
+    /// Whether there is a finished strategy test that no longer describes the
+    /// Seed and settings on screen.
     pub fn benchmark_is_stale(&self) -> bool {
-        self.benchmark_tested
-            .is_some_and(|tested| tested != self.tested_now())
+        self.benchmark_rows.is_some()
+            && self
+                .benchmark_tested
+                .is_some_and(|tested| tested != self.tested_now())
     }
 
     /// Rows of the finished strategy test, `None` once it is stale.
