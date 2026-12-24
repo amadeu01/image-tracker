@@ -44,7 +44,7 @@
 <ul><li><a href="#find-bar">The app finds the bar</a></li><li><a href="#choose-lift">Choosing the lift</a></li><li><a href="#lift-squat">Squat</a></li><li><a href="#lift-deadlift">Deadlift</a></li><li><a href="#lift-bench">Bench press</a></li></ul>
 </li>
 <li><a href="#first-video">Your first video (app)</a>
-<ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Confirm the bar or place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
+<ul><li><a href="#window">The window</a></li><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Confirm the bar or place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
 </li>
 <li><a href="#results">Reading the results</a>
 <ul><li><a href="#headline">The three big numbers</a></li><li><a href="#rep-table">The rep table</a></li><li><a href="#chart">The chart</a></li><li><a href="#units">px/s or m/s</a></li><li><a href="#quality">Gaps and reseeds</a></li><li><a href="#check">Check against the video</a></li></ul>
@@ -66,7 +66,14 @@
 <p class="section-kicker">Usage guide</p>
 <h1>How to use image-tracker</h1>
 <p class="guide-lead">You film a set. The app looks for the bar, or you click it. The app follows it and tells you how many reps you did, how deep they were and how fast the bar moved.</p>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. Some screens and numbers differ, and it does not have the deadlift, bench press or bar finding described here. To match the guide, <a href="#install">build from source</a>.</div>
+<nav class="step-strip" aria-label="The app in five pictures">
+<a href="#find-bar"><img src="assets/video/guide-find.jpg" width="1280" height="820" alt=""><span>Find the bar</span></a>
+<a href="#seed"><img src="assets/video/guide-seed.jpg" width="1280" height="820" alt=""><span>Or click it yourself</span></a>
+<a href="#calibrate"><img src="assets/video/guide-calibrate.jpg" width="1280" height="820" alt=""><span>Calibrate</span></a>
+<a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>Track</span></a>
+<a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>Results</span></a>
+</nav>
+<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. It looks different and does not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here. To match the guide, <a href="#install">build from source</a>.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
@@ -187,7 +194,30 @@ cargo build --release
 <p>Start the app with no file, or give it a video. The commands below assume <code>tracker-app</code> is on your <code>PATH</code>. From a download, type <code>./tracker-app</code> in the unpacked folder. From a build, type <code>./target/release/tracker-app</code> in the repository folder.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app
 tracker-app path/to/squat.mp4</code></pre></div>
-<p>The window has the same parts all the way through. A <strong>toolbar</strong> at the top has the buttons. A <strong>banner</strong> under it says what a click will do now. The <strong>video</strong> is in the middle. A <strong>side panel</strong> is on the right. At the bottom are the frame slider and a one-line status bar.</p>
+<h3 id="window">The window <a class="anchor" href="#window" aria-label="Link to section: The window">#</a></h3>
+<p>The layout stays the same. After tracking, the filmstrip folds up and a row of rep blocks appears.</p>
+<figure class="annotated" id="picture-window">
+<div class="annotated-picture">
+<img src="assets/video/guide-find.jpg" width="1280" height="820" loading="lazy" alt="The app window before tracking, with seven numbered parts">
+<span class="pin" style="left:36%;top:2.2%" aria-hidden="true">1</span>
+<span class="pin" style="left:40%;top:8.5%" aria-hidden="true">2</span>
+<span class="pin" style="left:24%;top:72%" aria-hidden="true">3</span>
+<span class="pin" style="left:97%;top:47%" aria-hidden="true">4</span>
+<span class="pin" style="left:97.5%;top:87%" aria-hidden="true">5</span>
+<span class="pin" style="left:52%;top:95.2%" aria-hidden="true">6</span>
+<span class="pin" style="left:65%;top:98.6%" aria-hidden="true">7</span>
+</div>
+<figcaption>The window after the app proposed a bar. This clip was pixelated before the app opened it.</figcaption>
+</figure>
+<ol class="pin-list">
+<li><strong>Toolbar:</strong> the buttons to open a video, place the Seed, calibrate and track. <strong>Live</strong> and <strong>Results</strong> on the right switch the side panel.</li>
+<li><strong>Banner:</strong> says what a click will do now, or asks you something.</li>
+<li><strong>Video:</strong> the current frame. You click the bar here.</li>
+<li><strong>Side panel:</strong> the Lift card, the steps, and the status. During and after tracking it shows your numbers.</li>
+<li><strong>Filmstrip:</strong> small pictures of the whole clip.</li>
+<li><strong>Frame slider:</strong> drag it to move through the clip.</li>
+<li><strong>Status bar:</strong> file, frame, Seed and Calibration in one line.</li>
+</ol>
 <h3 id="open">1. Open the video <a class="anchor" href="#open" aria-label="Link to section: 1. Open the video">#</a></h3>
 <p><strong>The screen:</strong> an empty window that says &ldquo;Open a video to begin&rdquo;. The side panel lists the steps.</p>
 <p>Press <strong>Open video&hellip;</strong> (or <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>&#8984;</kbd><kbd>O</kbd> on a Mac). You can also drop a file on the window.</p>
@@ -245,6 +275,26 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <li><strong>Full Path</strong> (bottom right) switches between the selected rep&rsquo;s path and the path of the whole set.</li>
 <li>Pinch, or hold <kbd>Ctrl</kbd> / <kbd>&#8984;</kbd> and scroll, to zoom. Press <kbd>0</kbd> to fit again.</li>
 </ul>
+<figure class="annotated" id="picture-results">
+<div class="annotated-picture">
+<img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The Results screen, with six numbered parts">
+<span class="pin" style="left:40%;top:30%" aria-hidden="true">1</span>
+<span class="pin" style="left:97%;top:28.5%" aria-hidden="true">2</span>
+<span class="pin" style="left:97%;top:48%" aria-hidden="true">3</span>
+<span class="pin" style="left:85.5%;top:66.5%" aria-hidden="true">4</span>
+<span class="pin" style="left:97%;top:80%" aria-hidden="true">5</span>
+<span class="pin" style="left:20%;top:91%" aria-hidden="true">6</span>
+</div>
+<figcaption>The Results screen after a set of 8 reps.</figcaption>
+</figure>
+<ol class="pin-list">
+<li><strong>Bar Path:</strong> where the bar was, drawn over the video.</li>
+<li><strong>Three big numbers:</strong> reps, set time and velocity loss. See <a href="#headline">The three big numbers</a>.</li>
+<li><strong>Rep table:</strong> one row per rep. See <a href="#rep-table">The rep table</a>.</li>
+<li><strong>Export all rep clips:</strong> one short video per rep.</li>
+<li><strong>Chart:</strong> the mean speed of each rep. See <a href="#chart">The chart</a>.</li>
+<li><strong>Rep blocks:</strong> click one to jump to that rep.</li>
+</ol>
 <p>Above the numbers, the app may add a note:</p>
 <ul>
 <li><code>Counting starts at 0:07.6. Earlier reps are not included.</code> See <a href="#t-start">Counting starts late</a>.</li>
