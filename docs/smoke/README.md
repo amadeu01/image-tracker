@@ -4,11 +4,12 @@
 
 Scriptable checks:
 
-1. Invalid CLI args (`track` with no seed) exit non-zero and print usage. (No-args launches the GUI since milestone 10.5, so a malformed subcommand is the real usage path.)
+1. Invalid CLI args (`track` with no arguments) exit non-zero and print usage. (No-args launches the GUI since milestone 10.5, so a malformed subcommand is the real usage path.)
 2. Headless `track` on the **v3** test video (seeded at the bar sleeve end, `296,66`) grades **>= 80%** of labelled frames within 0.1 plate-diameters of ground truth (`groundtruth/v3.csv`, via the `grade` subcommand).
 3. Headless `track` on **v4** (seed `243,120`) grades **>= 90%** within 0.1 plate-dia (`groundtruth/v4.csv`).
 4. All five export files (`csv`/`json`/`reps.csv`/`reps.json`/`overlay.mp4`) are written.
 5. Version banner printed and log file exists on disk.
+6. Headless `track` on **v3** without a seed finds the bar, names the squat and counts 8 reps.
 
 Checks 2/3 assert **accuracy against hand labels**, not CSV row count — a row count rewards the tracker fabricating a full-length path even while drifted onto the rack (audit F7 / PLAN 17.1), which is exactly how a real tracking regression once passed this smoke. They need `groundtruth/*.csv` (committed) and the test videos present.
 

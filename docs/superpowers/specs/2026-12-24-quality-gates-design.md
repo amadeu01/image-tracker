@@ -66,25 +66,26 @@ next agent must be able to check it.
    It is split into 8 parts that run side by side, so that none comes near the six
    hours GitHub allows a job.
 5. A mutant that changes nothing real is skipped only in `.cargo/mutants.toml`, with
-   a reason. The attribute would need a dependency, which the core may not have.
+   a reason: one place to read, not attributes all over the code. The list of
+   exceptions shows such an attribute too.
 6. The tool version is pinned.
 7. **Going around a rule is visible.** `#[allow]` is denied; an exception has to be
    an `#[expect(..., reason = "...")]`, which fails once it is not needed. A check
    lists at the top of the pull request's CI summary: new exceptions, new skipped
    mutants, `#![allow]` lines, changed rule files, and tests that were removed or
    ignored. The list is made by the script as it is on `main`, not by the copy in the
-   pull request. Owner's decision: a pull request with anything on that list waits
+   pull request, so a change to the script does not hide itself. Owner's decision: a pull request with anything on that list waits
    for the owner. Agents may open it, not merge it. The job that makes the list is
    red when the list is not empty, so that an agent that looks only at colours stops
    too. It must **not** become a required check: the owner merges those pull
    requests, and a required red check would stop that.
-8. **One command for agents**, `scripts/check.sh`, runs everything that CI blocks
-   on, the changed-lines mutation test included. `CLAUDE.md` says to run it before
+8. **One command for agents**, `scripts/check.sh`, runs everything that CI checks,
+   the changed-lines mutation test included. `CLAUDE.md` says to run it before
    calling work done, to fix a missed mutant with a test of the behaviour and not
    with a skip, and never to weaken a rule or delete a test to get a pass. The
    `CLAUDE.md` lines are a separate pull request that waits for the owner.
 9. **The accuracy check runs on pull requests too**, not only after a merge. It
-   takes about 70 s and is the only check that sees worse tracking on real video.
+   takes 4 to 6 minutes on GitHub and is the only check that sees worse tracking on real video.
 10. **`tracker-core` may not gain a dependency.** CI fails if it does.
 11. `main` is protected (done, agreed by the owner): pull requests with passing
     checks only.
@@ -101,20 +102,24 @@ next agent must be able to check it.
   `tests/`, or in another source file. `recorded_paths.rs` and
   `recorded_circles.rs` in `crates/tracker-core/tests/`, with their data, hold the
   rules for naming lifts and counting reps: **a change there has to be read by a
-  person.** The list names every changed file under `tests/`, below "Existing
-  tests whose code changed", and does not count it.
+  person.** The list counts changed data there as a changed rule, and names every
+  changed Rust file, below "Existing tests and helpers whose code changed".
+- **A changed constant has no mutants**, so the check tests nothing there and says
+  so. Only a test that pins the value notices it.
 - **Mutants are matched without line numbers.** Fixing one old miss while adding
   another of the same kind in the same function still passes.
 - **A weaker test that keeps its number of assertions** is not counted by the
   list: a wider limit (a tolerance from 1 px to 50 px), or a test of the app that
-  compares a value with itself. It shows only under "Existing tests whose code
-  changed", so that part has to be read, not skipped.
+  compares a value with itself. It shows only under "Existing tests and helpers
+  whose code changed", so that part has to be read, not skipped.
+- **A helper inside `src`** that tests compare with, but that is no test itself,
+  can be made to accept everything without showing on the list.
+- **`.github/workflows/ci.yml` can switch the list off**: GitHub runs the copy in
+  the pull request. Any change under `.github/` has to be read.
 - **A pure rename or move of poorly tested code fails `mutants`**: its old misses
-  have new names. That stops the owner too, because the branch protection includes
-  admins. What to do: add tests for the renamed code in the same pull request,
-  which is the better end. If that cannot wait, the owner takes the mutation check
-  off the required checks in the branch settings, merges, and puts it back at
-  once. No agent does that.
+  have new names. What to do: add tests for the renamed code in the same pull
+  request. The check is not required today. If it becomes required, it stops the
+  owner too, because the branch protection includes admins.
 
 ## Approaches
 

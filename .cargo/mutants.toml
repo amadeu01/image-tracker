@@ -5,6 +5,8 @@
 # hard to test. Each new skip is listed in the pull request's summary and waits
 # for the owner.
 
-# A mutant that loops for ever is cut off. The core's tests take about a second,
-# so the automatic limit would be too tight on a busy machine.
+# A mutant that loops for ever is cut off, and counts as noticed. The core's
+# tests take about 15 seconds on GitHub, and three times that with three mutants
+# at once, so the usual limit of five times could cut off a real miss.
+timeout_multiplier = 10
 minimum_test_timeout = 30

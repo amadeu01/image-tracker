@@ -72,6 +72,10 @@ if run == "functions" and os.path.exists(f"{stub}/nothing"):
 with open(f"{stub}/runs", "a") as handle:
     for m in mutants:
         handle.write(f"{run}: {m[0]['name']}\n")
+if run == "changed" and not mutants:
+    # As cargo-mutants does: it writes nothing.
+    print("No mutants found under the active filters")
+    sys.exit(0)
 out = values("--output")[0] + "/mutants.out"
 os.makedirs(out, exist_ok=True)
 bad = ("missed", "flaky") if run == "changed" else ("missed",)
@@ -129,6 +133,8 @@ case_() {
 ran() { grep -q "^$1: .* in $2\$" "$STUB/runs"; }
 
 case_ "nothing missed" 0 "a/+ with -/9*/caught" ""
+case_ "no mutants in the changed lines" 0 "a/+ with -/3/caught" ""
+if ! grep -q 'nothing was tested' "$WORK/out.txt"; then fail "a run without mutants looks like a pass"; fi
 case_ "an old miss that moved to another line" 0 \
   "a/+ with -/9*/missed" "a/+ with -/3/missed"
 case_ "a miss in a function that had none" 2 \

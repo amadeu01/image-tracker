@@ -44,6 +44,14 @@ expect ok "CHECK OK" "everything passes" "$WORK/repo/scripts/check.sh"
 echo 'raise SystemExit("broken")' >"$WORK/repo/scripts/list-exceptions.py"
 expect fail "CHECK FAILED: exceptions-list" "the list crashes" "$WORK/repo/scripts/check.sh"
 
+printf '#!/bin/sh\n[ "$1" != clippy ]\n' >"$WORK/bin/cargo"
+echo 'print("EXCEPTIONS: none.")' >"$WORK/repo/scripts/list-exceptions.py"
+expect fail "CHECK FAILED: clippy" "one step fails" "$WORK/repo/scripts/check.sh"
+
+mv "$WORK/repo/crates/a.rs" "$WORK/a.rs"
+expect fail "nothing was checked" "there are no files" "$WORK/repo/scripts/check-file-sizes.sh"
+mv "$WORK/a.rs" "$WORK/repo/crates/a.rs"
+
 printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/find"
 chmod +x "$WORK/bin/find"
 expect fail "cannot list" "the files cannot be listed" "$WORK/repo/scripts/check-file-sizes.sh"

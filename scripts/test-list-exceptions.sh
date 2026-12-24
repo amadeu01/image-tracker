@@ -165,6 +165,25 @@ RS
 run
 want "EXCEPTIONS: 1 found."
 want 'test `app` has fewer assertions'
+git_ checkout -q -- crates
+
+# What tests compare with, and the helpers that decide what is equal.
+mkdir -p crates/core/tests/recorded
+printf '1\n2\n' > crates/core/tests/recorded/v1.txt
+printf 'fn near(a: f64) -> bool {\n    a < 1.0\n}\n' > crates/core/tests/common/mod.rs
+git_ add -A
+git_ commit -qm fourth
+git_ branch -qf base
+printf '1\n' > crates/core/tests/recorded/v1.txt
+run
+want "EXCEPTIONS: 1 found."
+want '`crates/core/tests/recorded/v1.txt`'
+git_ checkout -q -- crates
+printf 'fn near(_: f64) -> bool {\n    true\n}\n' > crates/core/tests/common/mod.rs
+printf '3\n' > crates/core/tests/recorded/v2.txt
+run
+want "EXCEPTIONS: none."
+want '`crates/core/tests/common/mod.rs`: test file'
 
 # A test outside the file it tests mutates nothing, so every change under tests/
 # has to be named: data and helpers hold rules too, not only `#[test]` bodies.
@@ -173,14 +192,14 @@ printf '1 2 3\n' > crates/core/tests/recorded/bar.txt
 printf 'const WANT: u8 = 8;\n#[test]\nfn rule() { assert_eq!(run(), WANT); }\n' \
   > crates/core/tests/rules.rs
 git_ add -A
-git_ commit -qm fourth
+git_ commit -qm fifth
 git_ branch -qf base
 printf '1 2 4\n' > crates/core/tests/recorded/bar.txt
 sed -i.bak 's/u8 = 8/u8 = 7/' crates/core/tests/rules.rs
 rm crates/core/tests/rules.rs.bak
 run
-want "EXCEPTIONS: none."
-want '### Existing tests whose code changed'
+want "EXCEPTIONS: 1 found."
+want '### Existing tests and helpers whose code changed'
 want '`crates/core/tests/recorded/bar.txt`'
 want '`crates/core/tests/rules.rs`'
 

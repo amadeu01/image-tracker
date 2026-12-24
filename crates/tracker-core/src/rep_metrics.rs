@@ -676,7 +676,7 @@ mod tests {
             .collect();
         let metrics = rep_metrics(&rep, &velocity, &lower, None);
         assert!((metrics.depth - 10.0).abs() < 1e-9, "{}", metrics.depth);
-        // 10 px up in 9 frames: the synthetic rep ends one pixel short.
+        // 10 px up in 10 frames.
         let expected = 10.0 / (10.0 / 30.0);
         assert!(
             (metrics.mean_concentric_velocity - expected).abs() < 1e-9,

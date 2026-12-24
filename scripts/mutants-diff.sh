@@ -17,8 +17,8 @@
 # off, matching by file, function and replacement (not by line number) and
 # counting duplicates (scripts/mutants-select.py). A renamed function or a moved
 # file therefore makes its old misses look new: the run fails and says so. The
-# base results are kept in target/mutants-base/<commit>,
-# so they are worked out once per base. There is no committed list of known
+# base results are kept in target/mutants-base/<tree of the crate>,
+# so they are worked out once per state of the core on the base. There is no committed list of known
 # misses: it would be a list of exceptions.
 #
 # A mutant that times out is reported and does not fail: a test that hangs has
@@ -139,6 +139,11 @@ MISSED="$OUT/mutants.out/missed.txt"
 if [ "$1" = app ]; then
   finish "$status"
 fi
+if [ ! -e "$MISSED" ]; then
+  echo "No mutants in the changed lines, so nothing was tested. A changed constant"
+  echo "has none: check that a test pins its value."
+  finish 0
+fi
 if [ ! -s "$MISSED" ]; then
   echo "No mutant was missed."
   finish 0
@@ -194,15 +199,16 @@ if ! select_ covered "$OUT/list.json" "$OUT/units.txt" "$OUT/mutants.out/mutants
   fi
   # Both runs count: the second must not wipe out a miss that it catches by
   # chance. `--re` does not filter every kind of mutant ("delete field"), so
-  # only the misses of these functions are kept.
-  LC_ALL=C sort -u "$MISSED" "$OUT/whole-run/mutants.out/missed.txt" >"$OUT/both.txt"
-  select_ keep "$OUT/list.json" "$OUT/units.txt" "$OUT/both.txt" >"$OUT/now-missed.txt"
+  # only the second run's misses in these functions are kept.
+  select_ keep "$OUT/list.json" "$OUT/units.txt" \
+    "$OUT/whole-run/mutants.out/missed.txt" >"$OUT/whole-missed.txt"
+  LC_ALL=C sort -u "$MISSED" "$OUT/whole-missed.txt" >"$OUT/now-missed.txt"
   MISSED="$OUT/now-missed.txt"
 fi
 
 # What the base already misses in those functions. One that is new or renamed has
 # no mutants there, so all its misses are new.
-CACHE="$PWD/target/mutants-base/$BASE"
+CACHE="$PWD/target/mutants-base/$(git rev-parse "$BASE:$CRATE")"
 mkdir -p "$CACHE"
 select_ todo "$OUT/units.txt" "$CACHE" >"$OUT/todo.txt"
 on_base=()
@@ -255,9 +261,8 @@ if [ "$new" -ne 0 ]; then
   echo "once when the base already missed some mutants of the same kind."
   echo "Misses are matched by file and function name, so a renamed function or a"
   echo "moved file makes old ones look new. If that is the reason, say so in the"
-  echo "pull request, with the names before and after. The owner cannot merge past"
-  echo "a required check either: adding the tests is the better way out (see \"What"
-  echo "still gets through\" in the quality gates design)."
+  echo "pull request, with the names before and after. Adding the tests is the"
+  echo "better way out (see \"What still gets through\" in the quality gates design)."
   finish 2
 fi
 finish 0
