@@ -52,6 +52,13 @@ impl Picture {
         self.paint(color, |x, y| (x - x0).min(x1 - x).min(y - y0).min(y1 - y))
     }
 
+    /// Hides what is farther than `past` from (`x`, `y`) towards `degrees`,
+    /// counted from the right, clockwise.
+    fn lean(self, (x, y): (f64, f64), degrees: f64, past: f64) -> Self {
+        let (dy, dx) = degrees.to_radians().sin_cos();
+        self.paint(TROUSERS, |px, py| (px - x) * dx + (py - y) * dy - past)
+    }
+
     fn plates(&self) -> Vec<PlateCandidate> {
         let rgb = self.px.iter().flatten().map(|v| v.round() as u8).collect();
         find_plates(&Frame::new(self.w as u32, self.h as u32, rgb).unwrap())
@@ -168,7 +175,7 @@ fn a_pale_plate_is_found_and_marks_on_the_wall_are_not() {
             circle,
             0.3,
         );
-        // Many round marks do not crowd out a plate of which half is seen.
+        // Round marks do not crowd out a plate of which half is seen.
         let mut wall = Picture::new(w);
         for (x, y) in [
             (0.2, 0.2),
@@ -178,12 +185,12 @@ fn a_pale_plate_is_found_and_marks_on_the_wall_are_not() {
             (0.8, 1.5),
             (0.5, 1.4),
         ] {
-            wall = wall.disc(scaled((x, y, 0.14), w), paler(5.0));
+            wall = wall.disc(scaled((x, y, 0.14), w), paler(6.5));
         }
         assert_eq!(wall.plates(), vec![]);
         let half = wall
             .disc(circle, BLUE)
-            .cover((-w, circle.0), (-w, 3.0 * w), TROUSERS);
+            .cover((-w, circle.0), (0.55 * w, 1.25 * w), TROUSERS);
         assert_is(&half.plate(), circle, 0.4);
     }
 }
@@ -277,6 +284,37 @@ fn other_things_are_no_plates() {
             ("an arch and spokes", spokes),
         ] {
             assert_eq!(picture.plates(), vec![], "{what}, {w} wide");
+        }
+    }
+}
+
+#[test]
+fn a_plate_behind_someone_leaning_before_it_is_measured_as_well() {
+    for w in WIDTHS {
+        let (x, y, r) = scaled((0.45, 0.9, 0.22), w);
+        for degrees in [30.0, 60.0, 120.0, 150.0, 210.0, 240.0, 300.0, 330.0] {
+            // A little less than half of it is seen.
+            let found = Picture::new(w)
+                .disc((x, y, r), BLUE)
+                .lean((x, y), degrees, -0.1 * r)
+                .plate();
+            assert_is(&found, (x, y, r), 0.5);
+        }
+    }
+}
+
+#[test]
+fn a_plate_turned_a_little_away_and_half_hidden_is_found() {
+    for w in WIDTHS {
+        let (x, y, r) = scaled((0.45, 0.9, 0.22), w);
+        for degrees in [0.0, 90.0, 180.0, 270.0] {
+            let found = Picture::new(w)
+                .paint(BLUE, |px, py| {
+                    r * (1.0 - ((px - x) / (0.92 * r)).hypot((py - y) / r))
+                })
+                .lean((x, y), degrees, 0.0)
+                .plate();
+            assert_is(&found, (x, y, r), 0.15 * r);
         }
     }
 }

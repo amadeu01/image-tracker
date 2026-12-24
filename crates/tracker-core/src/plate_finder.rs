@@ -77,13 +77,9 @@ impl Gray {
         let mut data = Vec::with_capacity(w * h);
         for y in 0..h {
             for x in 0..w {
-                let mut sum = 0f32;
-                for dy in 0..scale {
-                    let first = (y0 + y * scale + dy) * fw + x0 + x * scale;
-                    for &rgb in &pixels[first..first + scale] {
-                        sum += luma(rgb);
-                    }
-                }
+                let first = (y0 + y * scale) * fw + x0 + x * scale;
+                let rows = pixels[first..].chunks(fw).take(scale);
+                let sum: f32 = rows.flat_map(|row| &row[..scale]).map(|&p| luma(p)).sum();
                 data.push(sum * norm);
             }
         }
@@ -179,7 +175,7 @@ fn edge_points(gray: &Gray) -> Vec<EdgePt> {
     }
     let mut out = Vec::new();
     for (i, &(gx, gy, m2)) in gradients.iter().enumerate() {
-        if m2 < EDGE_THRESHOLD * EDGE_THRESHOLD {
+        if m2 < EDGE_THRESHOLD.powi(2) {
             continue;
         }
         let inv = 1.0 / m2.sqrt();
@@ -203,20 +199,17 @@ fn edge_points(gray: &Gray) -> Vec<EdgePt> {
 }
 
 /// Least-squares circle refinement (Kasa fit) on edge points lying within
-/// `band` of the rough circle, with two outlier-trimming passes.
-fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<(f64, f64, f64)> {
+/// `band` of the rough circle, with two outlier-trimming passes. With too few
+/// of them the result is no number.
+fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> (f64, f64, f64) {
     let (mut cx, mut cy, mut r) = (cx, cy, r);
     let mut band = band;
-    let mut fitted = None;
     for _ in 0..3 {
         let sel: Vec<(f64, f64)> = pts
             .iter()
             .map(|e| (e.x as f64, e.y as f64))
             .filter(|&(x, y)| (((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r).abs() <= band)
             .collect();
-        if sel.len() < 12 {
-            return fitted;
-        }
         // Kasa: x^2+y^2 + D x + E y + F = 0, solved via 3x3 normal equations
         // on coordinates centred at the current estimate.
         let (mut sxx, mut sxy, mut syy, mut sx, mut sy, mut sxz, mut syz, mut sz) =
@@ -257,10 +250,9 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<
         cx += a / 2.0;
         cy += b / 2.0;
         r = r2.sqrt();
-        fitted = Some((cx, cy, r));
         band = (band * 0.6).max(1.5);
     }
-    fitted
+    (cx, cy, r)
 }
 
 /// Gradient-directed circular Hough. `edges` vote for centres inside `centers`
@@ -360,9 +352,11 @@ fn refine_in_crop(
     let pts = edge_points(&Gray::from_frame(frame, rect, 1));
     let (ox, oy) = (rect.x0 as f64, rect.y0 as f64);
     let (lx, ly) = (cx - ox, cy - oy);
-    let (fx, fy, fr) = refine_circle(&pts, lx, ly, r, band)
-        .filter(|(fx, fy, fr)| (fx - lx).hypot(fy - ly) <= max_shift && (fr - r).abs() <= max_shift)
-        .unwrap_or((lx, ly, r));
+    let (mut fx, mut fy, mut fr) = refine_circle(&pts, lx, ly, r, band);
+    let drift = (fx - lx).hypot(fy - ly).max((fr - r).abs());
+    if drift.is_nan() || drift > max_shift {
+        (fx, fy, fr) = (lx, ly, r);
+    }
     ((fx + ox, fy + oy, fr), rim_score(&pts, fx, fy, fr))
 }
 
@@ -375,7 +369,7 @@ fn refine_in_crop(
 /// frame) and scored; candidates below [`MIN_SCORE`] are dropped.
 ///
 /// Pass 2 (collar/hub): for each kept plate, a small-radius Hough inside the
-/// plate (radius 0.1 to 0.55 of the plate radius) on the same downsampled
+/// plate (radius up to 0.55 of the plate radius) on the same downsampled
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
 pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
@@ -427,7 +421,7 @@ fn find_collar(
     plate_r: f64,
 ) -> Option<Point> {
     let rc = plate_r / s;
-    let radii = ((0.10 * rc).round() as usize).max(2)..=(0.55 * rc).round() as usize;
+    let radii = 2..=(0.55 * rc).round() as usize;
     let coarse = |full: f64| (full + 0.5) / s - 0.5;
     let near_center = small.around(
         coarse(center.x),
