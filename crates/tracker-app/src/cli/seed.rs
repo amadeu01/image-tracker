@@ -73,7 +73,7 @@ impl ResolvedSeed {
             reason: auto.lift_reason.clone(),
         };
         let after = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
-        if after.lift != self.lift {
+        if (after.lift, after.hint) != (self.lift, auto.hint) {
             self.lift = after.lift;
             self.lift_from_path = true;
             auto.hint = after.hint;
@@ -95,7 +95,7 @@ pub fn lift_line(seed: &ResolvedSeed) -> Option<String> {
         return Some(format!("lift: {label} (chosen with --lift){note}"));
     }
     let auto = seed.auto.as_ref()?;
-    if seed.lift_from_path {
+    if seed.lift_from_path && seed.lift != LiftType::Unknown {
         return Some(format!(
             "lift: {label} (from the tracked path: {}; use --lift to change it)",
             auto.lift_reason

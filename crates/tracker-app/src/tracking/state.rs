@@ -11,7 +11,7 @@ use tracker_core::{
     TemplateTrackerConfig, Timebase, TrackingSessionConfig,
 };
 
-use super::config::{rep_segmentation_config, TrackerSelection};
+use super::config::{rep_config, TrackerSelection};
 
 /// How often (in processed frames) the side panel recomputes a live rep
 /// count from the partial path (task 10.8). `velocity_series`+`segment_reps`
@@ -115,6 +115,8 @@ pub enum ControlCommand {
 /// it's unit-testable without spawning anything.
 #[derive(Debug, Clone, Default)]
 pub struct TrackingRunState {
+    /// The plate's diameter in pixels when the plate search found it.
+    pub plate_px: Option<f64>,
     pub running: bool,
     pub last_frame_index: Option<u64>,
     pub last_position: Option<Point>,
@@ -307,7 +309,7 @@ impl TrackingRunState {
         let bar_path = BarPath::new(&self.samples, &[], timebase, 0);
         let velocity =
             tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref()).ok()?;
-        let cfg = rep_segmentation_config(calibration.is_some());
+        let cfg = rep_config(calibration.as_ref(), self.plate_px);
         let reps = tracker_core::segment_reps_for_lift(lift, &velocity, cfg);
         let metrics = tracker_core::all_rep_metrics(
             &reps,
@@ -353,7 +355,7 @@ impl TrackingRunState {
 
     /// Recomputes a rep count from the samples collected so far, using the
     /// same smoothing window/dead-band tuning `SessionResults::build` uses
-    /// for the final result (`rep_segmentation_config`) so the live counter
+    /// for the final result (`rep_config`) so the live counter
     /// never disagrees with the final one just from different tuning.
     ///
     /// Returns `None` if there isn't enough data yet (e.g.
@@ -379,7 +381,7 @@ impl TrackingRunState {
                 tracker_core::segment_reps_for_lift(
                     lift,
                     &v,
-                    rep_segmentation_config(calibration.is_some()),
+                    rep_config(calibration.as_ref(), self.plate_px),
                 )
                 .len(),
             ),
@@ -805,7 +807,7 @@ mod tests {
             tracker_core::segment_reps_for_lift(
                 tracker_core::LiftType::Unknown,
                 &v,
-                rep_segmentation_config(false),
+                rep_config(None, None),
             )
             .len()
         };

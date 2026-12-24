@@ -272,13 +272,10 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
 fn segment_run_reps(
     lift: LiftType,
     velocity: &[tracker_core::VelocitySample],
-    calibrated: bool,
+    calibration: Option<&Calibration>,
+    plate_px: Option<f64>,
 ) -> Vec<tracker_core::Rep> {
-    segment_reps_for_lift(
-        lift,
-        velocity,
-        tracking::rep_segmentation_config(calibrated),
-    )
+    segment_reps_for_lift(lift, velocity, tracking::rep_config(calibration, plate_px))
 }
 
 /// Runs the `track` subcommand: probe -> track (blocking, on this thread) ->
@@ -487,7 +484,10 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     // `Idle` and zero reps are ever detected.
     let reps = velocity
         .as_ref()
-        .map(|v| segment_run_reps(seed.lift, v, cal.is_some()))
+        .map(|v| {
+            let plate_px = seed.auto.as_ref().map(|a| a.detected_plate_px);
+            segment_run_reps(seed.lift, v, cal.as_ref(), plate_px)
+        })
         .unwrap_or_default();
     let metrics = velocity
         .as_ref()
@@ -1397,13 +1397,13 @@ mod tests {
                 from_interpolated: false,
             })
             .collect();
-        let dl = segment_run_reps(LiftType::Deadlift, &velocity, false);
+        let dl = segment_run_reps(LiftType::Deadlift, &velocity, None, None);
         assert_eq!(dl.len(), 1);
         assert_eq!(dl[0].order, PhaseOrder::ConcentricFirst);
         assert_eq!(dl[0].bottom_index(), 10);
         assert_eq!(*dl[0].concentric_span().start(), 10);
         // Unknown keeps today's eccentric-first behaviour.
-        for r in segment_run_reps(LiftType::Unknown, &velocity, false) {
+        for r in segment_run_reps(LiftType::Unknown, &velocity, None, None) {
             assert_eq!(r.order, PhaseOrder::EccentricFirst);
         }
     }

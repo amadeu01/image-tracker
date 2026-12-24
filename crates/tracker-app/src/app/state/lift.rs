@@ -110,8 +110,9 @@ impl AppState {
             hint: answer.hint,
             reason: answer.reason,
         };
+        let (before_lift, before_hint) = (before.lift, before.hint);
         let after = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
-        if after.lift == self.confirmed_lift {
+        if (after.lift, after.hint) == (before_lift, before_hint) {
             return;
         }
         self.confirmed_lift = after.lift;
@@ -130,12 +131,19 @@ impl AppState {
         );
     }
 
+    /// The plate size every rep count of the current run uses.
+    fn run_plate_px(&self) -> Option<f64> {
+        let answer = self.run_start.as_ref()?.answer.as_ref()?;
+        Some(answer.plate_px)
+    }
+
     /// Remembers how the run that is starting was seeded.
     pub(super) fn note_run_start(&mut self, seed: Seed) {
         self.run_start = Some(RunStart {
             seed,
             answer: self.app_answer.clone(),
         });
+        self.tracking_run.plate_px = self.run_plate_px();
     }
 
     /// The `.run.json` of the results `lift` was counted for.
@@ -343,10 +351,14 @@ mod tests {
         assert!(state.busy_hint().is_some());
     }
 
-    /// Confirms a proposal saying `lift`, then finishes a run over the
-    /// recorded squat.
-    fn run_over_a_cut_off_squat(state: &mut AppState, lift: LiftType) {
-        let (plate, path) = crate::recorded_paths::recorded("SQUAT_A");
+    /// Confirms a proposal saying `lift` with a plate of `plate` pixels,
+    /// then finishes a run over `path`.
+    fn run_over_path(
+        state: &mut AppState,
+        lift: LiftType,
+        plate: f64,
+        path: &[tracker_core::PathPoint],
+    ) {
         let mut found = proposal(lift, None);
         found.plate_diameter_px = plate;
         search(state, found);
@@ -375,6 +387,28 @@ mod tests {
         assert!(state.poll_tracking());
     }
 
+    fn run_over_a_cut_off_squat(state: &mut AppState, lift: LiftType) {
+        let (plate, path) = crate::recorded_paths::recorded("SQUAT_A");
+        run_over_path(state, lift, plate, &path);
+    }
+
+    /// Down `depth` pixels from the top edge's reach and back, moving from
+    /// the first frame.
+    fn dip(depth: u32) -> Vec<tracker_core::PathPoint> {
+        (0..=2 * depth)
+            .map(|i| tracker_core::PathPoint {
+                frame_index: u64::from(i),
+                t_seconds: f64::from(i) / 30.0,
+                position: tracker_core::Point::new(
+                    100.0,
+                    20.0 + f64::from(depth - i.abs_diff(depth)),
+                ),
+                source: tracker_core::Source::Tracked,
+                confidence: None,
+            })
+            .collect()
+    }
+
     #[test]
     fn the_tracked_path_names_the_lift_before_the_reps_are_counted() {
         for searched in [LiftType::Unknown, LiftType::Deadlift] {
@@ -390,6 +424,64 @@ mod tests {
             assert_eq!(info.lift_chosen_by, ChosenBy::App);
             assert!(info.lift_reason.contains("cut off"), "{}", info.lift_reason);
         }
+    }
+
+    #[test]
+    fn the_plate_size_judges_the_live_count_the_results_and_a_recount_alike() {
+        // A plate no pull can reach leaves no deadlift rep anywhere.
+        for (plate, reps) in [(80.0, 1), (10_000.0, 0)] {
+            let video = TempVideo::new("lift-plate");
+            let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+            let mut found = proposal(LiftType::Deadlift, None);
+            found.plate_diameter_px = plate;
+            search(&mut state, found);
+            state.confirm_proposal().unwrap();
+            let (handle, tx) = tracking::TrackingHandle::for_test();
+            state.job = Job::Tracking {
+                handle,
+                paused: false,
+            };
+            state.tracking_run = TrackingRunState::started();
+            state.note_run_start(state.seed.expect("seeded"));
+            let bar_path = super::super::test_support::deadlift_bar_path();
+            for p in bar_path.points() {
+                state
+                    .tracking_run
+                    .apply(tracking::TrackingMessage::Progress {
+                        video_frame_index: p.frame_index,
+                        position: p.position,
+                        source: p.source,
+                        state: tracker_core::SessionState::Tracking,
+                    });
+            }
+            let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+            let live = state
+                .tracking_run
+                .live_rep_count(timebase, None, LiftType::Deadlift);
+            assert_eq!(live, Some(reps), "live, plate {plate}");
+            let summary = state
+                .tracking_run
+                .live_summary(timebase, None, LiftType::Deadlift)
+                .unwrap();
+            assert_eq!(summary.completed_reps, reps, "summary, plate {plate}");
+            tx.send(tracking::TrackingMessage::Done(bar_path)).unwrap();
+            assert!(state.poll_tracking());
+            assert_eq!(state.results().unwrap().reps.len(), reps, "{plate}");
+
+            state.job = Job::Idle;
+            state.choose_lift(LiftType::Squat);
+            state.choose_lift(LiftType::Deadlift);
+            assert_eq!(state.results().unwrap().reps.len(), reps, "recount");
+        }
+    }
+
+    #[test]
+    fn a_plate_cut_off_between_the_two_depths_asks_squat_or_bench() {
+        let video = TempVideo::new("lift-path-asks");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        run_over_path(&mut state, LiftType::Deadlift, 100.0, &dip(87));
+        assert_eq!(state.results().unwrap().lift, LiftType::Unknown);
+        assert_eq!(state.lift_hint(), Some(LiftHint::SquatOrBench));
     }
 
     #[test]

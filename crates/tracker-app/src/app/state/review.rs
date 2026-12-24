@@ -75,6 +75,8 @@ pub struct SessionResults {
     /// The lift the reps were segmented for, kept so that rebuilding them
     /// (after a Calibration change) gives the same phase order.
     pub lift: tracker_core::LiftType,
+    /// The plate size the reps were judged with, kept for the same reason.
+    pub plate_px: Option<f64>,
 }
 
 impl SessionResults {
@@ -82,7 +84,7 @@ impl SessionResults {
     /// any) in effect, and how many times the run was reseeded
     /// (`TrackingRunState::reseed_count`). Smoothing window (5) and the
     /// calibrated/uncalibrated rep dead-band match the CLI's `run_track`
-    /// (`cli.rs`) exactly (`tracking::rep_segmentation_config`), so GUI and
+    /// (`cli.rs`) exactly (`tracking::rep_config`), so GUI and
     /// CLI runs of the same video/seed never disagree on rep count.
     pub fn build(
         bar_path: tracker_core::BarPath,
@@ -94,6 +96,7 @@ impl SessionResults {
             calibration,
             reseed_count,
             tracker_core::LiftType::Unknown,
+            None,
         )
     }
 
@@ -105,13 +108,14 @@ impl SessionResults {
         calibration: Option<tracker_core::Calibration>,
         reseed_count: u64,
         lift: tracker_core::LiftType,
+        plate_px: Option<f64>,
     ) -> Self {
         let velocity = tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref());
         let reps = match &velocity {
             Ok(v) => tracker_core::segment_reps_for_lift(
                 lift,
                 v,
-                tracking::rep_segmentation_config(calibration.is_some()),
+                tracking::rep_config(calibration.as_ref(), plate_px),
             ),
             Err(_) => Vec::new(),
         };
@@ -150,6 +154,7 @@ impl SessionResults {
             quality,
             loss_percent,
             lift,
+            plate_px,
         }
     }
 
@@ -278,6 +283,7 @@ impl AppState {
             self.calibration,
             reseed_count,
             self.chosen_lift.unwrap_or(old.lift),
+            old.plate_px,
         );
         self.set_results(results);
     }
@@ -880,6 +886,7 @@ mod tests {
             None,
             0,
             tracker_core::LiftType::Deadlift,
+            None,
         );
         state.bar_path = Some(bar_path);
         state.set_results(results);

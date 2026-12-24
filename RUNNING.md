@@ -143,12 +143,18 @@ moving plate, names the lift, and then tracks from there. Progress goes to
 stderr (`pre-pass: 10% (…)`); stdout gets three lines:
 
 ```
-lift: deadlift (starts at its lowest point and rises 1.32 plate diameters)
 seed proposal: frame 0 at (178.3, 664.2), plate 196.2 px, confidence 0.84
 UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
+lift: Deadlift (starts at its lowest point and rises 1.32 plate diameters)
 ```
 
-- `lift:` is `squat`, `deadlift` or `unknown`, with the reason in brackets
+- `lift:` is printed once the bar has been tracked. The plate search cannot
+  see a plate that the top edge cuts off, so the whole tracked path is judged
+  again and may name a squat: `lift: Squat (from the tracked path: …; use
+  --lift to change it)`. It never changes a lift given with `--lift`, and it
+  needs the plate size, so it does not run with a manual seed. The window does
+  the same when tracking ends.
+- `lift:` is `Squat`, `Deadlift` or `Not chosen`, with the reason in brackets
   (bench press is never auto-detected). Deadlift reps are segmented
   pull-first, each pull is one rep, and a rep ends when the bar returns to
   the floor (with or without rest, tiny upward blips during a lowering do not

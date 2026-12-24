@@ -223,8 +223,8 @@ impl AppState {
             paused: false,
         };
         self.clear_run_outputs();
-        self.note_run_start(seed);
         self.tracking_run = TrackingRunState::started();
+        self.note_run_start(seed);
         self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
@@ -370,6 +370,7 @@ impl AppState {
             self.calibration,
             self.tracking_run.reseed_count,
             self.lift(),
+            self.tracking_run.plate_px,
         )
     }
 
