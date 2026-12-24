@@ -71,6 +71,7 @@ pub struct SeedProposalConfig {
     ambiguity_ratio: f64,
     full_confidence_points: usize,
     full_confidence_travel_plates: f64,
+    frames_per_second: f64,
     lift_classifier: LiftClassifierConfig,
 }
 
@@ -102,6 +103,7 @@ impl SeedProposalConfig {
             ambiguity_ratio: 0.5,
             full_confidence_points: 30,
             full_confidence_travel_plates: 2.0,
+            frames_per_second: REFERENCE_FPS,
             lift_classifier: LiftClassifierConfig::default_config(),
         }
     }
@@ -175,8 +177,8 @@ impl SeedProposalConfig {
     pub fn comparable_stroke_fraction(&self) -> f64 {
         self.comparable_stroke_fraction
     }
-    /// Step, in plate diameters, above which a track before or after its
-    /// stroke is taken to have changed objects.
+    /// Step, in plate diameters, above which a track is taken to have been on
+    /// another object before.
     pub fn max_jump_plates(&self) -> f64 {
         self.max_jump_plates
     }
@@ -198,9 +200,34 @@ impl SeedProposalConfig {
     pub fn full_confidence_travel_plates(&self) -> f64 {
         self.full_confidence_travel_plates
     }
+    /// Frame rate of the clip the detections come from.
+    pub fn frames_per_second(&self) -> f64 {
+        self.frames_per_second
+    }
     /// Classifier thresholds used on the linked track.
     pub fn lift_classifier(&self) -> LiftClassifierConfig {
         self.lift_classifier
+    }
+}
+
+/// The frame rate at which the per-frame gates and the sample counts of
+/// `SeedProposalConfig` are written.
+const REFERENCE_FPS: f64 = 30.0;
+
+impl SeedProposalConfig {
+    /// The gates and counts for this clip's frame rate, so that they stand
+    /// for the same speeds and times as at `REFERENCE_FPS`.
+    fn at_frame_rate(mut self) -> Self {
+        let faster = self.frames_per_second / REFERENCE_FPS;
+        let samples = |n: usize| ((n as f64 * faster).round() as usize).max(1);
+        self.link_gate_plates_per_frame /= faster;
+        self.merge_speed_gate_plates_per_frame /= faster;
+        self.max_gap_samples = samples(self.max_gap_samples);
+        self.merge_gap_samples = samples(self.merge_gap_samples);
+        self.stable_window_samples = samples(self.stable_window_samples);
+        self.min_stable_samples = samples(self.min_stable_samples);
+        self.full_confidence_points = samples(self.full_confidence_points);
+        self
     }
 }
 
@@ -297,6 +324,13 @@ impl SeedProposalConfigBuilder {
     }
     pub fn full_confidence_travel_plates(mut self, v: f64) -> Self {
         self.cfg.full_confidence_travel_plates = v;
+        self
+    }
+    /// Frame rate of the clip; a rate that is no positive number is ignored.
+    pub fn frames_per_second(mut self, v: f64) -> Self {
+        if v.is_finite() && v > 0.0 {
+            self.cfg.frames_per_second = v;
+        }
         self
     }
     pub fn lift_classifier(mut self, v: LiftClassifierConfig) -> Self {
@@ -629,24 +663,24 @@ fn same_place(a: &Movement, b: &Movement) -> bool {
         && dist_plates(bottom_a, bottom_b, b.diameter_px) < 1.0
 }
 
-/// The part of `track` around `movement` in which the circle stays on the same
-/// object, from its first stable sample on.
-fn same_object<'a>(
+/// `track` from where the object of `movement` is first seen: back from the
+/// movement without a jump, and then on to the first stable sample.
+fn from_first_sight<'a>(
     track: &'a [Linked],
     movement: &Movement,
     config: &SeedProposalConfig,
 ) -> &'a [Linked] {
-    let index_of = |p: &Linked| track.partition_point(|q| q.sample < p.sample);
-    let (from, to) = (index_of(&movement.from), index_of(&movement.to));
-    let stays = |w: &[Linked]| {
-        dist_plates(w[0].center, w[1].center, movement.diameter_px) <= config.max_jump_plates
-    };
-    let before = track[..=from].windows(2).rev().take_while(|w| stays(w));
-    let after = track[to..].windows(2).take_while(|w| stays(w));
-    let start = from - before.count();
-    let part = &track[start..=to + after.count()];
-    let stable = first_stable(part, config).unwrap_or(0);
-    &part[stable.min(from - start)..]
+    let moves_at = track.partition_point(|p| p.sample < movement.from.sample);
+    let without_a_jump = track[..=moves_at]
+        .windows(2)
+        .rev()
+        .take_while(|w| {
+            dist_plates(w[0].center, w[1].center, movement.diameter_px) <= config.max_jump_plates
+        })
+        .count();
+    let seen = &track[moves_at - without_a_jump..];
+    let stable = first_stable(seen, config).unwrap_or(0);
+    &seen[stable.min(without_a_jump)..]
 }
 
 /// Propose the seed for tracking: the first stable point of the moving plate.
@@ -657,6 +691,7 @@ pub fn propose_seed(
     detections: &[FrameDetections],
     config: &SeedProposalConfig,
 ) -> Option<SeedProposal> {
+    let config = &config.at_frame_rate();
     let tracks = link_samples(detections, config);
     let movements = movements(&tracks, config);
     let rep = first_rep(&movements, config)?;
@@ -671,12 +706,13 @@ pub fn propose_seed(
     // Occlusions are bridged only now: strokes must not contain a bridge.
     let bridged = merge_tracks(tracks, config);
     let whole = bridged.iter().find(|t| t.contains(&rep.from))?;
-    let track = same_object(whole, rep, config);
+    let track = from_first_sight(whole, rep, config);
     let sleeve = use_sleeve(track, config);
     let points: Vec<TrackPoint> = track
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
+            t_seconds: p.frame_index as f64 / config.frames_per_second,
             position: point_of(p, sleeve),
             plate_diameter_px: p.diameter_px,
         })
@@ -757,6 +793,18 @@ mod tests {
         SeedProposalConfig::default_config()
     }
 
+    /// The same clip after the bar rested where it is first seen, which is
+    /// what makes a rise a deadlift.
+    fn rested(dets: Vec<FrameDetections>) -> Vec<FrameDetections> {
+        let stride = dets[1].frame_index - dets[0].frame_index;
+        let still = 32 / stride + 1;
+        let rest = (0..still).map(|i| frame(i * stride, dets[0].candidates.clone()));
+        let later = dets
+            .iter()
+            .map(|f| frame(f.frame_index + still * stride, f.candidates.clone()));
+        rest.chain(later).collect()
+    }
+
     #[test]
     fn static_plate_present_in_every_frame_is_never_proposed() {
         let dets: Vec<_> = (0..60)
@@ -788,7 +836,7 @@ mod tests {
 
     #[test]
     fn proposal_carries_lift_classification_from_the_linked_track() {
-        let p = propose_seed(&to_frames(rising(0, 40, 3.0)), &cfg()).unwrap();
+        let p = propose_seed(&rested(to_frames(rising(0, 40, 3.0))), &cfg()).unwrap();
         assert_eq!(p.lift.lift, LiftType::Deadlift);
         assert!((0.0..=1.0).contains(&p.confidence));
     }
@@ -821,7 +869,7 @@ mod tests {
             .filter(|(i, _)| !(18..22).contains(i))
             .map(|(i, c)| frame(i, vec![c]))
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -967,7 +1015,7 @@ mod tests {
 
     #[test]
     fn gap_longer_than_max_gap_is_merged_when_consistent() {
-        let p = propose_seed(&rise_with_empty_gap(6), &cfg()).unwrap();
+        let p = propose_seed(&rested(rise_with_empty_gap(6)), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -994,7 +1042,7 @@ mod tests {
     fn stride_of_eight_frames_still_links_a_real_bar() {
         // 0.05 plate per frame, sampled every 8 frames.
         let dets = to_frames(rising_strided(0, 9, 8, 3.2, R));
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -1406,5 +1454,40 @@ mod tests {
         // makes the plate "too small"; nothing is proposed rather than a
         // wrong bar.
         assert!(propose_seed(&plate_and_static_ring(1.8), &cfg()).is_none());
+    }
+
+    #[test]
+    fn a_clip_is_read_the_same_at_any_frame_rate() {
+        // A rest of 2 s, then a pull of 3 plates in 2 s with the plate not
+        // found for 0.8 s of it, sampled every 4th frame.
+        let clip = |fps: f64| -> Vec<FrameDetections> {
+            (0..(4.0 * fps) as u64)
+                .step_by(4)
+                .map(|i| {
+                    let t = i as f64 / fps;
+                    let y = Y0 - 3.0 * D * ((t - 2.0) / 2.0).max(0.0);
+                    let hidden = (2.6..3.4).contains(&t);
+                    frame(
+                        i,
+                        if hidden {
+                            vec![]
+                        } else {
+                            vec![cand(300.0, y, R)]
+                        },
+                    )
+                })
+                .collect()
+        };
+        for fps in [24.0, 30.0, 60.0] {
+            let config = SeedProposalConfig::builder().frames_per_second(fps).build();
+            let p = propose_seed(&clip(fps), &config).unwrap();
+            assert_eq!(p.frame_index, 0, "at {fps} fps");
+            assert_eq!(
+                p.lift.lift,
+                LiftType::Deadlift,
+                "at {fps} fps: {}",
+                p.lift.reason
+            );
+        }
     }
 }

@@ -12,6 +12,7 @@ use tracker_core::{
 };
 
 struct Recording {
+    fps: f64,
     circles: &'static str,
     /// (frame, x, y) of the plate's middle, in straight lines in between.
     bar: &'static [(u64, f64, f64)],
@@ -42,7 +43,9 @@ impl Recording {
     fn propose(&self, first: u64) -> Option<SeedProposal> {
         propose_seed(
             &self.sampled_from(first),
-            &SeedProposalConfig::default_config(),
+            &SeedProposalConfig::builder()
+                .frames_per_second(self.fps)
+                .build(),
         )
     }
 
@@ -78,6 +81,7 @@ fn circle(text: &str) -> PlateCandidate {
 /// The bar lies on the floor for 18 s, is pulled once and put down, and lies
 /// there again until the phone is picked up.
 const ONE_PULL_AFTER_A_LONG_REST: Recording = Recording {
+    fps: 600.0 / 19.0,
     circles: include_str!("recorded_circles/deadlift_one_pull_after_a_long_rest.txt"),
     bar: &[
         (0, 348.0, 740.0),
@@ -92,6 +96,7 @@ const ONE_PULL_AFTER_A_LONG_REST: Recording = Recording {
 };
 
 const ONE_PULL: Recording = Recording {
+    fps: 30.0,
     circles: include_str!("recorded_circles/deadlift_one_pull.txt"),
     bar: &[
         (0, 440.0, 690.0),
@@ -107,6 +112,7 @@ const ONE_PULL: Recording = Recording {
 
 /// The top edge cuts the plate off while the lifter stands.
 const SQUAT_TWO_REPS: Recording = Recording {
+    fps: 600.0 / 19.0,
     circles: include_str!("recorded_circles/squat_two_reps.txt"),
     bar: &[
         (0, 180.0, 100.0),
@@ -130,6 +136,7 @@ const SQUAT_TWO_REPS: Recording = Recording {
 
 /// The plate is whole only in the lower part of each rep.
 const SQUAT_TWO_REPS_LOW_CAMERA: Recording = Recording {
+    fps: 600.0 / 17.0,
     circles: include_str!("recorded_circles/squat_two_reps_low_camera.txt"),
     bar: &[
         (0, 240.0, 10.0),
@@ -153,6 +160,7 @@ const SQUAT_TWO_REPS_LOW_CAMERA: Recording = Recording {
 
 /// The clip v1 of `groundtruth/`: the plate is whole only near the bottom.
 const V1: Recording = Recording {
+    fps: 600.0 / 19.0,
     circles: include_str!("recorded_circles/v1.txt"),
     bar: &[
         (230, 490.0, 20.0),
@@ -188,6 +196,7 @@ const V1: Recording = Recording {
 
 /// The clip v2 of `groundtruth/`, filmed as v1.
 const V2: Recording = Recording {
+    fps: 30.0,
     circles: include_str!("recorded_circles/v2.txt"),
     bar: &[
         (750, 260.0, 30.0),
@@ -221,6 +230,7 @@ const V2: Recording = Recording {
 
 /// The clip v3 of `groundtruth/`: the plate is whole all the time.
 const V3: Recording = Recording {
+    fps: 60.0,
     circles: include_str!("recorded_circles/v3.txt"),
     bar: &[
         (0, 424.0, 138.0),
@@ -238,6 +248,7 @@ const V3: Recording = Recording {
 
 /// The clip v4 of `groundtruth/`, filmed as v3.
 const V4: Recording = Recording {
+    fps: 60000.0 / 1001.0,
     circles: include_str!("recorded_circles/v4.txt"),
     bar: &[
         (0, 387.0, 160.0),
@@ -291,5 +302,6 @@ fn a_squat_is_found_on_the_bar_in_its_first_well_seen_rep() {
             .unwrap_or_else(|| panic!("{name}: nothing found"));
         assert!(recording.is_on_the_bar(&p), "{name}: {p:?}");
         assert!(p.frame_index < before, "{name}: {p:?}");
+        assert_ne!(p.lift.lift, LiftType::Deadlift, "{name}: {p:?}");
     }
 }

@@ -60,6 +60,7 @@ pub struct RepSegmentationConfig {
     min_velocity: f64,
     min_phase_duration_seconds: f64,
     min_displacement: f64,
+    plate_size: Option<f64>,
 }
 
 impl RepSegmentationConfig {
@@ -93,7 +94,19 @@ impl RepSegmentationConfig {
             min_velocity: 5.0,
             min_phase_duration_seconds: 0.15,
             min_displacement: 40.0,
+            plate_size: None,
         }
+    }
+
+    /// The same config knowing the plate's diameter, in the samples' position
+    /// units; a deadlift pull is then also judged against it.
+    pub fn with_plate_size(mut self, diameter: f64) -> Self {
+        self.plate_size = (diameter.is_finite() && diameter > 0.0).then_some(diameter);
+        self
+    }
+
+    pub fn plate_size(&self) -> Option<f64> {
+        self.plate_size
     }
 
     /// Dead-band threshold on `|vy|` below which a sample is `Idle`.
@@ -381,7 +394,7 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 ///   bar has not come down half of the way it went up, when only `Idle` lies
 ///   between (a sticking point or a pause) or when the later one takes the bar
 ///   higher by more than a tenth of the pull (a hitch). It starts at the last
-///   rest of over 2 s that follows a rise of a tenth of the pull or less.
+///   rest of over 2 s that follows a rise of a quarter of the pull or less.
 ///   The `turn` is the end of the pull, or the midpoint of the lockout pause
 ///   (`Idle`) between the pull and its lowering.
 /// - **Lowering**: everything after the pull up to the next one, which can
@@ -395,8 +408,10 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 /// - **Gate**: the pull AND the whole lowering must each travel at least
 ///   `min_displacement`, otherwise the candidate is jitter.
 /// - **False pulls**: a small hop within 1 s of a rep is the bar bouncing.
-///   Of the rest, a pull outside 0.5 to 1.5 times the median height of those
-///   that came back to the floor is not a rep; with none back, all stay.
+///   With the plate size known (`with_plate_size`), a pull under 0.8 or over
+///   3 plates is none, when another pull is within them. A pull under half of the tallest that came back to the
+///   floor is not a rep, nor is one outside 0.5 to 1.5 times the median of
+///   what is then left of those; with none back, only the plate judges.
 /// - **End of data**: a pull that reaches `min_displacement` but whose
 ///   lowering is truncated by the end of the data (or absent) is KEPT: the
 ///   lift happened. The lowering gate is not applied there; with no
