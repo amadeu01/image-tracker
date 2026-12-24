@@ -14,12 +14,12 @@
 //!    uprights): a line casts one vote per accumulator cell per radius, far
 //!    below the `2*pi*r` votes a real circle collects.
 //! 3. The score of a centre is its best radius' vote count (summed over a
-//!    3x3 centre neighbourhood) divided by the circumference,
-//!    clamped to 1: the fraction of the rim with edge support.
+//!    3x3 centre neighbourhood) divided by the circumference: the share of
+//!    the rim with edge support.
 //! 4. Peaks are taken greedily best-first with centre suppression, then each
 //!    is refined at full resolution in a small window.
-//! 5. The collar (`sleeve_end`) is a second, small-radius Hough run at full
-//!    resolution restricted to the inside of the plate.
+//! 5. The collar (`sleeve_end`) is a second, small-radius Hough run over the
+//!    edges inside the plate, refined in the same way.
 //!
 //! The radius range is a fraction of the frame's shorter side, never pixels,
 //! so the finder is resolution independent.
@@ -40,6 +40,10 @@ const EDGE_THRESHOLD: f32 = 4.0;
 const MIN_SUPPORT: f64 = 0.25;
 /// Candidates whose rim score is below this are dropped.
 const MIN_SCORE: f64 = 0.4;
+/// Largest hub, and how far its middle may be from that of the plate, as
+/// fractions of the plate's radius.
+const MAX_HUB_RADIUS: f64 = 0.55;
+const MAX_HUB_SHIFT: f64 = 0.25;
 /// Maximum number of candidates returned.
 const MAX_CANDIDATES: usize = 5;
 
@@ -369,7 +373,7 @@ fn refine_in_crop(
 /// frame) and scored; candidates below [`MIN_SCORE`] are dropped.
 ///
 /// Pass 2 (collar/hub): for each kept plate, a small-radius Hough inside the
-/// plate (radius up to 0.55 of the plate radius) on the same downsampled
+/// plate (radius up to [`MAX_HUB_RADIUS`] of the plate's) on the same downsampled
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
 pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
@@ -421,15 +425,19 @@ fn find_collar(
     plate_r: f64,
 ) -> Option<Point> {
     let rc = plate_r / s;
-    let radii = 2..=(0.55 * rc).round() as usize;
     let coarse = |full: f64| (full + 0.5) / s - 0.5;
-    let near_center = small.around(
-        coarse(center.x),
-        coarse(center.y),
-        (0.25 * rc).ceil() as i64,
-    );
+    let (cx, cy) = (coarse(center.x), coarse(center.y));
+    let near_center = small.around(cx, cy, (MAX_HUB_SHIFT * rc).ceil() as i64);
+    let radii = 2..=(MAX_HUB_RADIUS * rc).round() as usize;
+    // No hub reaches farther out; the rim of the plate would pass for one.
+    let reach = (MAX_HUB_SHIFT + MAX_HUB_RADIUS) * rc;
+    let edges: Vec<EdgePt> = edges
+        .iter()
+        .filter(|e| (e.x as f64 - cx).hypot(e.y as f64 - cy) <= reach)
+        .copied()
+        .collect();
     // Rank by absolute vote count so the hub beats the tiny axle circle.
-    let peaks = hough(edges, near_center, radii, 1, |p| p.support * p.r);
+    let peaks = hough(&edges, near_center, radii, 1, |p| p.support * p.r);
     let p = peaks.first()?;
     let rough = (full_pixel(p.cx, s), full_pixel(p.cy, s), p.r * s);
     let ((x, y, _), _) = refine_in_crop(frame, rough, s * 2.0, s * 2.0);

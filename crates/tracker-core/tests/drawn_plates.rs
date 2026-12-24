@@ -304,6 +304,21 @@ fn a_plate_behind_someone_leaning_before_it_is_measured_as_well() {
 }
 
 #[test]
+fn a_plate_without_a_hub_has_none() {
+    for w in WIDTHS {
+        for size in [0.125, 0.135, 0.145, 0.16, 0.18, 0.21, 0.25, 0.29] {
+            for step in 0..6 {
+                let shift = 0.4 * f64::from(step);
+                let (x, y, r) = scaled((0.45, 0.9, size), w);
+                let circle = (x + shift, y + 1.7 * shift, r);
+                let found = Picture::new(w).disc(circle, BLUE).plate();
+                assert_eq!(found.sleeve_end, None, "{circle:?}, {w} wide");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_plate_turned_a_little_away_and_half_hidden_is_found() {
     for w in WIDTHS {
         let (x, y, r) = scaled((0.45, 0.9, 0.22), w);
