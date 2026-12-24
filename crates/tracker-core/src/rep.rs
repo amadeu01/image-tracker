@@ -104,7 +104,7 @@ impl RepSegmentationConfig {
     /// The same config knowing the plate's diameter, in the samples' position
     /// units; a deadlift pull is then also judged against it.
     pub fn with_plate_size(mut self, diameter: f64) -> Self {
-        self.plate_size = Some(diameter);
+        self.plate_size = (diameter.is_finite() && diameter > 0.0).then_some(diameter);
         self
     }
 
@@ -283,6 +283,9 @@ pub(crate) struct Run {
 /// trailing incomplete reps (descent with no following ascent, or with an
 /// ascent still under way) are dropped.
 pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
+    if velocity.len() < 2 {
+        return Vec::new();
+    }
     down_first_reps(velocity, &label_runs(velocity, config), config)
 }
 
@@ -581,6 +584,35 @@ mod tests {
             assert_eq!(reps.len(), 1, "{reps:?}");
             let top = reps[0].end_index();
             assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
+        }
+    }
+
+    #[test]
+    fn a_plate_size_that_is_no_size_is_ignored() {
+        // It comes from a calibration, a click or the plate finder.
+        let mut vys = vec![0.0; 30];
+        vys.extend([-200.0; 30]);
+        vys.extend([200.0; 30]);
+        vys.extend([0.0; 30]);
+        let config = default_config();
+        let pulls = |config| segment_reps_for_lift(LiftType::Deadlift, &series(&vys), config);
+        assert_eq!(pulls(config).len(), 1);
+        for size in [f64::NAN, f64::INFINITY, 0.0, -200.0] {
+            let sized = config.with_plate_size(size);
+            assert_eq!(sized.plate_size(), None, "{size}");
+            assert_eq!(pulls(sized), pulls(config), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_path_of_less_than_two_samples_has_no_reps() {
+        use LiftType::*;
+        for vys in [&[][..], &[200.0], &[-200.0]] {
+            assert_eq!(segment_reps(&series(vys), default_config()), []);
+            for lift in [Squat, Bench, Deadlift, Unknown] {
+                let reps = segment_reps_for_lift(lift, &series(vys), default_config());
+                assert_eq!(reps, [], "{lift:?}");
+            }
         }
     }
 

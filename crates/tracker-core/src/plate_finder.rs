@@ -31,6 +31,8 @@ use std::ops::RangeInclusive;
 
 /// The coarse stage works on an image whose shorter side is about this.
 const TARGET_SHORT_SIDE: usize = 96;
+/// In a smaller picture there is no telling a plate.
+const MIN_SHORT_SIDE: usize = 16;
 /// Smallest and largest plate radius, as a fraction of the shorter frame side.
 const MIN_RADIUS_FRACTION: f64 = 0.12;
 const MAX_RADIUS_FRACTION: f64 = 0.30;
@@ -40,8 +42,9 @@ const EDGE_THRESHOLD: f32 = 4.0;
 const MIN_SUPPORT: f64 = 0.25;
 /// Candidates whose rim score is below this are dropped.
 const MIN_SCORE: f64 = 0.4;
-/// Largest hub, and how far its middle may be from that of the plate, as
-/// fractions of the plate's radius.
+/// Smallest and largest hub, and how far its middle may be from that of the
+/// plate, as fractions of the plate's radius.
+const MIN_HUB_RADIUS: f64 = 0.10;
 const MAX_HUB_RADIUS: f64 = 0.55;
 const MAX_HUB_SHIFT: f64 = 0.25;
 /// Maximum number of candidates returned.
@@ -203,17 +206,20 @@ fn edge_points(gray: &Gray) -> Vec<EdgePt> {
 }
 
 /// Least-squares circle refinement (Kasa fit) on edge points lying within
-/// `band` of the rough circle, with two outlier-trimming passes. With too few
-/// of them the result is no number.
-fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> (f64, f64, f64) {
+/// `band` of the rough circle, with two outlier-trimming passes.
+fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<(f64, f64, f64)> {
     let (mut cx, mut cy, mut r) = (cx, cy, r);
     let mut band = band;
+    let mut fitted = None;
     for _ in 0..3 {
         let sel: Vec<(f64, f64)> = pts
             .iter()
             .map(|e| (e.x as f64, e.y as f64))
             .filter(|&(x, y)| (((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r).abs() <= band)
             .collect();
+        if sel.len() < 12 {
+            return fitted;
+        }
         // Kasa: x^2+y^2 + D x + E y + F = 0, solved via 3x3 normal equations
         // on coordinates centred at the current estimate.
         let (mut sxx, mut sxy, mut syy, mut sx, mut sy, mut sxz, mut syz, mut sz) =
@@ -241,6 +247,9 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> (f64, f
                 + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
         };
         let d = det(&m);
+        if d.abs() < 1e-9 {
+            return fitted;
+        }
         let mut sol = [0.0; 3];
         for (k, s) in sol.iter_mut().enumerate() {
             let mut mk = m;
@@ -251,12 +260,16 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> (f64, f
         }
         let (a, b, c) = (sol[0], sol[1], sol[2]);
         let r2 = c + (a * a + b * b) / 4.0;
+        if r2 <= 0.0 {
+            return fitted;
+        }
         cx += a / 2.0;
         cy += b / 2.0;
         r = r2.sqrt();
+        fitted = Some((cx, cy, r));
         band = (band * 0.6).max(1.5);
     }
-    (cx, cy, r)
+    fitted
 }
 
 /// Gradient-directed circular Hough. `edges` vote for centres inside `centers`
@@ -356,9 +369,9 @@ fn refine_in_crop(
     let pts = edge_points(&Gray::from_frame(frame, rect, 1));
     let (ox, oy) = (rect.x0 as f64, rect.y0 as f64);
     let (lx, ly) = (cx - ox, cy - oy);
-    let fit = refine_circle(&pts, lx, ly, r, band);
-    let drift = (fit.0 - lx).hypot(fit.1 - ly);
-    let (fx, fy, fr) = if drift <= max_shift { fit } else { (lx, ly, r) };
+    let (fx, fy, fr) = refine_circle(&pts, lx, ly, r, band)
+        .filter(|(fx, fy, fr)| (fx - lx).hypot(fy - ly) <= max_shift && (fr - r).abs() <= max_shift)
+        .unwrap_or((lx, ly, r));
     ((fx + ox, fy + oy, fr), rim_score(&pts, fx, fy, fr))
 }
 
@@ -371,18 +384,21 @@ fn refine_in_crop(
 /// frame) and scored; candidates below [`MIN_SCORE`] are dropped.
 ///
 /// Pass 2 (collar/hub): for each kept plate, a small-radius Hough inside the
-/// plate (radius up to [`MAX_HUB_RADIUS`] of the plate's) on the same downsampled
+/// plate ([`MIN_HUB_RADIUS`] to [`MAX_HUB_RADIUS`]) on the same downsampled
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
 pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
     let whole = Rect::sized(frame.width() as usize, frame.height() as usize);
     let short = whole.w().min(whole.h());
+    if short < MIN_SHORT_SIDE {
+        return Vec::new();
+    }
     let scale = (short / TARGET_SHORT_SIDE).max(1);
     let small = Gray::from_frame(frame, whole, scale);
     let edges = edge_points(&small);
     let s = scale as f64;
     let radius = |fraction: f64| (fraction * short as f64 / s).round() as usize;
-    let radii = radius(MIN_RADIUS_FRACTION)..=radius(MAX_RADIUS_FRACTION);
+    let radii = radius(MIN_RADIUS_FRACTION).max(3)..=radius(MAX_RADIUS_FRACTION);
 
     let mut out = Vec::new();
     for p in hough(&edges, small.rect(), radii, MAX_CANDIDATES, |p| p.support) {
@@ -426,7 +442,11 @@ fn find_collar(
     let coarse = |full: f64| (full + 0.5) / s - 0.5;
     let (cx, cy) = (coarse(center.x), coarse(center.y));
     let near_center = small.around(cx, cy, (MAX_HUB_SHIFT * rc).ceil() as i64);
-    let radii = 2..=(MAX_HUB_RADIUS * rc).round() as usize;
+    let smallest = ((MIN_HUB_RADIUS * rc).round() as usize).max(2);
+    let largest = (MAX_HUB_RADIUS * rc).round() as usize;
+    if largest <= smallest {
+        return None;
+    }
     // No hub reaches farther out; the rim of the plate would pass for one.
     let reach = (MAX_HUB_SHIFT + MAX_HUB_RADIUS) * rc;
     let edges: Vec<EdgePt> = edges
@@ -435,7 +455,9 @@ fn find_collar(
         .copied()
         .collect();
     // Rank by absolute vote count so the hub beats the tiny axle circle.
-    let peaks = hough(&edges, near_center, radii, 1, |p| p.support * p.r);
+    let peaks = hough(&edges, near_center, smallest..=largest, 1, |p| {
+        p.support * p.r
+    });
     let p = peaks.first()?;
     let rough = (full_pixel(p.cx, s), full_pixel(p.cy, s), p.r * s);
     let ((x, y, _), _) = refine_in_crop(frame, rough, s * 2.0, s * 2.0);
@@ -755,5 +777,88 @@ mod tests {
         assert!((found[0].radius_px - 190.0).abs() <= 8.0, "{:?}", found[0]);
         let sl = found[0].sleeve_end.expect("hub");
         assert!(dist(sl, 540.0, 900.0) <= 8.0, "{:?}", sl);
+    }
+
+    #[test]
+    fn a_picture_of_a_few_pixels_has_no_plates() {
+        // A file can have any size. A spot of three pixels is round too.
+        for (w, h, r) in [(15, 200, 4.0), (200, 15, 4.0), (18, 40, 1.5)] {
+            let mut f = blank(w, h, 100);
+            fill_disc(&mut f, w as f64 / 2.0, h as f64 / 2.0, r, [250, 10, 10]);
+            assert_eq!(find_plates(&f), vec![], "{w} x {h}");
+        }
+    }
+
+    /// Edge pixels on the circle around (50, 50), at `n` places of `of`.
+    fn rim(r: f64, n: usize, of: usize) -> Vec<EdgePt> {
+        (0..n)
+            .map(|k| (k as f64 / of as f64 * 2.0 * PI).sin_cos())
+            .map(|(uy, ux)| EdgePt {
+                x: (50.0 + r * ux) as f32,
+                y: (50.0 + r * uy) as f32,
+                ux: ux as f32,
+                uy: uy as f32,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn too_few_edges_or_a_straight_line_give_no_circle() {
+        let (x, y, r) = refine_circle(&rim(20.0, 12, 12), 51.0, 49.0, 20.0, 3.0).unwrap();
+        assert!((x - 50.0).hypot(y - 50.0) + (r - 20.0).abs() < 1e-3);
+        assert_eq!(
+            refine_circle(&rim(20.0, 11, 12), 51.0, 49.0, 20.0, 3.0),
+            None
+        );
+        let line: Vec<EdgePt> = (0..30)
+            .map(|k| EdgePt {
+                x: 70.0,
+                y: 35.0 + k as f32,
+                ux: 1.0,
+                uy: 0.0,
+            })
+            .collect();
+        assert_eq!(refine_circle(&line, 50.0, 50.0, 20.0, 8.0), None);
+    }
+
+    #[test]
+    fn a_fit_far_from_the_rough_circle_is_refused() {
+        let mut f = blank(200, 200, 90);
+        fill_disc(&mut f, 100.0, 100.0, 50.0, [20, 40, 200]);
+        let fit = |rough| refine_in_crop(&f, rough, 12.0, 6.0).0;
+        let (x, y, r) = fit((103.0, 98.0, 47.0));
+        assert!((x - 100.0).hypot(y - 100.0) + (r - 50.0).abs() < 0.5);
+        // Another place, another size.
+        for rough in [
+            (108.0, 100.0, 50.0),
+            (100.0, 92.0, 50.0),
+            (100.0, 100.0, 41.0),
+        ] {
+            assert_eq!(fit(rough), rough);
+        }
+    }
+
+    #[test]
+    fn a_dot_on_a_large_plate_is_no_hub() {
+        let mut f = blank(288, 512, 115);
+        fill_disc(&mut f, 130.0, 260.0, 82.0, [20, 40, 200]);
+        fill_disc(&mut f, 144.0, 260.0, 4.0, [225, 225, 225]);
+        assert_eq!(find_plates(&f)[0].sleeve_end, None);
+    }
+
+    #[test]
+    fn a_hub_of_a_pixel_or_two_is_found_in_its_place_or_not_at_all() {
+        let mut f = blank(96, 192, 100);
+        fill_disc(&mut f, 48.0, 96.0, 12.0, [20, 40, 200]);
+        fill_disc(&mut f, 50.0, 96.0, 1.0, [240, 240, 240]);
+        let hub = find_plates(&f)[0].sleeve_end.expect("a hub");
+        assert!(dist(hub, 50.0, 96.0) < 0.5, "{hub:?}");
+        // Here the plate itself has a radius of 3.5 pixels.
+        let mut f = blank(24, 48, 100);
+        fill_disc(&mut f, 12.0, 24.0, 3.5, [20, 40, 200]);
+        fill_disc(&mut f, 12.0, 24.0, 2.0, [240, 240, 240]);
+        let found = find_plates(&f);
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|p| p.sleeve_end.is_none()), "{found:?}");
     }
 }

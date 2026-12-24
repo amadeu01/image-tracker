@@ -63,7 +63,14 @@ pub(super) struct ClipLimits {
 }
 
 impl ClipLimits {
+    /// The frame rate is what the file says; one that is no positive number is
+    /// ignored.
     pub fn at(frames_per_second: f64) -> Self {
+        let frames_per_second = if frames_per_second.is_finite() && frames_per_second > 0.0 {
+            frames_per_second
+        } else {
+            REFERENCE_FPS
+        };
         let faster = frames_per_second / REFERENCE_FPS;
         let samples = |n: f64| ((n * faster).round() as usize).max(1);
         Self {

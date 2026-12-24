@@ -100,6 +100,27 @@ fn linked(sample: usize, frame_index: u64, c: &PlateCandidate) -> Linked {
     }
 }
 
+/// The samples in the order of the clip, those of one picture joined, without
+/// circles that have no place or size and hubs that have no place.
+fn clean_samples(detections: &[FrameDetections]) -> Vec<FrameDetections> {
+    let finite = |p: &Point| p.x.is_finite() && p.y.is_finite();
+    let mut frames = detections.to_vec();
+    frames.sort_by_key(|f| f.frame_index);
+    let mut out: Vec<FrameDetections> = Vec::new();
+    for mut f in frames {
+        f.candidates
+            .retain(|c| finite(&c.center) && c.radius_px.is_finite() && c.radius_px > 0.0);
+        for c in &mut f.candidates {
+            c.sleeve_end = c.sleeve_end.filter(finite);
+        }
+        match out.last_mut() {
+            Some(last) if last.frame_index == f.frame_index => last.candidates.extend(f.candidates),
+            _ => out.push(f),
+        }
+    }
+    out
+}
+
 /// Tracks of circles followed from sample to sample, occlusions not bridged.
 fn link_samples(samples: &[FrameDetections], limits: &ClipLimits) -> Vec<Track> {
     let mut tracks: Vec<Track> = Vec::new();
@@ -320,11 +341,20 @@ fn first_rep(movements: &[Movement]) -> Option<&Movement> {
         })
 }
 
-/// Whether both movements go between the same two places, in either direction:
-/// another rep of the same bar, or another ring of the same plate, and no rival.
+/// Whether both movements go between the same two places: another rep of the
+/// same bar, or another ring of the same plate, and no rival.
 fn same_place(a: &Movement, b: &Movement) -> bool {
-    let near = |p: &Linked, q: &Linked| dist_plates(p.center, q.center, b.diameter_px) < 1.0;
-    (near(&a.from, &b.from) && near(&a.to, &b.to)) || (near(&a.from, &b.to) && near(&a.to, &b.from))
+    let ends = |m: &Movement| {
+        let (from, to) = (m.from.center, m.to.center);
+        if from.y < to.y {
+            (from, to)
+        } else {
+            (to, from)
+        }
+    };
+    let ((top_a, bottom_a), (top_b, bottom_b)) = (ends(a), ends(b));
+    dist_plates(top_a, top_b, b.diameter_px) < 1.0
+        && dist_plates(bottom_a, bottom_b, b.diameter_px) < 1.0
 }
 
 /// `track` from where its object at `moves_at` is first seen: back from there
@@ -429,9 +459,13 @@ fn start_of_set(
 /// Returns `None` when no track was seen moving far enough, so a static floor
 /// plate or rack hardware is never proposed.
 ///
-/// `samples` are in the order of the clip, which has `frames_per_second`.
-pub fn propose_seed(samples: &[FrameDetections], frames_per_second: f64) -> Option<SeedProposal> {
+/// The clip that `detections` come from has `frames_per_second`.
+pub fn propose_seed(
+    detections: &[FrameDetections],
+    frames_per_second: f64,
+) -> Option<SeedProposal> {
     let limits = &ClipLimits::at(frames_per_second);
+    let samples = &clean_samples(detections);
     let tracks = link_samples(samples, limits);
     let found = movements(&tracks, limits);
     let rep = first_rep(&found)?;
@@ -454,7 +488,7 @@ pub fn propose_seed(samples: &[FrameDetections], frames_per_second: f64) -> Opti
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
-            t_seconds: p.frame_index as f64 / frames_per_second,
+            t_seconds: p.frame_index as f64 / limits.frames_per_second,
             position: point_of(p, sleeve),
             plate_diameter_px: p.diameter_px,
         })
@@ -553,6 +587,16 @@ mod tests {
             .map(|i| frame(i, vec![cand(500.0, 800.0, R)]))
             .collect();
         assert!(propose_seed(&dets, FPS).is_none());
+    }
+
+    #[test]
+    fn proposal_frame_is_within_a_small_bound_of_the_first_stable_detection() {
+        let mut dets: Vec<_> = (0..100).map(|i| frame(i, vec![])).collect();
+        dets.extend(to_frames(rising(100, 40, 3.0)));
+        let p = propose_seed(&dets, FPS).unwrap();
+        let window = ClipLimits::at(FPS).stable_window as u64;
+        assert!(p.frame_index >= 100);
+        assert!(p.frame_index <= 100 + 2 * window, "got {}", p.frame_index);
     }
 
     #[test]
@@ -1211,6 +1255,66 @@ mod tests {
             circle[k] = None;
         }
         circle
+    }
+
+    #[test]
+    fn samples_out_of_order_or_in_two_parts_give_the_same_seed() {
+        let bar = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0)]));
+        let good = clip(&[bar, plate_at(4.0, &[0.0; 31])]);
+        let expected = propose_seed(&good, FPS);
+        assert!(expected.is_some());
+        let backwards: Vec<_> = good.iter().rev().cloned().collect();
+        assert_eq!(propose_seed(&backwards, FPS), expected);
+        let parts: Vec<_> = good
+            .iter()
+            .flat_map(|f| {
+                f.candidates
+                    .iter()
+                    .map(|c| frame(f.frame_index, vec![c.clone()]))
+            })
+            .collect();
+        assert_eq!(propose_seed(&parts, FPS), expected);
+    }
+
+    #[test]
+    fn a_circle_or_hub_that_is_nowhere_changes_nothing() {
+        let bar = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0)]));
+        let expected = propose_seed(&clip(std::slice::from_ref(&bar)), FPS);
+        assert!(expected.is_some());
+        let nowhere = [
+            (f64::NAN, Y0, R),
+            (300.0, f64::INFINITY, R),
+            (300.0, Y0, f64::NAN),
+            (300.0, Y0, f64::INFINITY),
+            (300.0, Y0, 0.0),
+            (300.0, Y0, -R),
+        ];
+        let mut circles = vec![bar.clone()];
+        circles.extend(nowhere.map(|(x, y, r)| vec![Some(cand(x, y, r)); 31]));
+        // Before the bar in each sample, and after it.
+        assert_eq!(propose_seed(&clip(&circles), FPS), expected);
+        circles.reverse();
+        assert_eq!(propose_seed(&clip(&circles), FPS), expected);
+        for (x, y) in [(f64::NAN, Y0), (300.0, f64::NEG_INFINITY)] {
+            let mut hubs = bar.clone();
+            for c in hubs.iter_mut().flatten() {
+                c.sleeve_end = Some(Point::new(x, y));
+            }
+            assert_eq!(propose_seed(&clip(&[hubs]), FPS), expected);
+        }
+    }
+
+    #[test]
+    fn a_frame_rate_that_is_none_is_ignored() {
+        // Two plates side by side, one of them hidden at times: with no
+        // limit on the speed they would be one.
+        let bar = heights(&[(10, 0.0), (20, 2.0)]);
+        let dets = clip(&[plate_at(0.0, &bar), hidden(plate_at(2.0, &[0.0; 31]), 5..9)]);
+        let expected = propose_seed(&dets, FPS);
+        assert!(expected.is_some());
+        for fps in [f64::NAN, f64::INFINITY, 0.0, -30.0] {
+            assert_eq!(propose_seed(&dets, fps), expected, "{fps} fps");
+        }
     }
 
     /// The number on the screen: 40 % for a track of four seconds, 40 % for a
