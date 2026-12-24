@@ -5,6 +5,10 @@
 //! Positions use the image convention (y grows downward), so a rising bar
 //! has decreasing y.
 //!
+//! The plate finder reports no cut-off plates, so a plate that the top edge
+//! cuts off is judged from the path the tracker follows: pass the tracked
+//! path to `classify_lift` as well as the one linked from detections.
+//!
 //! `Bench` is never returned from a bar track alone: a bench press bar path
 //! is indistinguishable from a short squat path, so such tracks are
 //! `Unknown` until bench clips exist to tune a rule on.
@@ -52,6 +56,7 @@ pub struct LiftClassifierConfig {
     deadlift_start_low_tolerance_plates: f64,
     squat_min_depth_plates: f64,
     squat_return_tolerance_plates: f64,
+    cut_off_min_depth_plates: f64,
 }
 
 impl LiftClassifierConfig {
@@ -66,6 +71,7 @@ impl LiftClassifierConfig {
             deadlift_start_low_tolerance_plates: 0.25,
             squat_min_depth_plates: 0.75,
             squat_return_tolerance_plates: 0.35,
+            cut_off_min_depth_plates: 0.75,
         }
     }
 
@@ -85,6 +91,11 @@ impl LiftClassifierConfig {
     /// How close to the start height the track must end for a squat.
     pub fn squat_return_tolerance_plates(&self) -> f64 {
         self.squat_return_tolerance_plates
+    }
+    /// Minimum way down and back up for a squat whose plate is cut off by
+    /// the top edge.
+    pub fn cut_off_min_depth_plates(&self) -> f64 {
+        self.cut_off_min_depth_plates
     }
 }
 
@@ -117,6 +128,10 @@ impl LiftClassifierConfigBuilder {
         self.inner.squat_return_tolerance_plates = v;
         self
     }
+    pub fn cut_off_min_depth_plates(mut self, v: f64) -> Self {
+        self.inner.cut_off_min_depth_plates = v;
+        self
+    }
     pub fn build(self) -> LiftClassifierConfig {
         self.inner
     }
@@ -145,6 +160,16 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
     }
     diameters.sort_by(|a, b| a.total_cmp(b));
     let plate = diameters[diameters.len() / 2];
+
+    // Before the deadlift rule: a squat first seen at the bottom looks like
+    // a deadlift.
+    if cut_off_down_and_back(track, plate, config.cut_off_min_depth_plates * plate) {
+        return LiftClassification {
+            lift: LiftType::Squat,
+            hint: None,
+            reason: "goes down and comes back with the plate cut off by the top edge".to_string(),
+        };
+    }
 
     let start_y = track[0].position.y;
     let end_y = track[track.len() - 1].position.y;
@@ -178,6 +203,25 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
         );
     }
     unknown("track matches no known lift pattern")
+}
+
+/// Whether the path goes at least `depth` down and back up with one of the
+/// two high ends so near the top edge (y = 0) that a plate of this size would
+/// reach above the picture.
+fn cut_off_down_and_back(track: &[TrackPoint], plate: f64, depth: f64) -> bool {
+    // Smallest y from each point to the end of the track.
+    let mut highest_after = vec![f64::INFINITY; track.len()];
+    let mut highest = f64::INFINITY;
+    for (i, p) in track.iter().enumerate().rev() {
+        highest = highest.min(p.position.y);
+        highest_after[i] = highest;
+    }
+    let mut highest_before = f64::INFINITY;
+    track.iter().zip(highest_after).any(|(p, after)| {
+        let y = p.position.y;
+        highest_before = highest_before.min(y);
+        y - highest_before >= depth && y - after >= depth && highest_before.min(after) < plate / 2.0
+    })
 }
 
 #[cfg(test)]
@@ -240,5 +284,27 @@ mod tests {
             .build();
         let r = classify_lift(&track(&[300.0, 320.0, 340.0, 320.0, 300.0]), &c);
         assert_eq!(r.lift, LiftType::Squat);
+    }
+
+    #[test]
+    fn a_squat_first_seen_at_the_bottom_with_the_plate_cut_off_on_top_is_a_squat() {
+        // Plate 100 px: at y = 20 it reaches 30 px above the picture.
+        let c = classify_lift(
+            &track(&[400.0, 200.0, 20.0, 220.0, 400.0, 210.0, 20.0]),
+            &cfg(),
+        );
+        assert_eq!(c.lift, LiftType::Squat, "{}", c.reason);
+    }
+
+    #[test]
+    fn one_pull_that_reaches_the_top_edge_stays_a_deadlift() {
+        let c = classify_lift(&track(&[400.0, 200.0, 20.0, 20.0, 200.0, 400.0]), &cfg());
+        assert_eq!(c.lift, LiftType::Deadlift);
+    }
+
+    #[test]
+    fn two_pulls_with_the_whole_plate_in_the_picture_stay_a_deadlift() {
+        let c = classify_lift(&track(&[500.0, 300.0, 60.0, 500.0, 60.0, 500.0]), &cfg());
+        assert_eq!(c.lift, LiftType::Deadlift);
     }
 }
