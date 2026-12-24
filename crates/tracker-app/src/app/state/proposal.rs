@@ -27,6 +27,9 @@ use tracker_core::{LiftType, SeedProposal};
 pub const NO_BAR_FOUND_MESSAGE: &str =
     "Could not find the bar automatically \u{2014} click on the bar end to seed manually";
 
+/// The same while a click sets a calibration point and no Seed.
+const NO_BAR_FOUND_CALIBRATING: &str = "Could not find the bar automatically.";
+
 impl AppState {
     /// The pending proposal, if the pre-pass found a bar and the user has not
     /// yet confirmed or rejected it.
@@ -63,14 +66,6 @@ impl AppState {
         }
     }
 
-    /// Whether the pending proposal was found on another frame than the one
-    /// on screen.
-    pub fn proposal_is_elsewhere(&self) -> bool {
-        self.proposal
-            .as_ref()
-            .is_some_and(|p| p.frame_index != self.current_frame)
-    }
-
     /// Jumps to the frame the pending proposal was found on.
     pub fn show_proposal(&mut self) {
         if let Some(frame) = self.proposal.as_ref().map(|p| p.frame_index) {
@@ -96,16 +91,29 @@ impl AppState {
         ))
     }
 
-    /// Whether the pending proposal arrived while the person was doing
-    /// something else, and they have not looked at it yet.
+    /// Whether the proposed bar is not in front of the person: it arrived
+    /// while they were doing something else and they have not looked at it,
+    /// or it is on another frame, or out of the picture as they see it.
     pub fn proposal_unseen(&self) -> bool {
-        self.proposal.is_some() && self.proposal_unseen
+        self.proposal.as_ref().is_some_and(|p| {
+            self.proposal_unseen || self.proposal_out_of_view || p.frame_index != self.current_frame
+        })
+    }
+
+    /// The window says whether the proposed bar is in the picture it shows.
+    pub(in crate::app) fn set_proposal_in_view(&mut self, in_view: bool) {
+        self.proposal_out_of_view = !in_view;
+    }
+
+    /// Something done on screen that a late answer must not undo.
+    pub(in crate::app) fn note_acted(&mut self) {
+        self.acted_since_search = true;
     }
 
     /// The first line about the pending proposal: what was found.
     pub(in crate::app) fn proposal_found_line(&self) -> Option<String> {
         let p = self.proposal.as_ref()?;
-        if self.proposal_unseen {
+        if self.proposal_unseen() {
             return Some("The app found a bar. Look at it before you confirm.".to_string());
         }
         let half_calibrated = matches!(
@@ -152,7 +160,7 @@ impl AppState {
             return Some(format!("Finding the bar\u{2026} {percent}%"));
         }
         if let Some(found) = self.proposal_found_line() {
-            if self.proposal_unseen {
+            if self.proposal_unseen() {
                 return Some(found);
             }
             let lines = [
@@ -164,7 +172,10 @@ impl AppState {
         }
         if self.seed.is_none() {
             if let Some(notice) = &self.prepass_notice {
-                return Some(notice.clone());
+                return Some(match self.mode {
+                    Mode::Calibrating { .. } => NO_BAR_FOUND_CALIBRATING.to_string(),
+                    _ => notice.clone(),
+                });
             }
         }
         None
@@ -205,7 +216,7 @@ impl AppState {
 
     /// Makes `handle` the running job. Split from `start_prepass` so tests can
     /// drive the job with a hand-built channel instead of ffmpeg.
-    pub(super) fn attach_prepass(&mut self, handle: PrepassHandle) {
+    pub(in crate::app) fn attach_prepass(&mut self, handle: PrepassHandle) {
         self.prepass_notice = None;
         self.acted_since_search = false;
         self.search_started_on = self.current_frame;
@@ -281,6 +292,7 @@ impl AppState {
                 if !self.proposal_unseen {
                     self.set_frame(p.frame_index as i64);
                 }
+                self.proposal_out_of_view = false;
                 self.proposal = Some(p);
             }
             Ok(None) => self.fall_back_to_manual("no moving plate found"),
@@ -682,7 +694,7 @@ mod tests {
     fn a_proposal_moves_the_picture_of_a_person_who_has_done_nothing() {
         let state = state_with_proposal(LiftType::Squat);
         assert_eq!(state.current_frame(), 7);
-        assert!(!state.proposal_is_elsewhere());
+        assert!(!state.proposal_unseen());
         assert!(!state.banner_text().contains("Show the bar"));
     }
 
@@ -1004,5 +1016,19 @@ mod tests {
         state.start_prepass();
         assert!(!state.is_finding_bar());
         assert_eq!(state.banner_text(), NO_BAR_FOUND_MESSAGE);
+    }
+
+    #[test]
+    fn the_search_and_a_missing_bar_leave_the_click_instructions_up() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(500)));
+        let (tx, rx) = mpsc::channel();
+        state.attach_prepass(PrepassHandle::new(rx, Arc::default()));
+        state.toggle_placing_seed();
+        assert!(state.banner_text().contains("Click the barbell"));
+        state.toggle_calibrating();
+        assert!(state.banner_text().contains("0 of 2 points"));
+        tx.send(PrepassMessage::Done(Ok(None))).unwrap();
+        assert!(state.poll_prepass());
+        assert!(state.banner_text().contains("0 of 2 points"));
     }
 }

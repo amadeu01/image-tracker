@@ -1,0 +1,11 @@
+# The bar search ends while a Seed is being placed: the picture stays where it
+# was, so a click aimed before the banner changed still lands on its spot.
+waitfor Place Seed
+waitpicture
+click Place Seed
+aim 243,120
+shot 1-searching
+waitfor The app found a bar
+fire
+waitfor seed: (243.0, 120.0)
+shot 2-seeded

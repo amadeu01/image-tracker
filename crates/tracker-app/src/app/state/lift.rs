@@ -203,8 +203,14 @@ impl AppState {
         counting_start_note(frame, self.metadata.fps_num, self.metadata.fps_den)
     }
 
+    /// Whether Track was pressed on this video. The app proposes no bar after
+    /// that.
+    pub fn a_run_has_started(&self) -> bool {
+        self.run_start.is_some()
+    }
+
     /// Remembers how the run that is starting was seeded.
-    pub(super) fn note_run_start(&mut self, seed: Seed) {
+    pub(in crate::app) fn note_run_start(&mut self, seed: Seed) {
         self.run_start = Some(RunStart {
             seed,
             answer: self.app_answer.clone(),
@@ -411,7 +417,9 @@ mod tests {
 
     #[test]
     fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
-        let mut state = state_with(LiftType::Deadlift, None);
+        let video = TempVideo::new("lift-bar-lost");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         finish_run(&mut state);
         state.results.as_mut().unwrap().quality.reseed_count = 3;
@@ -426,7 +434,9 @@ mod tests {
 
     #[test]
     fn a_chosen_lift_without_reps_names_the_lift_the_path_shows() {
-        let mut state = state_with(LiftType::Deadlift, None);
+        let video = TempVideo::new("lift-no-reps");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         state.choose_lift(LiftType::Squat);
         finish_run(&mut state);

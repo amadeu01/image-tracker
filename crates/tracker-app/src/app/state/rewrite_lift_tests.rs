@@ -149,6 +149,33 @@ fn rep_clips_of_an_earlier_lift_are_said_to_be_out_of_date() {
 }
 
 #[test]
+fn rep_clips_left_by_an_earlier_run_are_still_warned_about() {
+    let dir = TempDir::new("lift-clips-retrack");
+    let mut state = exported(dir.path());
+    state.choose_lift(LiftType::Deadlift);
+    state.start_data_rewrite();
+    finish(&mut state);
+    state.start_rep_clip_export();
+    finish(&mut state);
+    state.export_errors.clear();
+    assert!(!state.rep_clips_are_of_an_earlier_run());
+
+    // As a finished Re-track does.
+    let results = state.results.clone().expect("results");
+    state.start_export(&results);
+    finish(&mut state);
+    assert!(shows(
+        &mut state,
+        "The rep clips are from the earlier run. Export all rep clips again to update them."
+    ));
+
+    state.export_errors.clear();
+    state.start_rep_clip_export();
+    finish(&mut state);
+    assert!(!state.rep_clips_are_of_an_earlier_run());
+}
+
+#[test]
 fn both_changes_are_named() {
     let dir = TempDir::new("lift-both");
     let mut state = exported(dir.path());

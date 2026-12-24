@@ -146,6 +146,8 @@ pub struct AppState {
     rewriting_basis: rewrite::FileBasis,
     /// What the rep clips were last cut with, if any were.
     clips_basis: Option<rewrite::FileBasis>,
+    /// The rep clips on disk were cut from a run before the one on screen.
+    clips_of_earlier_run: bool,
     /// Set from the start of a rewrite until one writes every file: until
     /// then the data files may not match each other.
     data_files_unsettled: bool,
@@ -198,6 +200,8 @@ pub struct AppState {
     acted_since_search: bool,
     /// The pending proposal is on a frame the person was not taken to.
     proposal_unseen: bool,
+    /// The window's view of the video does not show the proposed bar.
+    proposal_out_of_view: bool,
     search_started_on: u64,
     proposal: Option<tracker_core::SeedProposal>,
     /// The lift the user confirmed along with a proposal; `Unknown` for a
@@ -313,6 +317,7 @@ impl AppState {
             overlay_basis: rewrite::FileBasis::NONE,
             rewriting_basis: rewrite::FileBasis::NONE,
             clips_basis: None,
+            clips_of_earlier_run: false,
             data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),
@@ -323,6 +328,7 @@ impl AppState {
             suggested_tracker: None,
             acted_since_search: false,
             proposal_unseen: false,
+            proposal_out_of_view: false,
             search_started_on: 0,
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
@@ -458,7 +464,14 @@ impl AppState {
             Phase::Review | Phase::Idle => {}
         }
         if let Some(text) = self.prepass_banner_text() {
-            if self.proposal_unseen() && self.mode != Mode::ViewOnly {
+            // What a click does stays said while the search runs, under a
+            // bar not yet looked at, and over a calibration under way.
+            let keep = match self.mode {
+                Mode::ViewOnly => false,
+                Mode::PlacingSeed => self.is_finding_bar() || self.proposal_unseen(),
+                Mode::Calibrating { .. } => self.proposal().is_none() || self.proposal_unseen(),
+            };
+            if keep {
                 return format!("{text}\n{}", self.mode_banner_text());
             }
             return text;

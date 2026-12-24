@@ -174,6 +174,14 @@ pub(super) fn state_in_review() -> AppState {
     state
 }
 
+/// Results on screen after an export that failed with `error`.
+pub(in crate::app) fn state_with_failed_export(error: &str) -> AppState {
+    let mut state = state_in_review();
+    state.note_run_start(state.seed.expect("seeded"));
+    state.export_errors.push(error.to_string());
+    state
+}
+
 /// A `TrackingHandle` for gating/reset tests: `TrackingHandle`'s fields
 /// are private outside `tracking.rs`, so the only way to get one here is
 /// `spawn_tracking` itself. The job points at a nonexistent path — the

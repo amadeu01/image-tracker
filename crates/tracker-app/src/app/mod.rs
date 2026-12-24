@@ -10,6 +10,8 @@ mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
 mod icons;
+#[cfg(test)]
+mod late_proposal_tests;
 mod lift_control;
 mod live_panel;
 mod palette;
@@ -96,6 +98,8 @@ pub struct TrackerApp {
     pub filmstrip_override: Option<bool>,
     /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
     pub viewport: viewport::VideoViewport,
+    /// The part of the window the video was last drawn in.
+    canvas: Option<egui::Rect>,
     /// Set when `Space+drag` panned the video so releasing `Space` does not
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
@@ -144,6 +148,7 @@ impl TrackerApp {
             theme_override: theme::load_override(),
             filmstrip_override: None,
             viewport: viewport::VideoViewport::default(),
+            canvas: None,
             space_pan_used: false,
             pending_file_dialog: None,
             probe: None,
@@ -609,15 +614,52 @@ impl eframe::App for TrackerApp {
         self.maybe_persist_window_size(ctx);
 
         let probing = self.probing_label();
+        self.draw(ctx, probing.as_deref());
+    }
+}
+
+impl TrackerApp {
+    /// Draws every panel of the window.
+    fn draw(&mut self, ctx: &egui::Context, probing: Option<&str>) {
         toolbar::show(ctx, self);
-        if banner::show(ctx, self.state.as_mut()) == Some(banner::BannerAction::ConfirmProposal) {
-            self.confirm_proposal();
+        self.note_whether_the_bar_is_in_view();
+        match banner::show(ctx, self.state.as_mut()) {
+            Some(banner::BannerAction::ConfirmProposal) => self.confirm_proposal(),
+            Some(banner::BannerAction::ShowBar) => {
+                self.viewport.reset();
+                if let Some(state) = &mut self.state {
+                    state.show_proposal();
+                }
+            }
+            None => {}
         }
-        bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing.as_deref());
+        bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing);
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
         thumbnail_panel::show(ctx, self);
         side_panel::show(ctx, self.state.as_mut());
         video_panel::show(self, ctx);
+    }
+
+    /// Whether the proposed bar is in the picture as last drawn: its frame
+    /// decoded, and its ring not zoomed or panned away.
+    fn note_whether_the_bar_is_in_view(&mut self) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let (Some(canvas), Some(texture), Some(p)) = (self.canvas, &self.texture, state.proposal())
+        else {
+            return;
+        };
+        let size = texture.size_vec2();
+        let in_view = self.texture_frame == Some(p.frame_index)
+            && proposal_marker::ring_in_view(
+                canvas,
+                self.viewport.image_rect(canvas, size),
+                size,
+                p.position,
+                p.plate_diameter_px / 2.0,
+            );
+        state.set_proposal_in_view(in_view);
     }
 }
 
