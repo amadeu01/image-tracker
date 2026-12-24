@@ -468,12 +468,12 @@ fn start_of_set(
     config: &SeedProposalConfig,
 ) -> Linked {
     let mut way = followed_back(samples, &rep.from, config);
-    let stable = first_stable(&way, config).unwrap_or(0).min(way.len() - 1);
-    way.drain(..stable);
+    let before = way.len() - 1;
+    // Whether the plate is found steadily shows only with what comes after.
+    way.extend(track.iter().filter(|p| p.sample > rep.from.sample));
+    way.drain(..first_stable(&way, config).unwrap_or(0).min(before));
     if way[0].sample > track[0].sample {
         way = track.to_vec();
-    } else {
-        way.extend(track.iter().filter(|p| p.sample > rep.from.sample));
     }
     way.truncate(way.partition_point(|p| p.sample <= rep.to.sample));
     let ways = [way];
@@ -1489,6 +1489,24 @@ mod tests {
             let p = propose_seed(&clip(&[circle]), &cfg()).unwrap();
             assert!((p.position.x - 300.0 - dx).abs() < 1e-9, "{p:?}");
         }
+    }
+
+    #[test]
+    fn the_seed_waits_until_the_plate_is_found_steadily() {
+        // Every second sample at first, and all of them from the 20th on.
+        let circle = plate_at(0.0, &heights(&[(40, 0.0), (20, 2.0)]));
+        let circle = hidden(circle, (1..20).step_by(2));
+        let p = propose_seed(&clip(&[circle]), &cfg()).unwrap();
+        assert_eq!(p.frame_index, 16 * 4, "four of six samples from there");
+    }
+
+    #[test]
+    fn a_circle_found_once_before_the_bar_is_no_place_to_start() {
+        // One false circle, a second before the bar comes into the picture.
+        let bar = plate_at(0.0, &heights(&[(13, 0.0), (20, 2.0)]));
+        let once = hidden(plate_at(0.6, &heights(&[(2, 0.0)])), [0, 1]);
+        let p = propose_seed(&clip(&[hidden(bar, 0..10), once]), &cfg()).unwrap();
+        assert_eq!((p.frame_index, p.position.x), (10 * 4, 300.0));
     }
 
     /// A bar carried in from the side, moved as in `before`, and squatted.
