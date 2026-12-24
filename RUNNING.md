@@ -87,7 +87,7 @@ Flags:
 | `--update-threshold F` | no | Score above which the tracker refreshes its adaptive template (default `0.7`). |
 | `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto against drift, default `0.3`). |
 | `--coast-limit N` | no | Consecutive misses tolerated before pausing (`NeedsReseed`, default `5`). |
-| `--reacquire-min-score F` | no | Stricter mid-gap match score required to close an open gap and reacquire (default `0.5`). |
+| `--reacquire-min-score F` | no | Stricter mid-gap match score required to close an open gap and reacquire (default `0.5`). Template tracker only (this flag and its GUI slider): Color and Circle scores are on a different scale. |
 | `--cal x1,y1,x2,y2` | no | Two calibration pixel points (e.g. both edges of a plate). |
 | `--cal-length-m M` | no | Real-world distance between the two `--cal` points, in meters. Both `--cal` and `--cal-length-m` are needed together — if only one is given, calibration is skipped (px units used) rather than the run failing. |
 

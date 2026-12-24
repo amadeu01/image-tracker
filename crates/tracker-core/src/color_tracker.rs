@@ -7,6 +7,7 @@ use crate::color::ColorModel;
 use crate::geometry::{Frame, Point};
 use crate::motion::{distance, gate_radius, Track};
 use crate::preprocessor::PreprocessorChain;
+use crate::suggest::TrackerSuggestionConfig;
 use crate::tracker::{StepOutcome, Tracker};
 
 /// Configuration for a `ColorTracker`, built via `ColorTrackerConfig::builder()`.
@@ -261,6 +262,27 @@ impl ColorTracker {
         let center = Point::new(model_radius as f64, model_radius as f64);
         let model = ColorModel::learn(&filtered_frame, center, model_radius, model_config)?;
         Ok(Self::new(model, config))
+    }
+
+    /// The Color tracker for a Seed: learns the model from the same small
+    /// patch `suggest_tracker` judged, filtered through `config`'s chain.
+    ///
+    /// The one way a Seed becomes a Color tracker. The Template tracker's
+    /// patch radius does not apply: a patch that size around a small Marker
+    /// is mostly background, and the model would follow that instead.
+    pub fn at_seed(
+        frame: &Frame,
+        seed: Point,
+        config: ColorTrackerConfig,
+    ) -> Result<Self, crate::color::ColorModelError> {
+        let judged = TrackerSuggestionConfig::default();
+        Self::learn_and_new(
+            frame,
+            seed,
+            judged.patch_radius(),
+            judged.color_config(),
+            config,
+        )
     }
 
     /// Scans the search window centered on `last_pos` in `frame`, collecting

@@ -46,6 +46,7 @@
 use crate::geometry::{Frame, Point};
 use crate::motion::{distance, gate_radius, Track};
 use crate::tracker::{StepOutcome, Tracker};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// Configuration for a `CircleTracker`, built via `CircleTrackerConfig::builder()`.
@@ -288,8 +289,16 @@ fn fit_circle(frame: &Frame, cx: i64, cy: i64, config: &CircleTrackerConfig) -> 
         return None;
     }
 
-    let best = accumulator.into_iter().max_by_key(|&(_, votes)| votes)?;
-    let ((bx, by, br), votes) = best;
+    // Ties are common (a rim wider than the window votes for many bins
+    // equally) and `HashMap` order changes from run to run, so the order
+    // here is total: most votes, then nearest the window centre, then
+    // smallest radius, x, y.
+    let ((bx, by, br), votes) = accumulator
+        .into_iter()
+        .max_by_key(|&((x, y, rad), votes)| {
+            let offset_sq = (x - cx).pow(2) + (y - cy).pow(2);
+            (votes, Reverse((offset_sq, rad, x, y)))
+        })?;
     let support = votes as f64 / (2.0 * edge_count as f64);
 
     Some(CircleFit {
@@ -443,6 +452,29 @@ mod tests {
         assert_eq!(config.min_radius(), 40);
         assert_eq!(config.max_radius(), 90);
         assert_eq!(config.max_velocity(), 3000.0);
+    }
+
+    /// A rim wider than the search window leaves several `(cx, cy, r)` bins
+    /// with the same vote count, so only the tie-break picks the answer.
+    #[test]
+    fn tied_accumulator_bins_resolve_to_the_bin_nearest_the_window_centre() {
+        let seed = Point::new(200.0, 200.0);
+        // Default config, radii narrowed to keep the debug-build run short.
+        let config = CircleTrackerConfig::builder()
+            .min_radius(56)
+            .max_radius(72)
+            .build();
+        for radius in [60, 68] {
+            let frame = frame_with_ring(400, 400, 200, 200, radius, 3, None);
+            for run in 0..12 {
+                let mut tracker = CircleTracker::new(&frame, seed, config).unwrap();
+                let outcome = tracker.step(&frame, &Track::new(seed), 1.0 / 30.0);
+                assert!(
+                    matches!(outcome, StepOutcome::Found { position, .. } if position == seed),
+                    "radius {radius}, run {run}: {outcome:?}"
+                );
+            }
+        }
     }
 
     #[test]

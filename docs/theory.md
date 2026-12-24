@@ -499,11 +499,14 @@ patch around the seed, converts every pixel to HSV
 (`rgb_to_hsv`, standard formula: hue via the max-channel case split,
 saturation as `(max−min)/max`, value as `max`), and learns:
 
-- **hue** — the circular mean of sampled hues (`median_angle_deg`: sum unit
-  vectors, take the angle of the resultant). A plain numeric median would
-  be pulled toward 180° for a hue cluster straddling the 0°/360° wrap
-  (reds); the circular mean handles this correctly (tested:
-  `learn_handles_hue_wraparound_near_red`).
+- **hue** — the saturation-weighted circular mean of sampled hues
+  (`weighted_mean_angle_deg`: sum one vector per pixel, as long as the
+  pixel's saturation, take the angle of the resultant). A plain numeric
+  median would be pulled toward 180° for a hue cluster straddling the
+  0°/360° wrap (reds); the circular mean handles this correctly (tested:
+  `learn_handles_hue_wraparound_near_red`). The weighting matters because a
+  grey pixel has no hue but reports 0°: unweighted, the grey around a marker
+  votes for red (tested: `learn_ignores_grey_pixels_when_taking_the_hue`).
 - **saturation** and **value** — plain numeric medians (no wraparound
   issue: both are linear `[0, 1]` ranges).
 
@@ -878,9 +881,14 @@ them.
 *Learn* (`ColorModel::learn`, `color.rs`): sample every pixel of the
 `(2r+1)²` seed patch, convert to HSV (`rgb_to_hsv`, the standard
 max-channel case split — see §4), and keep three summary values: the
-**circular mean** of hue (unit vectors summed, angle of the resultant —
-wraparound-safe for reds, §4) and the plain **medians** of saturation and
-value.
+**circular mean** of hue (vectors summed, each as long as its pixel's
+saturation, angle of the resultant — wraparound-safe for reds and deaf to
+grey pixels, §4) and the plain **medians** of saturation and value.
+`r` is the radius `suggest_tracker` judged the seed with (5), not the
+Template tracker's `patch_radius`: a patch that wide around a small Marker is
+mostly background. `ColorTracker::at_seed` is the one constructor both the
+tracking run and `compare` use, and it filters the seed patch through the same
+Preprocessor chain as every search window.
 
 *Match + track* (`ColorModel::matches` + `ColorTracker::step`,
 `color_tracker.rs`): a pixel matches iff it passes three independent band
@@ -919,9 +927,9 @@ background collapses the hue band's selectivity — §4's
 
 **Rust walkthrough.** `ColorModel` is a `Copy` struct of six `f64`s
 (learned h/s/v + three tolerances). `matches` is three early-return band
-checks; `median_angle_deg` is a fold over `(sin, cos)` accumulators.
+checks; `weighted_mean_angle_deg` is a fold over `(sin, cos)` accumulators.
 
-<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:148</summary>
+<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:152</summary>
 
 ```rust
     pub fn matches(&self, rgb: [u8; 3]) -> bool {
@@ -942,16 +950,13 @@ checks; `median_angle_deg` is a fold over `(sin, cos)` accumulators.
 
 </details>
 
-<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:206</summary>
+<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:210</summary>
 
 ```rust
-fn median_angle_deg(hues: &[f64]) -> f64 {
-    if hues.is_empty() {
-        return 0.0;
-    }
-    let (sum_sin, sum_cos) = hues.iter().fold((0.0, 0.0), |(s, c), h| {
+fn weighted_mean_angle_deg(hues: &[f64], weights: &[f64]) -> f64 {
+    let (sum_sin, sum_cos) = hues.iter().zip(weights).fold((0.0, 0.0), |(s, c), (h, w)| {
         let rad = h.to_radians();
-        (s + rad.sin(), c + rad.cos())
+        (s + w * rad.sin(), c + w * rad.cos())
     });
     let mean = sum_sin.atan2(sum_cos).to_degrees();
     mean.rem_euclid(360.0)
@@ -960,7 +965,7 @@ fn median_angle_deg(hues: &[f64]) -> f64 {
 
 </details>
 
-<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:271</summary>
+<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:314</summary>
 
 ```rust
         let mut count: u64 = 0;
@@ -997,7 +1002,7 @@ Note the search window is filtered per RGB channel plane through the same
 module-doc quote for why that's the same computation as the template path.
 
 **Worked example (circular hue mean).** Seed patch hues sampled as
-`{350°, 10°}` — a red cluster straddling the 0°/360° wrap. A naive numeric
+`{350°, 10°}`, both fully saturated (weight 1) — a red cluster straddling the 0°/360° wrap. A naive numeric
 median/mean gives `180°` (cyan — completely wrong). The circular mean:
 `sin 350° + sin 10° = −0.1736 + 0.1736 = 0`;
 `cos 350° + cos 10° = 0.9848 + 0.9848 = 1.9697`;
@@ -1115,9 +1120,9 @@ them up from darkest to brightest, and keep the one in the middle — so one
 crazy bright speck gets outvoted by its normal neighbors.
 
 **Engineer.** A nonlinear order-statistic filter: each output pixel is the
-median of the `k × k` input neighborhood around it (`k` odd; an even `k`
-degrades to `k−1` since only the integer radius `k/2` is used),
-clamp-to-edge at borders:
+median of the `k × k` input neighborhood around it (`k` odd; only the integer
+radius `⌊k/2⌋` is used, so an even `k` acts as `k+1`), clamp-to-edge at
+borders:
 
 ```
 out(x, y) = median{ in(x+dx, y+dy) : |dx|, |dy| ≤ ⌊k/2⌋ }

@@ -6,9 +6,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use tracker_core::{
-    BarPath, CircleTracker, ColorModel, ColorModelConfig, ColorTracker, Frame, FrameSource, Point,
-    SessionState, Source as SampleSource, TemplateTracker, Timebase, TrackerKind,
-    TrackerSuggestionConfig, TrackingSession, TrackingSessionConfig,
+    BarPath, CircleTracker, ColorTracker, Frame, FrameSource, Point, SessionState,
+    Source as SampleSource, TemplateTracker, Timebase, TrackerKind, TrackerSuggestionConfig,
+    TrackingSession, TrackingSessionConfig,
 };
 
 use crate::ffmpeg_source::FfmpegFrameSource;
@@ -171,13 +171,8 @@ fn run_tracking_worker(
             }
         }
         TrackerKind::Color => {
-            match ColorModel::learn(
-                &seed_frame,
-                seed_position,
-                tracker_config.patch_radius(),
-                ColorModelConfig::default(),
-            ) {
-                Ok(model) => AnyTracker::Color(ColorTracker::new(model, color_tracker_config)),
+            match ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config) {
+                Ok(t) => AnyTracker::Color(t),
                 Err(e) => {
                     tracing::error!(error = ?e, "seed patch out of bounds for color model");
                     let _ = tx.send(TrackingMessage::Error(format!(
@@ -221,6 +216,15 @@ fn finish_tracking_run(
     reseed_rx: &Receiver<ReseedCommand>,
     control_rx: &Receiver<ControlCommand>,
 ) {
+    // The mid-gap score floor is a ZNCC threshold. Color scores the share of
+    // its window that matched and Circle its edge support, both far lower, so
+    // under that floor they could never close a gap.
+    let session_config = match tracker {
+        AnyTracker::Template(_) => session_config,
+        AnyTracker::Color(_) | AnyTracker::Circle(_) => {
+            session_config.without_reacquire_min_score()
+        }
+    };
     // Session frame indices are relative to the seed (0 == the seed
     // frame); `seed_frame_index` is added back in when reporting progress
     // and when building the final `BarPath`'s `start_frame`.

@@ -11,7 +11,7 @@
 //! readability; it carries no domain meaning and a caller could ignore it
 //! and just use `hue_degrees`.
 
-use crate::color::rgb_to_hsv;
+use crate::color::{rgb_to_hsv, ColorModelConfig};
 use crate::geometry::Frame;
 
 /// Configuration for `hue_histogram`.
@@ -62,9 +62,16 @@ pub struct HueHistogram {
 }
 
 impl HueHistogram {
-    /// Fractional mass (in `[0, 1]`) in the bucket covering `hue_degrees`.
-    pub fn mass_at(&self, hue_degrees: f64) -> f64 {
-        self.buckets[bucket_index(hue_degrees, self.buckets.len())]
+    /// Fractional mass of every bucket that overlaps
+    /// `hue_degrees ± half_width_deg`, wrapping around 0/360.
+    fn mass_within(&self, hue_degrees: f64, half_width_deg: f64) -> f64 {
+        let index = |hue: f64| (hue / self.bucket_width_deg).floor() as i64;
+        let first = index(hue_degrees - half_width_deg);
+        let last = index(hue_degrees + half_width_deg);
+        let count = self.buckets.len() as i64;
+        (first..=last.min(first + count - 1))
+            .map(|i| self.buckets[i.rem_euclid(count) as usize])
+            .sum()
     }
 
     pub fn buckets(&self) -> &[f64] {
@@ -141,10 +148,10 @@ pub struct HueRecommendation {
     /// small fixed set of human color names. Not a domain concept — see
     /// module docs.
     pub name: &'static str,
-    /// Fraction (in `[0, 1]`) of scene pixels whose hue is close to this
-    /// recommendation's bucket -- i.e. how much this hue is already
-    /// "used up" by the scene. Recommendations are chosen to minimize
-    /// this.
+    /// Fraction (in `[0, 1]`) of scene pixels in any histogram bucket that
+    /// overlaps this hue ± the `ColorModel` hue tolerance -- i.e. how much
+    /// of the scene a marker of this hue could be confused with.
+    /// Recommendations are chosen to minimize this.
     pub scene_presence: f64,
 }
 
@@ -204,12 +211,13 @@ pub fn recommend_marker_hues(hist: &HueHistogram, top_n: usize) -> Vec<HueRecomm
         return Vec::new();
     }
 
-    // Candidate hue -> scene presence (mass of the histogram bucket it
-    // falls in). Lower presence is better.
+    // Candidate hue -> scene presence: the mass a `ColorModel` of that hue
+    // would accept. Lower presence is better.
+    let tolerance = ColorModelConfig::default_tolerance().hue_tolerance();
     let mut candidates: Vec<(f64, f64)> = (0..CANDIDATE_COUNT)
         .map(|i| {
             let hue = i as f64 * (360.0 / CANDIDATE_COUNT as f64);
-            (hue, hist.mass_at(hue))
+            (hue, hist.mass_within(hue, tolerance))
         })
         .collect();
     // Sort by ascending scene presence (best candidates first); stable
@@ -391,6 +399,23 @@ mod tests {
                 "should not recommend a hue close to the scene's dominant green, got {}",
                 r.hue_degrees
             );
+        }
+    }
+
+    #[test]
+    fn red_scene_recommends_nothing_the_colour_model_would_confuse_with_red() {
+        let tolerance = ColorModelConfig::default_tolerance().hue_tolerance();
+        // One red just above the 0/360 wrap and one just below it.
+        for scene_hue in [0.0, 355.0] {
+            let frame = uniform_frame(20, 20, hsv_to_rgb_approx(scene_hue));
+            let hist = hue_histogram(&[&frame], HueHistogramConfig::default());
+            for r in recommend_marker_hues(&hist, 3) {
+                assert!(
+                    hue_dist(r.hue_degrees, scene_hue) > tolerance,
+                    "scene hue {scene_hue}: recommended {}",
+                    r.hue_degrees
+                );
+            }
         }
     }
 
