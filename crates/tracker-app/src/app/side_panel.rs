@@ -413,12 +413,17 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 /// failed (10.9's GUI seam) — a warning in place of the table rather than a
 /// silent empty one.
 fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
+    if state.results().is_none() {
+        return;
+    }
+    section_label(ui, "Results");
+    // At the top, where a change of lift or calibration is seen at once.
+    super::stale_files::show(ui, state);
     let Some(results) = state.results() else {
         return;
     };
     let velocity_ok = results.velocity.is_ok();
     let mut start_calibrating = false;
-    section_label(ui, "Results");
 
     match &results.velocity {
         Err(e) => {
@@ -611,7 +616,6 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
             .wrap(),
         );
     }
-    super::stale_files::show(ui, state);
     for path in state.exported_files() {
         let name = path
             .file_name()
