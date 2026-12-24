@@ -98,7 +98,8 @@ impl FfmpegClip {
 }
 
 /// Runs ffmpeg and hands its frames over until the span ends or the receiver
-/// is gone.
+/// is gone. An error if ffmpeg failed, or complained and gave fewer frames
+/// than asked for: without a complaint the video is just shorter.
 fn decode(
     video: &ClipVideo,
     first: u64,
@@ -106,6 +107,7 @@ fn decode(
     slot: &Mutex<Slot>,
     send: &SyncSender<Result<Frame, String>>,
 ) -> Result<(), String> {
+    let count = last.saturating_sub(first) + 1;
     let (stdout, mut log) = {
         // Held while spawning, so that a drop cannot miss the child.
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -118,7 +120,7 @@ fn decode(
                 video.fps_num,
                 video.fps_den,
                 first,
-                last.saturating_sub(first) + 1,
+                count,
             ))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -130,28 +132,50 @@ fn decode(
         slot.child = Some(child);
         (stdout, log)
     };
-    let failure = forward(stdout, video.width, video.height, send);
-    let log = timeline::without_file_arg(log.join().trim(), &video.path);
-    match failure {
-        Err(e) if log.is_empty() => Err(e),
-        _ if !log.is_empty() => Err(log),
-        other => other,
+    let forwarded = forward(stdout, video.width, video.height, send);
+    if matches!(forwarded, Ok(None)) {
+        // Nobody is listening: the drop kills ffmpeg.
+        return Ok(());
     }
+    // Its output has ended, so it is exiting. Waited for outside the lock.
+    let child = slot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .child
+        .take();
+    let status = child.and_then(|mut child| child.wait().ok());
+    let log = timeline::without_file_arg(log.join().trim(), &video.path);
+    let why = match forwarded {
+        Err(e) => e,
+        Ok(_) if status.is_some_and(|s| !s.success()) => "ffmpeg failed".to_string(),
+        Ok(sent) if sent.is_some_and(|n| n < count) && !log.is_empty() => String::new(),
+        Ok(_) => {
+            if !log.is_empty() {
+                tracing::warn!(log = %log, "ffmpeg complained while playing a clip");
+            }
+            return Ok(());
+        }
+    };
+    Err(if log.is_empty() { why } else { log })
 }
 
+/// Sends every frame on: how many once the output ends, `None` if the
+/// receiver went first.
 fn forward(
     stdout: impl Read,
     width: u32,
     height: u32,
     send: &SyncSender<Result<Frame, String>>,
-) -> Result<(), String> {
+) -> Result<Option<u64>, String> {
     let mut source = FfmpegFrameSource::from_reader(stdout, width, height);
+    let mut sent = 0;
     while let Some(frame) = source.next_frame().map_err(|e| e.to_string())? {
         if send.send(Ok(frame)).is_err() {
-            break;
+            return Ok(None);
         }
+        sent += 1;
     }
-    Ok(())
+    Ok(Some(sent))
 }
 
 impl FrameStream for FfmpegClip {
@@ -293,18 +317,11 @@ impl<S: FrameStream> Player<S> {
                     }
                 }
                 Next::Pending => break,
-                Next::End(error) => {
+                Next::End(Some(why)) => return Tick::failed(why),
+                Next::End(None) => {
                     self.current.ended = true;
-                    if let Some(why) = &error {
-                        tracing::warn!(error = %why, "rep clip decode ended early");
-                    }
                     if self.current.next_index == self.first {
-                        let why = error.unwrap_or_else(|| "no frame was decoded".to_string());
-                        return Tick {
-                            frame: None,
-                            wait: PENDING_WAIT,
-                            error: Some(why),
-                        };
+                        return Tick::failed("no frame was decoded".to_string());
                     }
                     // The video is shorter than the span: loop over what
                     // there is.
@@ -348,6 +365,16 @@ impl<S: FrameStream> Player<S> {
         let target = due.saturating_add(self.seek_cost).min(self.last);
         if target > self.current.next_index {
             self.current = Running::new((self.open)(target, self.last), target);
+        }
+    }
+}
+
+impl<F> Tick<F> {
+    fn failed(why: String) -> Self {
+        Self {
+            frame: None,
+            wait: PENDING_WAIT,
+            error: Some(why),
         }
     }
 }

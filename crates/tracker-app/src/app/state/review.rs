@@ -260,6 +260,22 @@ impl AppState {
         self.rep_clip
     }
 
+    /// Stops the rep clip and keeps the reason on screen until a clip is
+    /// played again.
+    pub fn note_playback_failed(&mut self, why: &str) {
+        // ffmpeg's log can run to many lines; the log file has all of it.
+        let first = why.lines().next().unwrap_or_default();
+        let short: String = first.chars().take(120).collect();
+        self.rep_clip = None;
+        self.note_error(format!("could not play the rep clip: {short}"));
+        self.playback_error = Some(short);
+    }
+
+    /// Why the last rep clip could not be played.
+    pub fn playback_error(&self) -> Option<&str> {
+        self.playback_error.as_deref()
+    }
+
     /// Whether the overlay draws the whole-set path.
     pub fn show_path(&self) -> bool {
         self.show_path
@@ -307,6 +323,7 @@ impl AppState {
         };
         self.selected_rep = Some(index);
         self.rep_clip = Some(index);
+        self.playback_error = None;
         self.set_frame(bounds.0 as i64);
     }
 

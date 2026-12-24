@@ -14,6 +14,8 @@ struct World {
     per_frame: Duration,
     /// Frames the video holds.
     length: u64,
+    /// The index at which every stream breaks off with an error.
+    breaks_at: Option<u64>,
     open: Rc<Cell<usize>>,
     opened: Rc<RefCell<Vec<(u64, u64)>>>,
 }
@@ -37,6 +39,9 @@ impl FrameStream for FakeStream {
         if self.world.now.get() < self.ready {
             return Next::Pending;
         }
+        if self.world.breaks_at == Some(index) {
+            return Next::End(Some("broken".to_string()));
+        }
         self.ready += self.world.per_frame;
         self.given += 1;
         Next::Frame(index)
@@ -57,6 +62,7 @@ impl World {
             seek: Duration::from_millis(80),
             per_frame: Duration::from_millis(per_frame_ms),
             length: 10_000,
+            breaks_at: None,
             open: Rc::default(),
             opened: Rc::default(),
         }
@@ -197,6 +203,21 @@ fn a_video_shorter_than_the_clip_loops_over_what_it_has() {
     assert_eq!(player.bounds(), (50, 79));
     assert!(shown.iter().filter(|s| s.1 == 79).count() >= 2);
     assert!(shown.iter().all(|s| (50..=79).contains(&s.1)));
+}
+
+#[test]
+fn a_clip_that_breaks_off_is_an_error_not_a_shorter_loop() {
+    let mut world = World::new(2);
+    world.breaks_at = Some(70);
+    let mut player = world.player(50, 199);
+
+    let mut error = None;
+    while error.is_none() && world.now.get() < Duration::from_secs(5) {
+        error = player.poll(world.start + world.now.get()).error;
+        world.now.set(world.now.get() + TICK);
+    }
+    assert_eq!(error.as_deref(), Some("broken"));
+    assert_eq!(player.bounds(), (50, 199));
 }
 
 #[test]

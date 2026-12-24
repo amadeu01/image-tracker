@@ -50,8 +50,7 @@ impl TrackerApp {
         let tick = playback.player.poll(Instant::now());
         if let Some(why) = tick.error {
             tracing::error!(error = %why, "failed to play rep clip");
-            state.set_status(format!("failed to play the rep clip: {why}"));
-            state.scrub_frame(state.current_frame as i64);
+            state.note_playback_failed(&why);
             self.playback = None;
             return;
         }

@@ -89,6 +89,63 @@ fn the_frame_number_and_the_picture_agree_past_the_probed_frame_count() {
     assert!(furthest > first + 40, "only reached {furthest}");
 }
 
+/// What the banner says once the clip has stopped, a while after, when the
+/// still picture has had time to arrive.
+fn banner_after_a_failure(app: &mut TrackerApp, ctx: &egui::Context) -> String {
+    let waiting = Instant::now();
+    while app.state.as_ref().expect("state").rep_clip().is_some() {
+        turn(app, ctx);
+        assert!(waiting.elapsed() < Duration::from_secs(60), "never failed");
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    play(app, ctx, 1.0, |_| {});
+    app.state.as_ref().expect("state").banner_text()
+}
+
+#[test]
+fn a_clip_of_a_video_cut_short_says_that_playback_failed() {
+    let dir = TempDir::new("play-broken");
+    let (mut app, _, _) = app_with_a_rep(dir.path());
+    let ctx = egui::Context::default();
+    // Half the file, index first, so ffmpeg reads it until the data runs out.
+    let video = dir.path().join("lift.mp4");
+    let whole = dir.path().join("whole.mp4");
+    std::fs::rename(&video, &whole).expect("rename");
+    ffmpeg(
+        &[
+            "-i",
+            whole.to_str().expect("path"),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ],
+        &video,
+    );
+    let bytes = std::fs::read(&video).expect("read");
+    std::fs::write(&video, &bytes[..bytes.len() / 2]).expect("cut");
+    app.state.as_mut().expect("state").toggle_rep_clip(0);
+
+    let banner = banner_after_a_failure(&mut app, &ctx);
+    assert!(banner.contains("Could not play the rep clip"), "{banner}");
+
+    app.state.as_mut().expect("state").toggle_rep_clip(0);
+    let banner = app.state.as_ref().expect("state").banner_text();
+    assert!(!banner.contains("Could not play"), "{banner}");
+}
+
+#[test]
+fn a_clip_of_a_video_that_is_gone_says_that_playback_failed() {
+    let dir = TempDir::new("play-gone");
+    let (mut app, _, _) = app_with_a_rep(dir.path());
+    let ctx = egui::Context::default();
+    std::fs::remove_file(dir.path().join("lift.mp4")).expect("remove");
+    app.state.as_mut().expect("state").toggle_rep_clip(0);
+
+    let banner = banner_after_a_failure(&mut app, &ctx);
+    assert!(banner.contains("Could not play the rep clip"), "{banner}");
+}
+
 #[test]
 fn a_rep_clip_plays_at_the_videos_own_speed() {
     let dir = TempDir::new("play-speed");
