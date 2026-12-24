@@ -147,9 +147,8 @@ pub struct AppState {
     /// Set from the start of a rewrite until one writes every file: until
     /// then the data files may not match each other.
     data_files_unsettled: bool,
-    /// The two points of the most recently completed calibration pair
-    /// (success or failure), so the UI can draw a line between them even
-    /// after the pair has reset for a potential third click.
+    /// The two clicks that gave the Calibration, for the line between them. A
+    /// pair that gives none leaves the line before it.
     last_calibration_segment: Option<(tracker_core::Point, tracker_core::Point)>,
     /// Why the last two clicks gave no Calibration, until the next click.
     scale_error: Option<String>,

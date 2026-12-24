@@ -117,7 +117,7 @@ fn lost_and_found(state: &AppState) -> Option<Guidance> {
     let marked = state.lost_moments().len() as u64;
     let times = times.max(marked);
     let unit = if times == 1 { "moment" } else { "moments" };
-    let text = if state.gave_up() {
+    let text = if state.ended_lost() {
         "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?"
     } else {
         "The bar was lost there and found again. Is the line still on your bar?"

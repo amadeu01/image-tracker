@@ -11,10 +11,8 @@ impl AppState {
             return self.lost_so_far();
         };
         let path = &results.bar_path;
-        let gaps = path.gaps().iter().map(|g| path.start_frame() + g.start);
-        // The loss that ended a run is not among the gaps.
-        let end = path.points().last().map(|p| p.frame_index);
-        gaps.chain(end.filter(|_| self.gave_up())).collect()
+        let gaps = path.gaps().iter();
+        gaps.map(|g| path.start_frame() + g.start).collect()
     }
 
     pub fn show_first_lost_moment(&mut self) {
@@ -55,7 +53,7 @@ mod tests {
     use tracker_core::{BarPath, Gap, Point, SessionState, Source, Timebase};
 
     #[test]
-    fn a_finished_run_was_lost_where_its_gaps_start_and_where_it_gave_up() {
+    fn a_finished_run_was_lost_where_its_gaps_start() {
         let mut state = state_in_review();
         let samples: Vec<_> = (0..=20)
             .map(|i| sample(i, 0.0, 0.0, Source::Tracked))
@@ -65,9 +63,6 @@ mod tests {
         let path = BarPath::new(&samples, &gaps, timebase, 100);
         state.results = Some(SessionResults::build(path, None, 0));
         assert_eq!(state.lost_moments(), [105, 112]);
-
-        state.tracking_run.session_state = Some(SessionState::Lost);
-        assert_eq!(state.lost_moments(), [105, 112, 120]);
     }
 
     #[test]

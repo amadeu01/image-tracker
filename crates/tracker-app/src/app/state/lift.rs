@@ -180,13 +180,16 @@ impl AppState {
     pub fn times_lost(&self) -> u64 {
         self.results.as_ref().map_or(0, |results| {
             let quality = &results.quality;
-            times_lost(quality.gap_count, quality.reseed_count, self.gave_up())
+            times_lost(quality.gap_count, quality.reseed_count, self.ended_lost())
         })
     }
 
-    /// Whether the run ended because the tracker no longer trusted itself.
-    pub fn gave_up(&self) -> bool {
-        self.tracking_run.session_state == Some(tracker_core::SessionState::Lost)
+    /// Whether the run on screen was finished while it waited for a click on
+    /// the lost bar. A run in the window never ends with `SessionState::Lost`,
+    /// which the sessions it uses do not look for.
+    pub fn ended_lost(&self) -> bool {
+        self.results.is_some()
+            && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
     }
 
     /// The other lift that the tracked path looks like, for a chosen lift that
@@ -231,12 +234,6 @@ impl AppState {
     pub fn seed_awaits_a_run(&self) -> bool {
         let ran_from = self.run_start.as_ref().map(|s| s.seed);
         self.results.is_some() && ran_from.is_some() && self.seed != ran_from
-    }
-
-    /// Whether Track was pressed on this video. The app proposes no bar after
-    /// that.
-    pub fn a_run_has_started(&self) -> bool {
-        self.run_start.is_some()
     }
 
     /// Remembers how the run that is starting was seeded.

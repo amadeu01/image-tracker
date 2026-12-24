@@ -327,6 +327,10 @@ impl AppState {
             self.bar_path = self.tracking_run.bar_path.clone();
             self.job = Job::Idle;
             self.restore_run_seed();
+            // The click a lost run waited for is no longer asked for.
+            if self.mode.places_the_bar() {
+                self.mode = Mode::ViewOnly;
+            }
             if let Some(e) = &self.tracking_run.error {
                 self.push_event(EventLevel::Error, format!("tracking error: {e}"));
             } else {
@@ -706,8 +710,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        card, dummy_tracking_handle, meta, one_rep_bar_path, paint, rendered_text, state_in_review,
-        state_with_active_run,
+        card, dummy_tracking_handle, meta, one_rep_bar_path, paint, rendered_text, start_run,
+        state_in_review, state_with_active_run, TempVideo,
     };
     use super::*;
     use crate::app::guidance::GuidanceAction;
@@ -1023,6 +1027,31 @@ mod tests {
         // Simulate worker finishing (job returns to Idle).
         state.job = Job::Idle;
         assert!(!state.is_awaiting_reseed());
+    }
+
+    #[test]
+    fn a_run_finished_while_the_bar_is_lost_leaves_no_click_armed() {
+        let video = TempVideo::new("finished-while-lost");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        state.toggle_placing_seed();
+        state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        state.settings.auto_resume_on_loss = false;
+        let tx = start_run(&mut state);
+        let lost = TrackingMessage::Progress {
+            video_frame_index: 21,
+            position: tracker_core::Point::new(1.0, 1.0),
+            source: tracker_core::Source::Interpolated,
+            state: tracker_core::SessionState::NeedsReseed,
+        };
+        tx.send(lost).unwrap();
+        state.poll_tracking();
+        assert!(state.click_places_the_bar(), "the click it waits for");
+        state.stop_tracking();
+        tx.send(TrackingMessage::Done(one_rep_bar_path())).unwrap();
+        state.poll_tracking();
+        assert!(state.results.is_some());
+        assert!(!state.click_places_the_bar());
+        assert_ne!(card(&mut state).title, "Click the end of your bar");
     }
 
     #[test]

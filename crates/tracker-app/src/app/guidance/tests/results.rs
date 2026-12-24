@@ -183,12 +183,18 @@ fn a_bar_placed_by_hand_is_said_to_be_lost_too() {
 }
 
 #[test]
-fn a_run_that_ended_with_the_bar_lost_does_not_say_it_was_found() {
-    let mut app = squats();
-    state(&mut app).tracking_run_mut().session_state = Some(SessionState::Lost);
-    let card = guidance(&app);
-    assert_eq!(card.title, "Look at 1 moment");
-    assert!(!card.text.contains("found again"), "{}", card.text);
+fn a_run_finished_while_the_bar_was_lost_does_not_say_it_was_found() {
+    // The worker keeps the loss that "Finish here" ended as the last gap.
+    let path = with_gaps(&two_rep_bar_path(), &[5, 58]);
+    let mut app = finished(0, LiftType::Squat, path);
+    state(&mut app).tracking_run_mut().session_state = Some(SessionState::NeedsReseed);
+    says(
+        &app,
+        Kind::CheckThis,
+        "Look at 2 moments",
+        "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?",
+        &["Go to the first one"],
+    );
 }
 
 #[test]
