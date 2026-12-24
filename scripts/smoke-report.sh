@@ -49,6 +49,9 @@ TESTER="${SMOKE_TESTER:-$(git config user.name 2>/dev/null || echo unknown)}"
 MODEL="${SMOKE_MODEL:-n/a (human run)}"
 
 # video : seed-frame : seed (bar sleeve end = the groundtruth target) : truth : min within-0.1-plate-dia %
+# The plate diameter in pixels and the tolerance are given to `grade` here: a
+# check must not take its yardstick from the program it checks. Both clips are
+# from the same rig (464x832), with a plate 134 px across.
 V3="test_videos/WhatsApp Video 2026-07-08 at 22.55.51.mp4"
 V4="test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4"
 
@@ -71,7 +74,7 @@ set +e
 cli_output="$("$BIN" track 2>&1)"   # missing required --seed-frame/--seed
 cli_exit=$?
 set -e
-if [ "$cli_exit" -ne 0 ] && echo "$cli_output" | grep -qi "usage:"; then
+if [ "$cli_exit" -ne 0 ] && grep -i "usage:" <<<"$cli_output" >/dev/null; then
   CHECK1_STATUS="PASS"
   CHECK1_DETAIL="exit code $cli_exit, usage printed"
 else
@@ -80,10 +83,10 @@ fi
 echo "$CHECK1_STATUS ($CHECK1_DETAIL)"
 
 # --- accuracy helper --------------------------------------------------------
-# grade_track <video> <seed-frame> <seed> <truth-csv> <min-pct> -> sets
+# grade_track <video> <seed-frame> <seed> <truth-csv> <min-pct> <plate-px> -> sets
 # GRADE_STATUS / GRADE_DETAIL (and GRADE_FILES: 1 if all 5 exports present).
 grade_track() {
-  local video="$1" sframe="$2" seed="$3" truth="$4" minpct="$5"
+  local video="$1" sframe="$2" seed="$3" truth="$4" minpct="$5" plate_px="$6"
   local outdir="$TMP_OUT/$(basename "$truth" .csv)"
   mkdir -p "$outdir"
   GRADE_STATUS="FAIL"; GRADE_DETAIL=""; GRADE_FILES=0
@@ -100,7 +103,7 @@ grade_track() {
     return
   fi
   local csv
-  csv="$(find "$outdir" -maxdepth 1 -name '*.csv' ! -name '*.reps.csv' | head -n1)"
+  csv="$(find "$outdir" -maxdepth 1 -name '*.csv' ! -name '*.reps.csv' | sed -n 1p)"
   if [ -z "$csv" ]; then GRADE_DETAIL="no track CSV produced"; return; fi
   # exports present?
   local stem="${csv%.csv}"
@@ -109,8 +112,8 @@ grade_track() {
     GRADE_FILES=1
   fi
   local grade_out
-  if ! grade_out="$("$BIN" grade "$csv" "$truth" 2>&1)"; then
-    GRADE_DETAIL="grade failed: $(echo "$grade_out" | grep -m1 '^error:' || echo 'no error line')"
+  if ! grade_out="$("$BIN" grade "$csv" "$truth" --plate-px "$plate_px" --tolerance-dia 0.1 2>&1)"; then
+    GRADE_DETAIL="grade failed: $(grep -m1 '^error:' <<<"$grade_out" || echo 'no error line')"
     return
   fi
   local scored uncovered pct mean
@@ -125,7 +128,7 @@ grade_track() {
     return
   fi
   pct="$(echo "$grade_out" | sed -nE 's/^ *within 0\.10 plate-dia +([0-9]+)%.*/\1/p')"
-  mean="$(echo "$grade_out" | grep -m1 'mean error' | sed 's/^[[:space:]]*//' || true)"
+  mean="$(grep -m1 'mean error' <<<"$grade_out" | sed 's/^[[:space:]]*//' || true)"
   if [ -z "$pct" ]; then
     GRADE_DETAIL="grade output has no within-tolerance percentage"
     return
@@ -145,14 +148,14 @@ grade_track() {
 # --- check 2: v3 accuracy ---------------------------------------------------
 echo
 echo "== check 2: v3 headless track accuracy vs ground truth =="
-grade_track "$V3" 300 "296,66" "groundtruth/v3.csv" 80
+grade_track "$V3" 300 "296,66" "groundtruth/v3.csv" 80 134
 CHECK2_STATUS="$GRADE_STATUS"; CHECK2_DETAIL="$GRADE_DETAIL"; V3_FILES="$GRADE_FILES"
 echo "$CHECK2_STATUS ($CHECK2_DETAIL)"
 
 # --- check 3: v4 accuracy ---------------------------------------------------
 echo
 echo "== check 3: v4 headless track accuracy vs ground truth =="
-grade_track "$V4" 299 "243,120" "groundtruth/v4.csv" 90
+grade_track "$V4" 299 "243,120" "groundtruth/v4.csv" 90 134
 CHECK3_STATUS="$GRADE_STATUS"; CHECK3_DETAIL="$GRADE_DETAIL"; V4_FILES="$GRADE_FILES"
 echo "$CHECK3_STATUS ($CHECK3_DETAIL)"
 
@@ -172,11 +175,11 @@ echo "$CHECK4_STATUS ($CHECK4_DETAIL)"
 echo
 echo "== check 5: version banner + log file =="
 CHECK5_STATUS="FAIL"; CHECK5_DETAIL=""
-banner_line="$(echo "$cli_output" | grep -m1 '^tracker-app ' || true)"
-log_line="$(echo "$cli_output" | grep -m1 'logging to ' || true)"
+banner_line="$(grep -m1 '^tracker-app ' <<<"$cli_output" || true)"
+log_line="$(grep -m1 'logging to ' <<<"$cli_output" || true)"
 if [ -n "$banner_line" ] && [ -n "$log_line" ]; then
   log_dir_path="${log_line#logging to }"
-  log_file="$(find "$log_dir_path" -maxdepth 1 -name 'image-tracker.log*' 2>/dev/null | head -n1)"
+  log_file="$(find "$log_dir_path" -maxdepth 1 -name 'image-tracker.log*' 2>/dev/null | sed -n 1p)"
   if [ -n "$log_file" ] && [ -f "$log_file" ]; then
     CHECK5_STATUS="PASS"
     CHECK5_DETAIL="banner: \"$banner_line\"; log file: $log_file (exists)"
@@ -198,8 +201,8 @@ set +e
 "$BIN" track "$V3" --out "$auto_dir" >/dev/null 2>&1
 auto_exit=$?
 set -e
-run_info="$(find "$auto_dir" -maxdepth 1 -name '*.run.json' | head -n1)"
-reps_csv="$(find "$auto_dir" -maxdepth 1 -name '*.reps.csv' | head -n1)"
+run_info="$(find "$auto_dir" -maxdepth 1 -name '*.run.json' | sed -n 1p)"
+reps_csv="$(find "$auto_dir" -maxdepth 1 -name '*.reps.csv' | sed -n 1p)"
 if [ "$auto_exit" -ne 0 ]; then
   CHECK6_DETAIL="track exited $auto_exit"
 elif [ -z "$run_info" ] || [ -z "$reps_csv" ]; then
@@ -215,7 +218,7 @@ fi
 echo "$CHECK6_STATUS ($CHECK6_DETAIL)"
 
 VERSION="$(cargo metadata --no-deps --format-version=1 2>/dev/null \
-  | grep -o '"version":"[^"]*"' | head -n1 | cut -d'"' -f4)"
+  | grep -o '"version":"[^"]*"' | sed -n 1p | cut -d'"' -f4)"
 VERSION="${VERSION:-unknown}"
 
 cat > "$REPORT_FILE" <<EOF

@@ -55,7 +55,7 @@ allowlist_reason() {
 body_line_count() {
   local file="$1"
   local mod_line
-  mod_line="$(grep -n '^mod tests' "$file" | head -1 | cut -d: -f1 || true)"
+  mod_line="$(grep -n '^mod tests' "$file" | sed -n 1p | cut -d: -f1 || true)"
   if [ -z "$mod_line" ]; then
     wc -l < "$file" | tr -d ' '
     return 0

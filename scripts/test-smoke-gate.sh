@@ -32,6 +32,10 @@ STUB
 
 # STUB_POINTS: all | one | none (header only) | broken (no frame_index column).
 # STUB_AUTO_LIFT / STUB_AUTO_REPS: what a `track` run without a seed answers.
+# STUB_OFFSET: how far off, in px, the drifted positions are (default 100).
+# STUB_CHATTY: the usage error is followed by far more than a pipe holds.
+# `grade` runs with a plate and a tolerance that are not the usual ones unless
+# the script names them, as if the program's defaults had changed.
 # STUB_DRIFT: with `all`, how many of the video's visible labels to report
 # 100 px off, far past 0.10 plate diameters (13.4 px).
 cat > "$FAKE/target/release/tracker-app" <<'STUB'
@@ -44,6 +48,16 @@ for a in "$@"; do
   if [ "$prev" = "--out" ]; then out="$a"; fi
   prev="$a"
 done
+if [ "${1:-}" = "grade" ]; then
+  case " $* " in *" --plate-px "*) ;; *) set -- "$@" --plate-px 268 ;; esac
+  case " $* " in *" --tolerance-dia "*) ;; *) set -- "$@" --tolerance-dia 1 ;; esac
+fi
+if [ "${1:-}" = "track" ] && [ -z "$out" ] && [ -n "${STUB_CHATTY:-}" ]; then
+  status=0
+  "$REAL_BIN" "$@" || status=$?
+  awk 'BEGIN { for (i = 0; i < 40000; i++) print "more output" }'
+  exit "$status"
+fi
 if [ "${1:-}" != "track" ] || [ -z "$out" ]; then exec "$REAL_BIN" "$@"; fi
 
 # A run without a seed: the automatic mode.
@@ -69,9 +83,9 @@ if [ "$STUB_POINTS" = "broken" ]; then header="x_px,y_px"; fi
   echo "$header"
   case "$STUB_POINTS" in
     all)
-      awk -F, -v drift="$drift" 'NR > 1 && $3 != "" {
+      awk -F, -v drift="$drift" -v off="${STUB_OFFSET:-100}" 'NR > 1 && $3 != "" {
         x = $3
-        if ($5 == "visible" && moved < drift) { x += 100; moved++ }
+        if ($5 == "visible" && moved < drift) { x += off; moved++ }
         print $2 "," x "," $4 ",false"
       }' "$truth"
       ;;
@@ -101,6 +115,7 @@ expect() {
     REAL_BIN="$REAL_BIN" FAKE_ROOT="$FAKE" STUB_POINTS="$points" \
     STUB_DRIFT_V3="$drift3" STUB_DRIFT_V4="$drift4" \
     STUB_AUTO_LIFT="${AUTO_LIFT:-squat}" STUB_AUTO_REPS="${AUTO_REPS:-8}" \
+    STUB_OFFSET="${STUB_OFFSET:-100}" STUB_CHATTY="${STUB_CHATTY:-}" \
     bash "$FAKE/scripts/smoke-report.sh" > "$WORK/out.txt" 2>&1 || status=$?
   if [ "$status" -ne "$want_exit" ]; then
     fail "exit $status, expected $want_exit"
@@ -108,7 +123,7 @@ expect() {
   fi
 
   local report
-  report="$(find "$FAKE/docs/smoke" -name '*.md' 2>/dev/null | head -n1)"
+  report="$(find "$FAKE/docs/smoke" -name '*.md' 2>/dev/null | sed -n 1p)"
   if [ -z "$report" ]; then
     fail "no report written"
     return
@@ -146,6 +161,14 @@ expect all "$N3" "$N4" 1 FAIL "(0/$N3 labels, 0 not covered" FAIL "(0/$N4 labels
 expect all 2 1 0 PASS "(11/13 labels" PASS "(9/10 labels"
 expect all 3 1 1 FAIL "(10/13 labels" PASS "(9/10 labels"
 expect all 2 2 1 PASS "(11/13 labels" FAIL "(8/10 labels"
+
+# 20 px is off the bar on a 134 px plate, whatever the program's default is.
+STUB_OFFSET=20 expect all "$N3" "$N4" 1 \
+  FAIL "(0/$N3 labels, 0 not covered" FAIL "(0/$N4 labels, 0 not covered"
+
+# Much output after the usage line must not fail the check of it.
+echo "== points: all, much output after the usage line =="
+STUB_CHATTY=1 expect all 0 0 0 PASS "labels" PASS "labels"
 
 # The automatic mode on v3: a squat of 8 reps, and nothing else passes.
 # expect_auto <lift> <reps> <exit-code> PASS|FAIL
