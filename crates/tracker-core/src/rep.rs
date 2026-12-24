@@ -7,13 +7,7 @@
 //! followed by one concentric phase. A deadlift rep is one concentric pull
 //! followed by its eccentric lowering to the floor; every pull is its own
 //! rep (owner ruling 2026-10-28), so a touch-and-go set counts one rep per
-//! pull. The lowering is the whole `Descending`/`Idle` span after the pull
-//! up to the next pull; a qualifying pull at the end of the data is kept
-//! even if its lowering is truncated or absent (see `segment_reps_for_lift`).
-//! The rep ends at the first sample where 95% of the lowering's total travel
-//! is done (`LOWERING_END_FRACTION`), not at the last above-dead-band sample,
-//! and a sub-gate `Ascending` blip between `Descending` runs does not end the
-//! lowering.
+//! pull. Its rules are in `deadlift.rs` (see `segment_reps_for_lift`).
 //!
 //! ## Robustness
 //! Real velocity series are noisy, so a naive "first sign change starts a
@@ -189,11 +183,9 @@ pub struct Rep {
     /// the pull: neither a lockout pause nor the lowering is ascent time.
     pub concentric_stop: usize,
     /// Last sample of the rep, in time order: the end of the ascent
-    /// (`EccentricFirst`) or the end of the lowering (`ConcentricFirst`: the
-    /// first sample where 95% of the lowering's total travel is done, so tail
-    /// noise never extends it and a tiny `Ascending` blip inside the lowering
-    /// does not end it; for a pull at the end of the data with no lowering,
-    /// the end of the pull). Use `end_index()`.
+    /// (`EccentricFirst`) or the end of the lowering (`ConcentricFirst`: see
+    /// `segment_reps_for_lift`; for a pull at the end of the data with no
+    /// lowering, the end of the pull). Use `end_index()`.
     pub concentric_end: usize,
 }
 
@@ -383,27 +375,28 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 /// rep's `concentric_span()` is that pull alone. Every other lift segments
 /// exactly like `segment_reps` (EccentricFirst).
 ///
-/// Definitions for the deadlift:
-/// - **Pull**: a run of `Ascending` samples. `Ascending, Idle..., Ascending`
-///   with no `Descending` between is ONE pull (a sticking point or a pause
-///   mid-pull), whatever the length of the `Idle` gap: no `Descending`
-///   sample means the bar never came down, so there is nothing to split on.
+/// Definitions for the deadlift (heights are measured from where the pull
+/// started, by integrating `vy`):
+/// - **Pull**: a run of `Ascending` samples, joined with a later one while the
+///   bar has not come down half of the way it went up, when only `Idle` lies
+///   between (a sticking point or a pause) or when the later one takes the bar
+///   higher by more than a tenth of the pull (a hitch). It starts at the last
+///   rest of over 2 s that follows a rise of a tenth of the pull or less.
 ///   The `turn` is the end of the pull, or the midpoint of the lockout pause
 ///   (`Idle`) between the pull and its lowering.
-/// - **Lowering**: the contiguous `Descending`/`Idle` samples after the
-///   pull up to (not including) the next qualifying `Ascending` run, or to the
-///   end of the data. A stalled lowering (`Descending, Idle, Descending`) is
-///   one lowering. A sub-gate `Ascending` run (travel below `min_displacement`)
-///   is a blip inside the lowering, not its end, when the lowering already
-///   holds a `Descending` run and the next non-`Idle`, non-blip run is
-///   `Descending` again. The rep ends at the first sample where cumulative
-///   lowering travel reaches `LOWERING_END_FRACTION` (95%) of the span total
-///   (samples under `LOWERING_NOISE_FRACTION` of the peak speed add no
-///   travel); trailing noise and floor rest are not part of the rep. The next
-///   pull's first sample follows the span; samples between belong to no rep.
-/// - **Gate**: the pull AND the whole lowering (total travel over the span)
-///   must each reach `min_displacement`, otherwise the candidate is jitter
-///   and is skipped without affecting its neighbours (it never merges them).
+/// - **Lowering**: everything after the pull up to the next one, which can
+///   start only once the bar is half way down. A sub-gate `Ascending` run
+///   there is a blip when the descent resumes after it.
+/// - **End**: the first sample back within a tenth of the pull's height of
+///   where it started; when there is none (blocks, a tilted camera, a bar
+///   that settles elsewhere), the first sample where 95% of the lowering's
+///   travel is done. Both look no further than the first rest of 1 s once the
+///   bar is half way down.
+/// - **Gate**: the pull AND the whole lowering must each travel at least
+///   `min_displacement`, otherwise the candidate is jitter.
+/// - **False pulls**: a small hop within 1 s of a rep is the bar bouncing.
+///   Of the rest, a pull outside 0.5 to 1.5 times the median height of those
+///   that came back to the floor is not a rep; with none back, all stay.
 /// - **End of data**: a pull that reaches `min_displacement` but whose
 ///   lowering is truncated by the end of the data (or absent) is KEPT: the
 ///   lift happened. The lowering gate is not applied there; with no
@@ -803,6 +796,20 @@ mod tests {
         let b = segment_reps_for_lift(LiftType::Squat, &v, default_config());
         assert_eq!(a, b);
         assert_eq!(b[0].order, PhaseOrder::EccentricFirst);
+    }
+
+    /// A made-up bench press, chosen by hand: counted down, then up.
+    #[test]
+    fn a_bench_press_counts_down_then_up() {
+        let mut vys = vec![0.0; 10];
+        for _ in 0..3 {
+            vys.extend(leg(120.0, 30));
+            vys.extend(leg(-120.0, 30));
+            vys.extend(leg(0.0, 15));
+        }
+        let reps = segment_reps_for_lift(LiftType::Bench, &series(&vys), default_config());
+        assert_eq!(reps.len(), 3);
+        assert!(reps.iter().all(|r| r.order == PhaseOrder::EccentricFirst));
     }
 
     #[test]
