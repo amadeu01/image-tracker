@@ -10,6 +10,7 @@ pub mod circle_tracker;
 pub mod color;
 pub mod color_advisor;
 pub mod color_tracker;
+mod deadlift;
 pub mod export;
 pub mod frame_source;
 pub mod geometry;
