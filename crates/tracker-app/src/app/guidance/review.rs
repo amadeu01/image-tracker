@@ -15,6 +15,12 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
     let Some(results) = state.results() else {
         return Vec::new();
     };
+    // Without reps no clip is missing. They may come back with the lift.
+    let clip_errors = if state.has_reps_to_cut() {
+        state.clip_errors()
+    } else {
+        &[]
+    };
     let checks = [
         not_saved(
             "The files were not saved",
@@ -23,7 +29,7 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
         ),
         not_saved(
             "The rep clips were not saved",
-            state.clip_errors(),
+            clip_errors,
             GuidanceAction::ExportRepClips,
         ),
         saving(state),

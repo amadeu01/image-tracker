@@ -375,18 +375,48 @@ mod tests {
     }
 
     #[test]
-    fn rep_clips_that_cannot_be_cut_any_more_are_not_offered() {
+    fn rep_clips_that_failed_are_said_only_while_there_are_reps_to_cut() {
         let dir = TempDir::new("no-clips-any-more");
         let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
+        export(&mut state);
         cut_rep_clips(&mut state);
+        assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED);
+
+        state.choose_lift(LiftType::Deadlift);
         state.results.as_mut().expect("results").reps.clear();
+        press(&mut state, "Update the files");
+        finish(&mut state);
         in_window(&mut state, |app| {
             let card = guidance(app);
-            assert_eq!(card.title, CLIPS_NOT_SAVED);
-            let again = card.buttons.iter().find(|b| b.0 == "Try again");
-            let why = app.why_it_waits(again.expect("a button").1);
-            assert_eq!(why, Some("there are no reps to cut now"));
+            let about_clips = |title: &String| title.contains("rep clips");
+            assert!(!card.problems().iter().any(about_clips), "{card:?}");
+            let first = &card.buttons[0];
+            assert_eq!(app.why_it_waits(first.1), None, "{}", first.0);
         });
+
+        state.choose_lift(LiftType::Squat);
+        assert!(card(&mut state)
+            .problems()
+            .contains(&CLIPS_NOT_SAVED.to_string()));
+    }
+
+    #[test]
+    fn rep_clips_that_failed_are_not_said_of_the_next_run() {
+        let dir = TempDir::new("clips-of-the-last-run");
+        let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        let results = state.results.clone();
+        state.start_tracking();
+        assert!(state.is_tracking());
+        assert!(!card(&mut state)
+            .problems()
+            .contains(&CLIPS_NOT_SAVED.into()));
+        state.job = Job::Idle;
+        state.results = results;
+        assert!(!card(&mut state)
+            .problems()
+            .contains(&CLIPS_NOT_SAVED.into()));
     }
 
     #[test]

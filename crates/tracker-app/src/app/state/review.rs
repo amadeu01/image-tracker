@@ -358,11 +358,13 @@ impl AppState {
     /// results with at least one rep, and no job still running — they all
     /// share `self.job`, so one at a time.
     pub fn can_export_rep_clips(&self) -> bool {
-        self.is_idle()
-            && self
-                .results
-                .as_ref()
-                .is_some_and(|r| !r.reps.is_empty() && r.velocity.is_ok())
+        self.is_idle() && self.has_reps_to_cut()
+    }
+
+    /// Whether the results on screen have reps for rep clips.
+    pub fn has_reps_to_cut(&self) -> bool {
+        let results = self.results.as_ref();
+        results.is_some_and(|r| !r.reps.is_empty() && r.velocity.is_ok())
     }
 
     /// Spawns the background per-rep clip export (`<stem>.repNN.mp4` via

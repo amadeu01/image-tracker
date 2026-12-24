@@ -41,7 +41,7 @@ fn the_order_of_importance_is_the_designs() {
     let state_ = state(&mut app);
     remove_scale(state_);
     state_.choose_lift(LiftType::Bench);
-    state_.results_mut().as_mut().unwrap().reps.clear();
+    let reps = std::mem::take(&mut state_.results_mut().as_mut().unwrap().reps);
     state_.note_playback_failed("no such encoder");
     let checks = [
         "No reps found",
@@ -62,15 +62,19 @@ fn the_order_of_importance_is_the_designs() {
     drop(tx);
     state(&mut app).poll_export();
     let card = guidance(&app);
+    assert_eq!(card.title, checks[0], "no clip is missing without reps");
+    assert_eq!(also(&card), checks[1..]);
+    state(&mut app).results_mut().as_mut().unwrap().reps = reps;
+    let card = guidance(&app);
     assert_eq!(card.title, "The rep clips were not saved");
-    assert_eq!(also(&card), checks);
+    assert_eq!(also(&card), checks[1..]);
 
     save_fails(&mut app);
     let card = guidance(&app);
     assert_eq!(card.title, "The files were not saved");
     assert_eq!(also(&card)[0], "The rep clips were not saved");
     // "Try again" writes them all, so they are not called out of date too.
-    let mut rest = checks.to_vec();
+    let mut rest = checks[1..].to_vec();
     rest.retain(|t| *t != "Your saved files are out of date");
     assert_eq!(also(&card)[1..], rest);
 
