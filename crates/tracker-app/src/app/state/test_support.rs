@@ -196,3 +196,34 @@ pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
     }
     texts
 }
+
+/// One frame of whatever `draw` shows: each painted string and where its
+/// middle is.
+pub(super) fn paint(
+    ctx: &egui::Context,
+    draw: &mut impl FnMut(&egui::Context),
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((
+                t.galley.text().to_string(),
+                shape.visual_bounding_rect().center(),
+            )),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1600.0, 900.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| draw(ctx));
+    let mut painted = Vec::new();
+    out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
+    painted
+}
