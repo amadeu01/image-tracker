@@ -27,6 +27,9 @@ use tracker_core::{LiftType, SeedProposal};
 pub const NO_BAR_FOUND_MESSAGE: &str =
     "Could not find the bar automatically \u{2014} click on the bar end to seed manually";
 
+/// The same while a click sets a calibration point and no Seed.
+const NO_BAR_FOUND_CALIBRATING: &str = "Could not find the bar automatically.";
+
 impl AppState {
     /// The pending proposal, if the pre-pass found a bar and the user has not
     /// yet confirmed or rejected it.
@@ -169,7 +172,10 @@ impl AppState {
         }
         if self.seed.is_none() {
             if let Some(notice) = &self.prepass_notice {
-                return Some(notice.clone());
+                return Some(match self.mode {
+                    Mode::Calibrating { .. } => NO_BAR_FOUND_CALIBRATING.to_string(),
+                    _ => notice.clone(),
+                });
             }
         }
         None
