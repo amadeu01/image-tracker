@@ -293,12 +293,14 @@ fn a_plate_behind_someone_leaning_before_it_is_measured_as_well() {
     for w in WIDTHS {
         let (x, y, r) = scaled((0.45, 0.9, 0.22), w);
         for degrees in [30.0, 60.0, 120.0, 150.0, 210.0, 240.0, 300.0, 330.0] {
-            // A little less than half of it is seen.
-            let found = Picture::new(w)
-                .disc((x, y, r), BLUE)
-                .lean((x, y), degrees, -0.1 * r)
-                .plate();
-            assert_is(&found, (x, y, r), 0.5);
+            // Of its rim 47 % is seen, and then 40 %.
+            for (past, tolerance) in [(0.1, 0.5), (0.3, 0.8)] {
+                let found = Picture::new(w)
+                    .disc((x, y, r), BLUE)
+                    .lean((x, y), degrees, -past * r)
+                    .plate();
+                assert_is(&found, (x, y, r), tolerance);
+            }
         }
     }
 }
