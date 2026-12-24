@@ -1,0 +1,221 @@
+//! The cards beside results: saving, what to check, and all done.
+
+use tracker_core::LiftType;
+
+use super::{lift_words, reps, setup, Guidance, GuidanceAction, Kind};
+use crate::app::palette::format_threshold;
+use crate::app::state::{AppState, Changed, SessionResults};
+use crate::lift_choice::lift_label;
+use crate::save_error::SaveProblem;
+
+/// Everything there is to say about the results, the most important first.
+pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
+    let Some(results) = state.results() else {
+        return Vec::new();
+    };
+    let checks = [
+        not_saved(state),
+        saving(state),
+        (state.shown_lift() == LiftType::Unknown).then(setup::which_lift),
+        no_reps(state, results),
+        lost_and_found(state),
+        state.counted_from().map(|f| setup::starts_late(state, f)),
+        no_scale(state),
+        out_of_date(state),
+        old_overlay(state),
+        old_clips(state),
+        no_playback(state),
+        Some(all_fine(state, results)),
+    ];
+    checks.into_iter().flatten().collect()
+}
+
+fn not_saved(state: &AppState) -> Option<Guidance> {
+    let reason = match state.save_problem()? {
+        SaveProblem::NoPermission => "You don't have permission to write in this folder.",
+        SaveProblem::DiskFull => "The disk is full.",
+        SaveProblem::Other => "Something went wrong while writing.",
+    };
+    let errors: Vec<_> = state.export_errors().iter().map(|e| &*e.message).collect();
+    Some(
+        Guidance::new(
+            Kind::Stopped,
+            "The files were not saved",
+            format!("{reason} Your results are still here."),
+        )
+        .button("Choose another folder…", GuidanceAction::ChooseFolder)
+        .button("Try again", GuidanceAction::SaveAgain)
+        .technical(errors.join("\n")),
+    )
+}
+
+fn saving(state: &AppState) -> Option<Guidance> {
+    state.is_exporting().then(|| {
+        Guidance::new(
+            Kind::Working,
+            "Saving your files",
+            "Your results are ready below.",
+        )
+    })
+}
+
+fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
+    if let Some(other) = state.path_looks_like() {
+        let (chosen, several) = lift_words(state.shown_lift());
+        let (looks_like, _) = lift_words(other.lift);
+        let way = if other.lift == LiftType::Deadlift {
+            "up first and then down"
+        } else {
+            "down first and then up"
+        };
+        return Some(
+            Guidance::new(
+                Kind::CheckThis,
+                format!("No {several} found"),
+                format!("The bar went {way}. That looks like a {looks_like}."),
+            )
+            .button(
+                format!("Count as {looks_like}"),
+                GuidanceAction::ChooseLift(other.lift),
+            )
+            .button(format!("Keep {chosen}"), GuidanceAction::KeepLift)
+            .technical(format!("{}: {}", lift_label(other.lift), other.reason)),
+        );
+    }
+    if !results.reps.is_empty() {
+        return None;
+    }
+    let mut card = Guidance::new(
+        Kind::CheckThis,
+        "No reps found",
+        "Look at the line. If it isn't on your bar, start again from there.",
+    )
+    .button("Start again", GuidanceAction::StartAgain);
+    card.technical = results.velocity.as_ref().err().map(ToString::to_string);
+    Some(card)
+}
+
+fn lost_and_found(state: &AppState) -> Option<Guidance> {
+    let times = state.times_lost();
+    if times == 0 {
+        return None;
+    }
+    let unit = if times == 1 { "moment" } else { "moments" };
+    let text = if state.gave_up() {
+        "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?"
+    } else {
+        "The bar was lost there and found again. Is the line still on your bar?"
+    };
+    Some(
+        Guidance::new(Kind::CheckThis, format!("Look at {times} {unit}"), text)
+            .button("Go to the first one", GuidanceAction::FirstLostMoment),
+    )
+}
+
+fn no_scale(state: &AppState) -> Option<Guidance> {
+    state.calibration().is_none().then(|| {
+        Guidance::new(
+            Kind::CheckThis,
+            "Speeds are in pixels",
+            "Set the scale to see metres per second. You don't have to track again.",
+        )
+        .button("Set the scale", GuidanceAction::SetScale)
+    })
+}
+
+fn what_changed(changed: Changed) -> &'static str {
+    match changed {
+        Changed::Calibration => "the scale",
+        Changed::Lift => "the lift",
+        Changed::Both => "the scale and the lift",
+    }
+}
+
+fn out_of_date(state: &AppState) -> Option<Guidance> {
+    // Files that were not saved are written again as a whole.
+    if !state.exports_are_stale() || state.save_problem().is_some() {
+        return None;
+    }
+    let text = match state.data_change() {
+        Some(changed) if !state.data_files_may_be_mixed() => {
+            let what = what_changed(changed);
+            format!("You changed {what} after they were saved.")
+        }
+        _ => "The last update did not finish, so they may not match each other.".to_string(),
+    };
+    Some(
+        Guidance::new(Kind::CheckThis, "Your saved files are out of date", text)
+            .button("Update the files", GuidanceAction::UpdateFiles),
+    )
+}
+
+fn old_overlay(state: &AppState) -> Option<Guidance> {
+    let what = what_changed(state.overlay_change()?);
+    Some(
+        Guidance::new(
+            Kind::CheckThis,
+            "The overlay video is out of date",
+            format!("You changed {what} after it was made, so its rep marks can differ."),
+        )
+        .button("Make it again", GuidanceAction::SaveAgain),
+    )
+}
+
+fn old_clips(state: &AppState) -> Option<Guidance> {
+    let text = if state.rep_clips_are_of_an_earlier_run() {
+        "They are from the earlier run.".to_string()
+    } else {
+        let what = what_changed(state.rep_clips_change()?);
+        format!("You changed {what} after they were made.")
+    };
+    Some(
+        Guidance::new(Kind::CheckThis, "The rep clips are out of date", text)
+            .button("Export rep clips", GuidanceAction::ExportRepClips),
+    )
+}
+
+fn no_playback(state: &AppState) -> Option<Guidance> {
+    let error = state.playback_error()?;
+    Some(
+        Guidance::new(
+            Kind::CheckThis,
+            "This rep can't be played",
+            "Your results are not affected.",
+        )
+        .button("Try again", GuidanceAction::PlayRepAgain)
+        .technical(error),
+    )
+}
+
+fn all_fine(state: &AppState, results: &SessionResults) -> Guidance {
+    let count = reps(results.reps.len());
+    let title = match results.set_duration_seconds() {
+        Some(seconds) => format!("{count} in {seconds:.1} s"),
+        None => count,
+    };
+    let limit = format_threshold(state.settings().stop_threshold_pct);
+    let mut text = Vec::new();
+    if let Some(slowdown) = slowdown(results) {
+        text.push(format!("{slowdown} Your limit is {limit}."));
+    }
+    if !state.exported_files().is_empty() {
+        text.push("The files are saved next to the video.".to_string());
+    }
+    Guidance::new(Kind::Done, title, text.join(" "))
+        .button("Show the files", GuidanceAction::ShowFiles)
+        .button("Export rep clips", GuidanceAction::ExportRepClips)
+}
+
+/// How the last rep compares with the first.
+fn slowdown(results: &SessionResults) -> Option<String> {
+    let last = results.loss_percent.len();
+    let loss = (*results.loss_percent.last()?)?;
+    let tenths = (loss * 10.0).round() / 10.0;
+    Some(if tenths > 0.0 {
+        format!("Rep {last} was {tenths:.1}% slower than rep 1.")
+    } else if tenths < 0.0 {
+        format!("Rep {last} was {:.1}% faster than rep 1.", -tenths)
+    } else {
+        format!("Rep {last} was as fast as rep 1.")
+    })
+}

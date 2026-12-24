@@ -46,10 +46,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             }
             let Some(texture) = app.texture.clone() else {
-                let failed = app
-                    .state
-                    .as_ref()
-                    .is_some_and(|s| app.failed_decode_frame == Some(s.current_frame()));
+                let failed = app.picture_error().is_some();
                 let msg = if failed {
                     app.state
                         .as_ref()
@@ -75,7 +72,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
 
             let decoding_current = app.state.as_ref().is_some_and(|state| {
                 app.texture_frame != Some(state.current_frame())
-                    && app.failed_decode_frame != Some(state.current_frame())
+                    && !app.picture_failed(state.current_frame())
             });
             let tex_size = texture.size_vec2();
             let canvas_rect = ui.available_rect_before_wrap();
@@ -216,7 +213,9 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             if placing_seed && app.texture_frame != Some(state.current_frame()) {
                                 // The click was aimed at another frame's picture.
                                 // A failed decode already says why on screen.
-                                if app.failed_decode_frame != Some(state.current_frame()) {
+                                app.early_click = Some(state.current_frame());
+                                let failed = app.failed_picture.as_ref();
+                                if failed.map(|f| f.0) != Some(state.current_frame()) {
                                     state.set_status(
                                         "This frame's picture is still loading. \
                                          Click again when it shows.",

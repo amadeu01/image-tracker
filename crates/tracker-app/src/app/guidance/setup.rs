@@ -1,0 +1,179 @@
+//! The cards before a run: the bar, the lift and the scale.
+
+use tracker_core::LiftType;
+
+use super::{Check, Guidance, GuidanceAction, Kind};
+use crate::app::state::{format_clip_time, AppState, Mode};
+use crate::lift_choice::{lift_label, LIFTS};
+
+/// What is still to be set, `None` when nothing is asked for.
+pub(super) fn card(state: &AppState) -> Option<Guidance> {
+    if state.is_tracking() {
+        return None;
+    }
+    if let Mode::Calibrating { first_point, .. } = state.mode() {
+        let mut card = scale_click(state, first_point.is_some());
+        // The clicks come first, and a bar found meanwhile is not forgotten.
+        card.also.extend(found_bar(state).map(Check::from));
+        return Some(card);
+    }
+    if let Some(card) = found_bar(state) {
+        return Some(card);
+    }
+    if state.results().is_some() {
+        return if state.seed_awaits_a_run() {
+            Some(ready_to_track(state))
+        } else {
+            (state.mode() == Mode::PlacingSeed).then(click_the_bar_again)
+        };
+    }
+    if state.tracking_run().error.is_some() {
+        return None;
+    }
+    if state.seed().is_none() {
+        return Some(no_bar_yet(state));
+    }
+    Some(testing_strategies(state).unwrap_or_else(|| ready_to_track(state)))
+}
+
+fn found_bar(state: &AppState) -> Option<Guidance> {
+    let headline = state.proposal_headline()?;
+    let card = if state.proposal_unseen() {
+        Guidance::new(
+            Kind::YourTurn,
+            "The app found a bar",
+            "Look at it before you confirm.",
+        )
+        .button("Show the bar", GuidanceAction::ShowBar)
+    } else {
+        Guidance::new(
+            Kind::YourTurn,
+            "Is this your bar?",
+            "Look at the marker in the video.",
+        )
+        .button("Yes, that's my bar", GuidanceAction::ConfirmBar)
+    };
+    let mut card = card
+        .button("Not the bar", GuidanceAction::RejectBar)
+        .technical(headline);
+    let from = state.proposal_counts_from();
+    card.also.extend(from.map(|f| starts_late(state, f).into()));
+    Some(card)
+}
+
+/// The first picture with a bar the app is sure of is not the first rep's.
+pub(super) fn starts_late(state: &AppState, from: u64) -> Guidance {
+    let meta = state.metadata();
+    let time = format_clip_time(from, meta.fps_num, meta.fps_den);
+    Guidance::new(
+        Kind::CheckThis,
+        format!("Reps before {time} are missing"),
+        "The app first saw the bar there.",
+    )
+    .button("Start earlier", GuidanceAction::StartEarlier)
+}
+
+fn no_bar_yet(state: &AppState) -> Guidance {
+    if let Some(percent) = state.prepass_percent() {
+        let mut card = Guidance::new(
+            Kind::Working,
+            "Looking for your bar",
+            "You can also click the end of the bar yourself.",
+        )
+        .button("Cancel", GuidanceAction::CancelSearch);
+        card.progress = Some(percent as f32 / 100.0);
+        return card;
+    }
+    let card = |text| {
+        Guidance::new(Kind::YourTurn, "Click the end of your bar", text)
+            .button("Search again", GuidanceAction::SearchAgain)
+    };
+    match state.prepass_notice() {
+        Some(why) => card("The app looked for a moving plate and found none.").technical(why),
+        None => card("Go to a picture that shows it. The app follows it from there."),
+    }
+}
+
+/// Asked for a bar while results are on screen.
+fn click_the_bar_again() -> Guidance {
+    Guidance::new(
+        Kind::YourTurn,
+        "Click the end of your bar",
+        "Tracking starts at the picture you click. Your results stay until then.",
+    )
+    .button("Keep these results", GuidanceAction::KeepResults)
+}
+
+fn ready_to_track(state: &AppState) -> Guidance {
+    if state.shown_lift() == LiftType::Unknown {
+        return which_lift();
+    }
+    if let Some((meters, px)) = state.scale() {
+        return Guidance::new(
+            Kind::Done,
+            format!("Scale set: {meters:.3} m is {px:.0} px"),
+            "The line should touch both edges of the plate.",
+        )
+        .button("Track the set", GuidanceAction::Track)
+        .button("Measure again", GuidanceAction::SetScale);
+    }
+    Guidance::new(
+        Kind::YourTurn,
+        "Set the scale or start tracking",
+        "Without a scale, speeds are in pixels.",
+    )
+    .button("Set the scale", GuidanceAction::SetScale)
+    .button("Track the set", GuidanceAction::Track)
+}
+
+pub(super) fn which_lift() -> Guidance {
+    let card = Guidance::new(
+        Kind::YourTurn,
+        "Which lift is this?",
+        "Squat and bench press go down first, a deadlift goes up first.",
+    );
+    LIFTS.into_iter().fold(card, |card, lift| {
+        card.button(lift_label(lift), GuidanceAction::ChooseLift(lift))
+    })
+}
+
+fn scale_click(state: &AppState, one_edge_is_set: bool) -> Guidance {
+    if let Some(error) = state.scale_error() {
+        return Guidance::new(
+            Kind::CheckThis,
+            "These two clicks are too close",
+            "Click two opposite edges of the plate.",
+        )
+        .technical(error);
+    }
+    if one_edge_is_set {
+        return Guidance::new(
+            Kind::YourTurn,
+            "Now click the bottom edge",
+            "The top edge is set. Click straight below it.",
+        )
+        .button("Undo first click", GuidanceAction::UndoFirstClick);
+    }
+    Guidance::new(
+        Kind::YourTurn,
+        "Click the top edge of the plate",
+        "Two clicks on the plate turn pixels into metres.",
+    )
+    .button("Skip, use px/s", GuidanceAction::SkipScale)
+}
+
+/// The strategy test keeps the app from tracking until it ends.
+fn testing_strategies(state: &AppState) -> Option<Guidance> {
+    if !state.is_benchmarking() {
+        return None;
+    }
+    let mut card = Guidance::new(
+        Kind::Working,
+        "Testing strategies",
+        "You can track the set when the test ends.",
+    );
+    card.progress = state
+        .benchmark_progress()
+        .map(|(started, total)| started as f32 / total.max(1) as f32);
+    Some(card)
+}

@@ -9,6 +9,8 @@ mod banner;
 mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
+#[cfg(test)]
+mod guidance;
 mod icons;
 #[cfg(test)]
 mod late_proposal_tests;
@@ -67,9 +69,12 @@ pub struct TrackerApp {
     /// Last frame index sent to `decode_worker` so we don't re-send `want()`
     /// on every UI repaint while waiting for the same frame.
     requested_decode_frame: Option<u64>,
-    /// Frame index whose decode most recently failed, preventing an infinite
-    /// ffmpeg retry loop when `texture_frame` stays stuck behind `current_frame`.
-    failed_decode_frame: Option<u64>,
+    /// The frame whose decode most recently failed and why, preventing an
+    /// infinite ffmpeg retry loop when `texture_frame` stays stuck behind
+    /// `current_frame`.
+    failed_picture: Option<(u64, String)>,
+    /// The frame that was clicked before its picture was on screen.
+    early_click: Option<u64>,
     pub open_error: Option<OpenFailure>,
     /// The rep clip being played.
     playback: Option<playback::Playback>,
@@ -122,7 +127,8 @@ impl TrackerApp {
             texture: None,
             texture_frame: None,
             requested_decode_frame: None,
-            failed_decode_frame: None,
+            failed_picture: None,
+            early_click: None,
             open_error: None,
             playback: None,
             thumbnails: None,
@@ -222,7 +228,8 @@ impl TrackerApp {
         self.texture = None;
         self.texture_frame = None;
         self.requested_decode_frame = None;
-        self.failed_decode_frame = None;
+        self.failed_picture = None;
+        self.early_click = None;
         self.playback = None;
         self.viewport.reset();
     }
@@ -252,8 +259,8 @@ impl TrackerApp {
                     if self.requested_decode_frame == Some(frame_index) {
                         self.requested_decode_frame = None;
                     }
-                    if self.failed_decode_frame == Some(frame_index) {
-                        self.failed_decode_frame = None;
+                    if self.picture_failed(frame_index) {
+                        self.failed_picture = None;
                     }
                     self.remember_frame(frame_index, frame.clone());
                     if let Some(state) = &mut self.state {
@@ -298,7 +305,7 @@ impl TrackerApp {
                     tracing::error!(frame = frame_index, error = %message, "failed to decode frame");
                     if let Some(state) = &mut self.state {
                         if frame_index == state.current_frame() {
-                            self.failed_decode_frame = Some(frame_index);
+                            self.failed_picture = Some((frame_index, message.clone()));
                             state.set_status(format!(
                                 "failed to decode frame {frame_index}: {message}"
                             ));
@@ -366,20 +373,38 @@ impl TrackerApp {
         }
     }
 
+    fn picture_failed(&self, frame: u64) -> bool {
+        self.failed_picture.as_ref().is_some_and(|f| f.0 == frame)
+    }
+
+    /// Why the current frame has no picture.
+    fn picture_error(&self) -> Option<&str> {
+        let current = self.state.as_ref()?.current_frame();
+        let (frame, error) = self.failed_picture.as_ref()?;
+        (*frame == current).then_some(error)
+    }
+
+    /// Whether the person clicked on the current frame and saw another one.
+    #[cfg(test)]
+    fn clicked_too_early(&self) -> bool {
+        let current = self.state.as_ref().map(AppState::current_frame);
+        self.early_click.is_some() && self.early_click == current && self.texture_frame != current
+    }
+
     fn request_current_frame(&mut self, ctx: &egui::Context) {
-        let Some(state) = &mut self.state else {
+        let Some(target) = self.state.as_ref().map(AppState::current_frame) else {
             return;
         };
-        let target = state.current_frame();
         if self.texture_frame == Some(target) {
             self.requested_decode_frame = None;
-            self.failed_decode_frame = None;
+            self.failed_picture = None;
+            self.early_click = None;
             return;
         }
-        if self.failed_decode_frame == Some(target) {
+        if self.picture_failed(target) {
             return;
         }
-        self.failed_decode_frame = None;
+        self.failed_picture = None;
         if let Some(frame) = self.frames.get(&target).cloned() {
             let size = [frame.width() as usize, frame.height() as usize];
             let image = egui::ColorImage::from_rgb(size, frame.rgb());
@@ -387,7 +412,9 @@ impl TrackerApp {
             self.texture = Some(handle);
             self.texture_frame = Some(target);
             self.requested_decode_frame = None;
-            state.clear_status();
+            if let Some(state) = &mut self.state {
+                state.clear_status();
+            }
             return;
         }
         if self.requested_decode_frame != Some(target) {
@@ -1118,7 +1145,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(app.failed_decode_frame, Some(0));
+        assert_eq!(app.picture_error(), Some("synthetic decode failure"));
         // Subsequent frames must NOT retry the failed frame.
         for _ in 0..5 {
             app.request_current_frame(&ctx);
@@ -1197,7 +1224,7 @@ mod tests {
         state.toggle_placing_seed();
         state.set_frame(40);
         state.set_status("failed to decode frame 40: broken");
-        app.failed_decode_frame = Some(40);
+        app.failed_picture = Some((40, "broken".to_string()));
 
         click_video_center(&ctx, &mut app);
         let state = app.state.as_ref().unwrap();

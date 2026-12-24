@@ -171,6 +171,38 @@ impl AppState {
         tracing::info!(mode = ?self.mode, "mode changed");
     }
 
+    /// Forgets the first click on the plate, to click it again.
+    pub fn undo_first_click(&mut self) {
+        if let Mode::Calibrating { first_point, .. } = &mut self.mode {
+            *first_point = None;
+        }
+    }
+
+    /// Goes on without a Calibration: speeds stay in pixels.
+    pub fn skip_scale(&mut self) {
+        self.scale_skipped = true;
+        if matches!(self.mode, Mode::Calibrating { .. }) {
+            self.mode = Mode::ViewOnly;
+        }
+    }
+
+    pub fn scale_skipped(&self) -> bool {
+        self.scale_skipped
+    }
+
+    /// Why the last two clicks gave no Calibration.
+    pub fn scale_error(&self) -> Option<&str> {
+        self.scale_error.as_deref()
+    }
+
+    /// The Calibration as it was clicked: a length in meters and the pixels
+    /// it covers.
+    pub fn scale(&self) -> Option<(f64, f64)> {
+        let (a, b) = self.last_calibration_segment?;
+        let px = (a.x - b.x).hypot(a.y - b.y);
+        Some((self.calibration?.px_to_meters(px), px))
+    }
+
     /// Update the known real-world length (in meters). A pair completed since
     /// Calibrate was opened is rescaled to it; a half-placed pair just uses it
     /// on the second click. No-op outside `Mode::Calibrating`.
@@ -296,6 +328,7 @@ impl AppState {
             return;
         };
 
+        self.scale_error = None;
         match first_point {
             None => {
                 self.mode = Mode::Calibrating {
@@ -319,6 +352,7 @@ impl AppState {
                         tracing::warn!(error = %e, "calibration failed");
                         self.push_event(EventLevel::Error, format!("calibration failed: {e}"));
                         self.status = format!("calibration failed: {e}");
+                        self.scale_error = Some(e.to_string());
                     }
                 }
                 // Third click restarts the pair, regardless of outcome.

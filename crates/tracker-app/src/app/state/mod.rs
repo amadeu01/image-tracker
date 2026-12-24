@@ -25,6 +25,7 @@
 mod benchmark;
 mod jobs;
 mod lift;
+mod lost_moments;
 mod proposal;
 mod review;
 mod rewrite;
@@ -149,6 +150,10 @@ pub struct AppState {
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
     last_calibration_segment: Option<(tracker_core::Point, tracker_core::Point)>,
+    /// Why the last two clicks gave no Calibration, until the next click.
+    scale_error: Option<String>,
+    /// The person goes on without a Calibration.
+    scale_skipped: bool,
     /// Bottom status bar text; errors surface here rather than panicking
     /// (project rule — see PLAN.md 2.6).
     status: String,
@@ -204,12 +209,14 @@ pub struct AppState {
     // -- lift.rs: the person's lift, and what runs record ----------------
     /// The lift the person chose for this video; wins over `confirmed_lift`.
     chosen_lift: Option<tracker_core::LiftType>,
+    /// The person stays with the chosen lift although it found no reps.
+    lift_kept_without_reps: bool,
     /// What the automatic search said about the proposal behind the Seed.
     app_answer: Option<lift::AppAnswer>,
     /// How the run on screen was seeded, for its `.run.json`.
     run_start: Option<lift::RunStart>,
-    /// Why no proposal is on offer (pre-pass found nothing or failed), shown
-    /// in the banner until a seed exists.
+    /// Why no proposal is on offer (pre-pass found nothing or failed), until
+    /// a seed exists.
     prepass_notice: Option<String>,
     /// Live rep count (task 10.8), recomputed from the partial path every
     /// `LIVE_REP_RECOMPUTE_INTERVAL` processed frames while a run is active
@@ -314,6 +321,8 @@ impl AppState {
             clips_of_earlier_run: false,
             data_files_unsettled: false,
             last_calibration_segment: None,
+            scale_error: None,
+            scale_skipped: false,
             status: String::new(),
             job: Job::Idle,
             tracking_run: TrackingRunState::default(),
@@ -327,6 +336,7 @@ impl AppState {
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
             chosen_lift: None,
+            lift_kept_without_reps: false,
             app_answer: None,
             run_start: None,
             prepass_notice: None,
@@ -372,6 +382,7 @@ impl AppState {
         self.selected_rep = None;
         self.rep_clip = None;
         self.playback_error = None;
+        self.lift_kept_without_reps = false;
     }
 
     /// The workflow step the guide should currently highlight (task 7.2):
@@ -653,6 +664,8 @@ impl AppState {
         self.seed = None;
         self.calibration = None;
         self.last_calibration_segment = None;
+        self.scale_error = None;
+        self.scale_skipped = false;
         self.suggested_tracker = None;
         self.clear_seed_proposal_state();
         self.clear_run_outputs();

@@ -147,6 +147,11 @@ impl AppState {
         })
     }
 
+    /// The proposal's frame, when some reps may have happened before it.
+    pub fn proposal_counts_from(&self) -> Option<u64> {
+        self.late_start(self.proposal.as_ref()?.frame_index)
+    }
+
     /// From when on reps are counted, for a proposal later than the start.
     pub(in crate::app) fn proposal_counting_note(&self) -> Option<String> {
         self.counting_start_at(self.proposal.as_ref()?.frame_index)
@@ -170,13 +175,12 @@ impl AppState {
             ];
             return Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"));
         }
-        if self.seed.is_none() {
-            if let Some(notice) = &self.prepass_notice {
-                return Some(match self.mode {
-                    Mode::Calibrating { .. } => NO_BAR_FOUND_CALIBRATING.to_string(),
-                    _ => notice.clone(),
-                });
-            }
+        if self.seed.is_none() && self.prepass_notice.is_some() {
+            let text = match self.mode {
+                Mode::Calibrating { .. } => NO_BAR_FOUND_CALIBRATING,
+                _ => NO_BAR_FOUND_MESSAGE,
+            };
+            return Some(text.to_string());
         }
         None
     }
@@ -307,7 +311,7 @@ impl AppState {
             EventLevel::Warn,
             format!("automatic bar search found nothing: {why}"),
         );
-        self.prepass_notice = Some(NO_BAR_FOUND_MESSAGE.to_string());
+        self.prepass_notice = Some(why.to_string());
         // Arm click-to-seed only from the idle mode: an in-progress
         // calibration must not be silently abandoned.
         if self.mode == Mode::ViewOnly {
@@ -803,7 +807,7 @@ mod tests {
         tx.send(PrepassMessage::Done(Ok(None))).unwrap();
         state.poll_prepass();
         assert_eq!(state.mode(), before, "calibration untouched");
-        assert_eq!(state.prepass_notice(), Some(NO_BAR_FOUND_MESSAGE));
+        assert_eq!(state.prepass_notice(), Some("no moving plate found"));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use super::{AppState, EventLevel, Mode};
 use crate::bench::{BenchmarkHandle, BenchmarkMessage};
 use crate::export_job::{self, ExportHandle, ExportMessage};
 use crate::prepass_job::PrepassHandle;
-use crate::save_error::SaveError;
+use crate::save_error::{SaveError, SaveProblem};
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
 
 /// Distinguishes automatic full-run exports (CSV/JSON/overlay) from manual
@@ -95,6 +95,15 @@ impl AppState {
     /// Errors reported by the current run's export job, if any.
     pub fn export_errors(&self) -> &[SaveError] {
         &self.export_errors
+    }
+
+    /// Why files of the current run were not saved: what the person can do
+    /// something about comes first.
+    pub fn save_problem(&self) -> Option<SaveProblem> {
+        let problems = || self.export_errors.iter().map(|e| e.problem);
+        problems()
+            .find(|p| *p != SaveProblem::Other)
+            .or_else(|| problems().next())
     }
 
     /// Live rep count while a run is active.

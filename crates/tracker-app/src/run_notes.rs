@@ -5,10 +5,15 @@ use tracker_core::LiftType;
 
 use crate::lift_choice::lift_label;
 
-/// That the bar was lost on the way. A loss shows as a gap, a reseed or both;
-/// `gave_up` is the one that ended the run.
+/// How often the bar was lost on the way. A loss shows as a gap, a reseed or
+/// both; `gave_up` is the one that ended the run.
+pub fn times_lost(gaps: u64, reseeds: u64, gave_up: bool) -> u64 {
+    gaps.max(reseeds + u64::from(gave_up))
+}
+
+/// That the bar was lost on the way.
 pub fn lost_bar_note(gaps: u64, reseeds: u64, gave_up: bool) -> Option<String> {
-    let times = gaps.max(reseeds + u64::from(gave_up));
+    let times = times_lost(gaps, reseeds, gave_up);
     let unit = if times == 1 { "time" } else { "times" };
     (times > 0)
         .then(|| format!("The bar was lost {times} {unit}. Check the path against the video."))

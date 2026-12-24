@@ -1,0 +1,500 @@
+//! Each row of the design's table, word for word, and what comes first when
+//! several rows are true at once.
+
+mod order;
+mod results;
+
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+
+use tracker_core::{LiftClassification, LiftType, Point, SeedProposal, SessionState, Source};
+
+use super::{guidance, Guidance, GuidanceAction, Kind};
+use crate::app::state::test_support::{deliver_proposal, meta, start_run, start_strategy_test};
+use crate::app::state::{AppState, Mode};
+use crate::app::{OpenFailure, TrackerApp};
+use crate::ffprobe::ProbeError;
+use crate::prepass_job::{PrepassHandle, PrepassMessage};
+use crate::tracking::TrackingMessage;
+
+/// A window on a clip of ten seconds.
+fn with_video() -> TrackerApp {
+    let mut app = TrackerApp::empty();
+    let path = PathBuf::from("/nonexistent-tracker-test/x.mp4");
+    app.state = Some(AppState::new(path, meta(Some(300))));
+    app.texture_frame = Some(0);
+    app
+}
+
+fn state(app: &mut TrackerApp) -> &mut AppState {
+    app.state.as_mut().expect("open")
+}
+
+/// The same with a Seed on `frame` and the lift chosen.
+fn with_bar(frame: i64) -> TrackerApp {
+    let mut app = with_video();
+    state(&mut app).set_frame(frame);
+    state(&mut app).set_mode(Mode::PlacingSeed);
+    assert!(state(&mut app).place_seed(Point::new(1.0, 1.0)));
+    state(&mut app).choose_lift(LiftType::Squat);
+    app
+}
+
+fn proposal(frame_index: u64, lift: LiftType) -> SeedProposal {
+    SeedProposal {
+        frame_index,
+        position: Point::new(12.0, 34.0),
+        plate_diameter_px: 80.0,
+        lift: LiftClassification {
+            lift,
+            hint: None,
+            reason: "test reason".to_string(),
+        },
+        confidence: 0.87,
+    }
+}
+
+fn search(app: &mut TrackerApp) -> Sender<PrepassMessage> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state(app).attach_prepass(PrepassHandle::new(rx, Default::default()));
+    tx
+}
+
+/// Two clicks on the plate `px` pixels apart, and out of the scale mode.
+fn set_scale(app: &mut TrackerApp, px: f64) {
+    let state = state(app);
+    state.toggle_calibrating();
+    state.place_calibration_point(Point::new(0.0, 0.0));
+    state.place_calibration_point(Point::new(0.0, px));
+    state.set_mode(Mode::ViewOnly);
+}
+
+fn progress(frame: u64, source: Source, state: SessionState) -> TrackingMessage {
+    TrackingMessage::Progress {
+        video_frame_index: frame,
+        position: Point::new(1.0, 1.0),
+        source,
+        state,
+    }
+}
+
+/// Tracks to `frame` and loses the bar there, waiting for a click.
+fn lose_the_bar(app: &mut TrackerApp, frame: u64) -> Sender<TrackingMessage> {
+    let state = state(app);
+    state.settings_mut().auto_resume_on_loss = false;
+    let tx = start_run(state);
+    let before = progress(frame - 1, Source::Tracked, SessionState::Tracking);
+    let lost = progress(frame, Source::Interpolated, SessionState::NeedsReseed);
+    for message in [before, lost] {
+        tx.send(message).unwrap();
+    }
+    assert!(state.poll_tracking());
+    tx
+}
+
+fn labels(card: &Guidance) -> Vec<&str> {
+    card.buttons.iter().map(|b| b.0.as_str()).collect()
+}
+
+/// Checks one row: kind, title, text and buttons.
+#[track_caller]
+fn says(app: &TrackerApp, kind: Kind, title: &str, text: &str, buttons: &[&str]) -> Guidance {
+    let card = guidance(app);
+    assert_eq!(card.title, title);
+    assert_eq!(card.text, text);
+    assert_eq!(card.kind, kind);
+    assert_eq!(labels(&card), buttons);
+    card
+}
+
+// -- Opening ---------------------------------------------------------------
+
+fn failed_to_open(error: ProbeError) -> TrackerApp {
+    let mut app = TrackerApp::empty();
+    app.open_error = Some(OpenFailure {
+        path: PathBuf::from("/v/squat.mp4"),
+        error,
+    });
+    app
+}
+
+#[test]
+fn no_video() {
+    says(
+        &TrackerApp::empty(),
+        Kind::YourTurn,
+        "Open a video of your set",
+        "Film from the side, with the end of the bar in the picture.",
+        &["Open video…"],
+    );
+}
+
+#[test]
+fn ffmpeg_missing() {
+    let card = says(
+        &failed_to_open(ProbeError::FfprobeNotFound),
+        Kind::Stopped,
+        "This video can't be opened yet",
+        "The app needs ffmpeg to read videos, and it can't find it on this computer.",
+        &["Try again"],
+    );
+    let command = card.command.expect("a command to copy");
+    if cfg!(target_os = "macos") {
+        assert_eq!(command, "brew install ffmpeg");
+    } else if cfg!(target_os = "linux") {
+        assert_eq!(command, "sudo apt install ffmpeg");
+    }
+    assert_eq!(card.steps.len(), 2);
+    assert!(card.technical.unwrap().contains("/v/squat.mp4"));
+}
+
+#[test]
+fn file_has_no_video() {
+    says(
+        &failed_to_open(ProbeError::NoVideoStream),
+        Kind::Stopped,
+        "There is no video in this file",
+        "Choose an MP4, MOV, MKV, AVI or WebM file.",
+        &["Open another video"],
+    );
+}
+
+#[test]
+fn any_other_open_failure() {
+    let stderr = "ffmpeg not found, no video stream".to_string();
+    for error in [
+        // The words of an error do not decide, its type does.
+        ProbeError::FfprobeFailed { stderr },
+        ProbeError::InvalidJson("eof".to_string()),
+        ProbeError::InvalidFrameRate("0/0".to_string()),
+    ] {
+        says(
+            &failed_to_open(error),
+            Kind::Stopped,
+            "This video can't be opened",
+            "The file may be damaged or still being copied.",
+            &["Try again", "Open another video"],
+        );
+    }
+}
+
+#[test]
+fn a_video_being_opened_is_named() {
+    let mut app = TrackerApp::empty();
+    let (_tx, result) = std::sync::mpsc::channel();
+    app.probe = Some(crate::probe_worker::ProbeHandle {
+        path: PathBuf::from("/v/squat.mp4"),
+        result,
+    });
+    says(&app, Kind::Working, "Opening your video", "squat.mp4", &[]);
+}
+
+#[test]
+fn a_picture_cannot_be_read() {
+    let mut app = with_video();
+    state(&mut app).set_frame(60);
+    app.failed_picture = Some((60, "broken".to_string()));
+    let card = says(
+        &app,
+        Kind::CheckThis,
+        "The picture at 0:02.0 can't be read",
+        "The rest of the video may be fine.",
+        &["Go to the next picture"],
+    );
+    assert_eq!(
+        card.technical.as_deref(),
+        Some("failed to decode frame 60: broken")
+    );
+
+    // There is no next one after the last.
+    state(&mut app).set_frame(299);
+    app.failed_picture = Some((299, "broken".to_string()));
+    assert_eq!(labels(&guidance(&app)), ["Go to the previous picture"]);
+
+    state(&mut app).set_frame(61);
+    assert_ne!(guidance(&app).kind, Kind::CheckThis, "another picture");
+}
+
+#[test]
+fn clicked_too_early() {
+    let mut app = with_video();
+    state(&mut app).set_frame(60);
+    app.early_click = Some(60);
+    says(
+        &app,
+        Kind::CheckThis,
+        "This picture is still loading",
+        "Click again when it shows.",
+        &[],
+    );
+    app.texture_frame = Some(60);
+    assert_ne!(guidance(&app).kind, Kind::CheckThis, "it shows now");
+}
+
+// -- The bar ---------------------------------------------------------------
+
+#[test]
+fn searching_the_bar() {
+    let mut app = with_video();
+    let tx = search(&mut app);
+    tx.send(PrepassMessage::Progress { done: 1, total: 4 })
+        .unwrap();
+    state(&mut app).poll_prepass();
+    let card = says(
+        &app,
+        Kind::Working,
+        "Looking for your bar",
+        "You can also click the end of the bar yourself.",
+        &["Cancel"],
+    );
+    assert_eq!(card.progress, Some(0.25));
+}
+
+#[test]
+fn bar_found() {
+    let mut app = with_video();
+    deliver_proposal(state(&mut app), proposal(7, LiftType::Squat));
+    let card = says(
+        &app,
+        Kind::YourTurn,
+        "Is this your bar?",
+        "Look at the marker in the video.",
+        &["Yes, that's my bar", "Not the bar"],
+    );
+    assert!(card.also.is_empty(), "found at the start: {:?}", card.also);
+}
+
+#[test]
+fn bar_found_after_the_start_says_which_reps_are_missing() {
+    let mut app = with_video();
+    deliver_proposal(state(&mut app), proposal(228, LiftType::Squat));
+    let card = guidance(&app);
+    assert_eq!(card.title, "Is this your bar?");
+    assert_eq!(card.also[0].title, "Reps before 0:07.6 are missing");
+}
+
+#[test]
+fn bar_found_not_in_view() {
+    let mut app = with_video();
+    deliver_proposal(state(&mut app), proposal(7, LiftType::Squat));
+    state(&mut app).set_proposal_in_view(false);
+    says(
+        &app,
+        Kind::YourTurn,
+        "The app found a bar",
+        "Look at it before you confirm.",
+        &["Show the bar", "Not the bar"],
+    );
+}
+
+#[test]
+fn no_bar_found() {
+    let mut app = with_video();
+    let tx = search(&mut app);
+    tx.send(PrepassMessage::Done(Err("broken".to_string())))
+        .unwrap();
+    state(&mut app).poll_prepass();
+    let card = says(
+        &app,
+        Kind::YourTurn,
+        "Click the end of your bar",
+        "The app looked for a moving plate and found none.",
+        &["Search again"],
+    );
+    assert_eq!(card.technical.as_deref(), Some("broken"));
+}
+
+#[test]
+fn without_a_search_nothing_is_said_about_one() {
+    let mut app = with_video();
+    let _tx = search(&mut app);
+    state(&mut app).cancel_prepass();
+    says(
+        &app,
+        Kind::YourTurn,
+        "Click the end of your bar",
+        "Go to a picture that shows it. The app follows it from there.",
+        &["Search again"],
+    );
+}
+
+#[test]
+fn lift_not_clear() {
+    let mut app = with_video();
+    deliver_proposal(state(&mut app), proposal(7, LiftType::Unknown));
+    assert_eq!(guidance(&app).title, "Is this your bar?", "the bar first");
+    state(&mut app).confirm_proposal().unwrap();
+    let card = says(
+        &app,
+        Kind::YourTurn,
+        "Which lift is this?",
+        "Squat and bench press go down first, a deadlift goes up first.",
+        &["Squat", "Bench press", "Deadlift"],
+    );
+    let bench = GuidanceAction::ChooseLift(LiftType::Bench);
+    assert_eq!(card.buttons[1].1, bench);
+}
+
+// -- The scale -------------------------------------------------------------
+
+#[test]
+fn scale_first_click() {
+    let mut app = with_bar(0);
+    state(&mut app).toggle_calibrating();
+    says(
+        &app,
+        Kind::YourTurn,
+        "Click the top edge of the plate",
+        "Two clicks on the plate turn pixels into metres.",
+        &["Skip, use px/s"],
+    );
+}
+
+#[test]
+fn scale_second_click() {
+    let mut app = with_bar(0);
+    state(&mut app).toggle_calibrating();
+    state(&mut app).place_calibration_point(Point::new(1.0, 1.0));
+    says(
+        &app,
+        Kind::YourTurn,
+        "Now click the bottom edge",
+        "The top edge is set. Click straight below it.",
+        &["Undo first click"],
+    );
+    state(&mut app).undo_first_click();
+    assert_eq!(guidance(&app).title, "Click the top edge of the plate");
+}
+
+#[test]
+fn clicks_too_close() {
+    let mut app = with_bar(0);
+    state(&mut app).toggle_calibrating();
+    for _ in 0..2 {
+        state(&mut app).place_calibration_point(Point::new(1.0, 1.0));
+    }
+    let card = says(
+        &app,
+        Kind::CheckThis,
+        "These two clicks are too close",
+        "Click two opposite edges of the plate.",
+        &[],
+    );
+    assert!(card.technical.is_some());
+    // The next click is the first of a new pair.
+    state(&mut app).place_calibration_point(Point::new(1.0, 1.0));
+    assert_eq!(guidance(&app).title, "Now click the bottom edge");
+}
+
+#[test]
+fn scale_set() {
+    let mut app = with_bar(0);
+    set_scale(&mut app, 134.2);
+    says(
+        &app,
+        Kind::Done,
+        "Scale set: 0.450 m is 134 px",
+        "The line should touch both edges of the plate.",
+        &["Track the set", "Measure again"],
+    );
+}
+
+#[test]
+fn bar_set_no_scale() {
+    let mut app = with_bar(0);
+    says(
+        &app,
+        Kind::YourTurn,
+        "Set the scale or start tracking",
+        "Without a scale, speeds are in pixels.",
+        &["Set the scale", "Track the set"],
+    );
+    let _tx = start_strategy_test(state(&mut app));
+    let card = guidance(&app);
+    assert_eq!(card.title, "Testing strategies", "tracking has to wait");
+    assert_eq!(card.progress, Some(0.25));
+}
+
+// -- A run -----------------------------------------------------------------
+
+#[test]
+fn tracking() {
+    let mut app = with_bar(0);
+    let tx = start_run(state(&mut app));
+    let card = says(
+        &app,
+        Kind::Working,
+        "0 reps so far",
+        "The app follows the bar to the end of the video and saves the files by itself.",
+        &["Pause", "Finish here"],
+    );
+    assert_eq!(card.progress, Some(0.0));
+    // Every rep takes 31 frames of this clip; the count follows the tracker.
+    for point in crate::app::state::test_support::two_rep_bar_path().points() {
+        tx.send(TrackingMessage::Progress {
+            video_frame_index: point.frame_index,
+            position: point.position,
+            source: Source::Tracked,
+            state: SessionState::Tracking,
+        })
+        .unwrap();
+    }
+    state(&mut app).poll_tracking();
+    let card = guidance(&app);
+    assert!(card.title.ends_with(" so far"), "{}", card.title);
+    assert_ne!(card.title, "0 reps so far");
+    assert!(card.progress > Some(0.1));
+}
+
+#[test]
+fn paused_by_the_person() {
+    let mut app = with_bar(0);
+    let _tx = start_run(state(&mut app));
+    state(&mut app).pause_tracking();
+    says(
+        &app,
+        Kind::YourTurn,
+        "Tracking is paused",
+        "Everything so far is kept.",
+        &["Go on", "Finish here"],
+    );
+}
+
+#[test]
+fn bar_lost() {
+    let mut app = with_bar(0);
+    let _tx = lose_the_bar(&mut app, 230);
+    let card = says(
+        &app,
+        Kind::CheckThis,
+        "The bar is lost at 0:07",
+        "The app can't see the plate any more. Everything before 0:07 is kept.",
+        &["Search on", "Finish here"],
+    );
+    assert_eq!(
+        card.steps,
+        [
+            "Click the end of the bar in this picture. Tracking goes on from there.",
+            "Can't see the bar? Let the app search on.",
+        ]
+    );
+}
+
+#[test]
+fn tracking_failed() {
+    let mut app = with_bar(0);
+    let tx = start_run(state(&mut app));
+    tx.send(progress(230, Source::Tracked, SessionState::Tracking))
+        .unwrap();
+    tx.send(TrackingMessage::Error("decode error".to_string()))
+        .unwrap();
+    state(&mut app).poll_tracking();
+    let card = says(
+        &app,
+        Kind::Stopped,
+        "Tracking stopped at 0:07",
+        "The video could not be read any further.",
+        &["Track again"],
+    );
+    assert_eq!(card.technical.as_deref(), Some("decode error"));
+}

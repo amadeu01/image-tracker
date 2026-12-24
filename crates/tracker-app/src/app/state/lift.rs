@@ -7,10 +7,10 @@
 //! `AppState` when another video is opened.
 
 use super::{AppState, EventLevel, Job, Seed};
-use crate::counting_start::counting_start_note;
+use crate::counting_start::{counting_start_note, counting_starts_late};
 use crate::lift_choice::{lift_label, plain_reason};
 use crate::run_info::{self, RunInfo};
-use crate::run_notes::{lost_bar_note, no_reps_note};
+use crate::run_notes::{lost_bar_note, no_reps_note, times_lost};
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -109,6 +109,7 @@ impl AppState {
             return;
         }
         self.chosen_lift = Some(lift);
+        self.lift_kept_without_reps = false;
         self.acted_since_search = true;
         tracing::info!(?lift, "lift chosen");
         self.push_event(
@@ -158,6 +159,74 @@ impl AppState {
     fn run_plate_px(&self) -> Option<f64> {
         let answer = self.run_start.as_ref()?.answer.as_ref()?;
         Some(answer.plate_px)
+    }
+
+    /// For results of a run from the Seed the search proposed: the frame reps
+    /// are counted from, when some may have happened before it.
+    pub fn counted_from(&self) -> Option<u64> {
+        self.results.as_ref()?;
+        let start = self.run_start.as_ref()?;
+        let automatic = start.answer.as_ref()?.proposed == start.seed;
+        self.late_start(start.seed.frame_index)
+            .filter(|_| automatic)
+    }
+
+    /// `frame`, when counting reps from it may miss some.
+    pub(super) fn late_start(&self, frame: u64) -> Option<u64> {
+        counting_starts_late(frame, self.metadata.fps_num, self.metadata.fps_den).then_some(frame)
+    }
+
+    /// For results of a run from the Seed the search proposed: how often the
+    /// bar was lost on the way. A Seed placed by hand is a manual run, watched
+    /// by the person who placed it.
+    pub fn times_lost(&self) -> u64 {
+        let (Some(results), Some(start)) = (&self.results, &self.run_start) else {
+            return 0;
+        };
+        let proposed = start.answer.as_ref().map(|a| a.proposed);
+        if proposed != Some(start.seed) {
+            return 0;
+        }
+        let quality = &results.quality;
+        times_lost(quality.gap_count, quality.reseed_count, self.gave_up())
+    }
+
+    /// Whether the run ended because the tracker no longer trusted itself.
+    pub fn gave_up(&self) -> bool {
+        self.tracking_run.session_state == Some(tracker_core::SessionState::Lost)
+    }
+
+    /// The other lift that the tracked path looks like, for a chosen lift that
+    /// found no reps. Only one that starts the other way round: that is what
+    /// can turn no reps into some.
+    pub fn path_looks_like(&self) -> Option<LiftClassification> {
+        let results = self.results.as_ref()?;
+        let chosen = self.chosen_lift?;
+        if !results.reps.is_empty() || self.lift_kept_without_reps {
+            return None;
+        }
+        let answer = self.run_start.as_ref()?.answer.as_ref()?;
+        let before = LiftClassification {
+            lift: answer.lift,
+            hint: answer.hint,
+            reason: answer.reason.clone(),
+        };
+        let path = results.bar_path.points();
+        let app = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
+        let pulled = |lift| lift == LiftType::Deadlift;
+        (app.lift != LiftType::Unknown && pulled(app.lift) != pulled(chosen)).then_some(app)
+    }
+
+    /// The person looked at the other lift and stays with theirs.
+    pub fn keep_lift(&mut self) {
+        self.lift_kept_without_reps = true;
+    }
+
+    /// Whether the Seed was placed after the run on screen, which another run
+    /// would start from.
+    pub fn seed_awaits_a_run(&self) -> bool {
+        let ran_from = self.run_start.as_ref().map(|s| s.seed);
+        self.results.is_some() && ran_from.is_some() && self.seed != ran_from
     }
 
     /// For results of a run from the Seed the search proposed: from when on

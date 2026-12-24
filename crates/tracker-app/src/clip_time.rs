@@ -16,6 +16,13 @@ pub fn format_clip_time(frame: u64, fps_num: u64, fps_den: u64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
 }
 
+/// `M:SS`: the second the clock shows on `frame`, where tenths would only be
+/// noise.
+pub fn format_clip_second(frame: u64, fps_num: u64, fps_den: u64) -> String {
+    let seconds = (frame * fps_den).checked_div(fps_num).unwrap_or(0);
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,6 +34,14 @@ mod tests {
         assert_eq!(format_clip_time(1854, 30, 1), "1:01.8");
         assert_eq!(format_clip_time(600, 600, 19), "0:19.0");
         assert_eq!(format_clip_time(100, 0, 1), "0:00.0", "degenerate fps");
+    }
+
+    #[test]
+    fn a_whole_second_is_the_one_the_clock_shows() {
+        assert_eq!(format_clip_second(0, 30, 1), "0:00");
+        assert_eq!(format_clip_second(239, 30, 1), "0:07", "7.97 s");
+        assert_eq!(format_clip_second(1854, 30, 1), "1:01");
+        assert_eq!(format_clip_second(100, 0, 1), "0:00", "degenerate fps");
     }
 
     #[test]

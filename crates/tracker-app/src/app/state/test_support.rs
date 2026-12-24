@@ -7,12 +7,15 @@
 #![cfg(test)]
 
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 
 use eframe::egui;
 
-use super::{AppState, Job};
+use super::{AppState, ExportKind, Job};
+use crate::bench::{BenchmarkHandle, BenchmarkMessage};
+use crate::export_job::{ExportHandle, ExportMessage};
 use crate::ffprobe::VideoMetadata;
-use crate::tracking::{self, TrackingHandle, TrackingRunState};
+use crate::tracking::{self, TrackingHandle, TrackingMessage, TrackingRunState};
 
 /// A video path inside a unique temp dir, removed on drop. Tests whose flow
 /// starts the auto-export job use it so the exports (`<stem>.csv`, ...) land in
@@ -48,7 +51,7 @@ pub(in crate::app) fn meta(frame_count: Option<u64>) -> VideoMetadata {
     }
 }
 
-pub(super) fn sample(
+pub(in crate::app) fn sample(
     frame_index: u64,
     x: f64,
     y: f64,
@@ -66,7 +69,7 @@ pub(super) fn sample(
 /// ascent (y 10->0) across 20 tracked, evenly-spaced frames at 30fps —
 /// enough for `velocity_series`/`segment_reps` to detect exactly one
 /// rep without tripping any of `rep.rs`'s noise-robustness dead-bands.
-pub(super) fn one_rep_bar_path() -> tracker_core::BarPath {
+pub(in crate::app) fn one_rep_bar_path() -> tracker_core::BarPath {
     let tb = tracker_core::Timebase::new(30, 1).unwrap();
     let mut samples = Vec::new();
     for i in 0..=10u64 {
@@ -95,7 +98,7 @@ pub(super) fn one_rep_bar_path() -> tracker_core::BarPath {
 /// folding an immediate re-descent into one continuous phase — enough
 /// for two distinct reps to be detected, for the 19.1 path-filtering
 /// tests.
-pub(super) fn two_rep_bar_path() -> tracker_core::BarPath {
+pub(in crate::app) fn two_rep_bar_path() -> tracker_core::BarPath {
     let tb = tracker_core::Timebase::new(30, 1).unwrap();
     let mut samples = Vec::new();
     let mut frame = 0u64;
@@ -131,7 +134,7 @@ pub(super) fn two_rep_bar_path() -> tracker_core::BarPath {
 
 /// A single deadlift rep: pull up from the floor (y 100 -> 0), then lower
 /// back (y 0 -> 100) and rest on the floor (concentric first).
-pub(super) fn deadlift_bar_path() -> tracker_core::BarPath {
+pub(in crate::app) fn deadlift_bar_path() -> tracker_core::BarPath {
     let tb = tracker_core::Timebase::new(30, 1).unwrap();
     let mut samples = Vec::new();
     let mut frame = 0u64;
@@ -154,7 +157,7 @@ pub(super) fn deadlift_bar_path() -> tracker_core::BarPath {
     tracker_core::BarPath::new(&samples, &[], tb, 0)
 }
 
-pub(super) fn state_in_review() -> AppState {
+pub(in crate::app) fn state_in_review() -> AppState {
     let mut state = AppState::new(
         PathBuf::from("/nonexistent-tracker-test/x.mp4"),
         meta(Some(30)),
@@ -182,6 +185,75 @@ pub(in crate::app) fn state_with_failed_export(error: &str) -> AppState {
         .export_errors
         .push(crate::save_error::SaveError::other(error));
     state
+}
+
+/// A run from the Seed of `state` that reports what the test sends.
+pub(in crate::app) fn start_run(state: &mut AppState) -> Sender<TrackingMessage> {
+    let (handle, tx) = TrackingHandle::for_test();
+    state.mode = super::Mode::ViewOnly;
+    state.job = Job::Tracking {
+        handle,
+        paused: false,
+    };
+    state.clear_run_outputs();
+    state.tracking_run = TrackingRunState::started();
+    state.note_run_start(state.seed.expect("seeded"));
+    tx
+}
+
+/// Results on screen of a run over `path`, with all of its files saved.
+pub(in crate::app) fn finish_run(state: &mut AppState, path: tracker_core::BarPath) {
+    drop(start_run(state));
+    state.job = Job::Idle;
+    state.tracking_run.running = false;
+    state.bar_path = Some(path.clone());
+    let results = state.build_results(path);
+    state.data_basis = state.file_basis(results.lift);
+    state.overlay_basis = state.data_basis;
+    state.set_results(results);
+    let written = [
+        "csv",
+        "json",
+        "reps.csv",
+        "reps.json",
+        "run.json",
+        "overlay.mp4",
+    ];
+    state.exported_files = written
+        .iter()
+        .map(|extension| state.video_path.with_extension(extension))
+        .collect();
+}
+
+/// The same results as if the scale had never been set.
+pub(in crate::app) fn remove_scale(state: &mut AppState) {
+    state.calibration = None;
+}
+
+/// An export that reports what the test sends.
+pub(in crate::app) fn start_export(
+    state: &mut AppState,
+    kind: ExportKind,
+) -> Sender<ExportMessage> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(results) = &state.results {
+        state.rewriting_basis = state.file_basis(results.lift);
+    }
+    state.job = Job::Exporting {
+        handle: ExportHandle::from_receiver(rx),
+        kind,
+    };
+    tx
+}
+
+/// A strategy test that never answers while the sender lives.
+pub(in crate::app) fn start_strategy_test(state: &mut AppState) -> Sender<BenchmarkMessage> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.job = Job::Benchmarking {
+        handle: BenchmarkHandle::from_receiver(rx),
+        progress: Some((1, 4)),
+    };
+    tx
 }
 
 /// A `TrackingHandle` for gating/reset tests: `TrackingHandle`'s fields
