@@ -150,10 +150,12 @@ lift: Deadlift (starts at its lowest point and rises 1.32 plate diameters)
 
 - `lift:` is printed once the bar has been tracked. The plate search cannot
   see a plate that the top edge cuts off, so the whole tracked path is judged
-  again and may name a squat: `lift: Squat (from the tracked path: …; use
-  --lift to change it)`. It never changes a lift given with `--lift`, and it
-  needs the plate size, so it does not run with a manual seed. The window does
-  the same when tracking ends.
+  again. It may name a squat or a deadlift, or ask you to choose between squat
+  and bench press: `lift: Squat (from the tracked path: …; use --lift to change
+  it)`. When the path does not show the lift, the answer from before tracking
+  stays. It never changes a lift given with `--lift`, and it needs the plate
+  size, so it does not run with a manual seed. The window does the same when
+  tracking ends.
 - `lift:` is `Squat`, `Deadlift` or `Not chosen`, with the reason in brackets
   (bench press is never auto-detected). Deadlift reps are segmented
   pull-first, each pull is one rep, and a rep ends when the bar returns to

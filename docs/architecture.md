@@ -505,8 +505,10 @@ graph LR
   tune a rule on.
 - **`path_lift`** - `lift_from_path(path, plate_diameter_px, &config)`, asked
   after tracking: a bar that rests and is pulled up is a deadlift, otherwise
-  the median way up of the reps, in plates, says squat or asks. It replaces
-  the answer from before tracking; `None` (no plate size, no rep) keeps it.
+  the median way up of the reps, in plates, says squat or asks. A path that
+  first goes up without a rest is not named from its reps. The answer replaces
+  the one from before tracking; `None` (no plate size, no rep, not clear)
+  keeps it.
 - **`rep`** - `PhaseOrder { EccentricFirst, ConcentricFirst }` and
   `segment_reps_for_lift(lift, velocity, config)`. A deadlift is
   concentric-first: a rep is one pull, optional lockout, and its lowering, and
@@ -532,7 +534,9 @@ graph LR
   Concentric velocity is measured over `concentric_motion()`, not the phase
   span: a pause at the bottom of a squat or at the lockout of a deadlift is
   not ascent time. A pull still under way at the last sample is held back
-  like any unfinished ascent (`rep.rs`, rule 5).
+  like any unfinished ascent (`rep.rs`, rule 5). With `Unknown` the reps are
+  exactly those of `segment_reps`; only a known lift bridges a short slip of
+  the tracked point (rule 2).
 - **`tuning`** - the pure tuning-to-config mapping (`default_tracker_config`,
   `session_config`, `rep_segmentation_config`, ...), moved out of the app so
   the CLI, GUI and bench build configs through one place.

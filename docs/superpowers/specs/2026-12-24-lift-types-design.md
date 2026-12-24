@@ -89,7 +89,11 @@ edge while the lifter stands.
   goes where the plate is first seen. A start by the app at 2 s or later always says
   "Counting starts at 0:11.7. Earlier reps are not included."
 - **After tracking, the reps name the lift**: the usual rep of the whole path decides, so
-  that walking out, putting the bar back and picking up the phone do not.
+  that walking out, putting the bar back and picking up the phone do not. A path that
+  first goes up without a second of rest may be a deadlift or a squat first seen at the
+  bottom: the reps then name nothing, and only a plate cut off by the top edge does.
+- **A slip of the tracked point** for a few frames does not end a rep when the lift is
+  chosen or named. Without a lift it still does, as on `main` (goal 5).
 - **Changing the lift after tracking** counts the reps again and marks the files and
   the overlay video as out of date, like a changed calibration. It is not possible
   while a job runs.
@@ -105,6 +109,20 @@ The person can always choose the lift by hand, in the app or with `--lift`.
   Choosing the lift does not remove this rep.
 - **A squat first seen paused at the bottom** (still for 1 second or more), with
   the plate inside the picture, reads as a deadlift. Choose Squat.
+- **A deadlift set not first seen at rest on the floor** can read as a squat: when it
+  is first seen at the lockout, or when its plate reaches the top edge. Choose Deadlift.
+- **The plate leaves the picture at the top between reps**: the tracker then loses the
+  bar, and nothing says that reps are missing. In automatic mode two older clips count
+  0 of 5 and 1 of 5 reps for this reason. Film with the whole plate in the picture, or
+  start by hand.
+- **The result depends on where the sampling starts.** The finder looks at every 4th
+  frame, from the first one. Started from the 2nd, 3rd or 4th frame instead, only two of
+  the eight clips always give the same lift and number of reps. In the others the first
+  rep of a squat can be missed (the app says from when it counts), a deadlift can get
+  one false rep, and the two clips that lose the bar give other reps and can get
+  another lift.
+- **Picking up the phone can add a false rep** at the end of a clip: the picture moves,
+  not the bar. This happens in two older clips.
 
 ## Approaches
 
