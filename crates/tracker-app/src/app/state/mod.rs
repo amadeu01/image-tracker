@@ -24,6 +24,7 @@
 
 mod benchmark;
 mod jobs;
+mod lift;
 mod proposal;
 mod review;
 mod session;
@@ -334,6 +335,13 @@ pub struct AppState {
     /// The lift the user confirmed along with a proposal; `Unknown` for a
     /// manually placed seed or an unrecognised lift. Feeds rep segmentation.
     confirmed_lift: tracker_core::LiftType,
+    // -- lift.rs: the person's lift, and what runs record ----------------
+    /// The lift the person chose for this video; wins over `confirmed_lift`.
+    chosen_lift: Option<tracker_core::LiftType>,
+    /// What the automatic search said about the proposal behind the Seed.
+    app_answer: Option<lift::AppAnswer>,
+    /// How the run on screen was seeded, for its `.run.json`.
+    run_start: Option<lift::RunStart>,
     /// Why no proposal is on offer (pre-pass found nothing or failed), shown
     /// in the banner until a seed exists.
     prepass_notice: Option<String>,
@@ -441,6 +449,9 @@ impl AppState {
             suggested_tracker: None,
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
+            chosen_lift: None,
+            app_answer: None,
+            run_start: None,
             prepass_notice: None,
             live_reps: None,
             live_summary: None,

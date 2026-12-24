@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use crate::background::{self, Worker};
 use crate::partial_file::{self, PartialFile};
+use crate::run_info::{self, RunInfo};
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 use tracker_core::{
@@ -52,6 +53,9 @@ pub struct ExportJob {
     pub velocity: Option<Vec<VelocitySample>>,
     pub metrics: Vec<RepMetrics>,
     pub reps: Vec<Rep>,
+    /// `<stem>.run.json`: the lift these reps were counted for and who chose
+    /// it. `None` when no run is behind the results (tests).
+    pub run_info: Option<RunInfo>,
 }
 
 /// A handle to a running export job: the read side of its progress channel,
@@ -139,6 +143,13 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
     }
 }
 
+fn write_run_file(tx: &Sender<ExportMessage>, path: &Path, info: &RunInfo) {
+    let _ = tx.send(match run_info::write_run_info(path, info) {
+        Ok(()) => ExportMessage::Written(path.to_path_buf()),
+        Err(e) => ExportMessage::Error(e),
+    });
+}
+
 fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     let ExportJob {
         video_path,
@@ -151,6 +162,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         velocity,
         metrics,
         reps,
+        run_info,
     } = job;
 
     let (csv_path, json_path, reps_csv_path, reps_json_path, overlay_path) =
@@ -170,6 +182,9 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     );
     write_file(tx, &reps_csv_path, &export_reps_csv(&metrics));
     write_file(tx, &reps_json_path, &export_reps_json(&metrics));
+    if let Some(info) = run_info {
+        write_run_file(tx, &run_info::sidecar_path(&csv_path), &info);
+    }
 
     match render_overlay_video(
         &video_path,
@@ -536,6 +551,7 @@ mod tests {
             velocity: None,
             metrics: Vec::new(),
             reps: Vec::new(),
+            run_info: None,
         };
 
         let (tx, rx) = mpsc::channel();

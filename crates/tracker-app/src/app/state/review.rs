@@ -289,7 +289,7 @@ impl AppState {
             bar_path.clone(),
             self.calibration,
             reseed_count,
-            old.lift,
+            self.chosen_lift.unwrap_or(old.lift),
         );
         self.set_results(results);
     }

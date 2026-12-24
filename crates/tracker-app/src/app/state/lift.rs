@@ -1,0 +1,293 @@
+//! Which lift this is: the person's choice, the app's answer, and what a run
+//! records about both.
+//!
+//! A person's choice is kept apart from the app's answer and always wins, so
+//! an automatic answer can never overwrite it. It belongs to the video: it
+//! stays through Re-track, a new Seed and "New session", and goes with the
+//! `AppState` when another video is opened.
+
+use super::{AppState, EventLevel, Job, Seed};
+use crate::lift_choice::lift_label;
+use crate::run_info::{self, ChosenBy, RunInfo};
+use tracker_core::{LiftHint, LiftType, SeedProposal};
+
+/// What the automatic search said about the proposal that gave the Seed.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct AppAnswer {
+    hint: Option<LiftHint>,
+    reason: String,
+    plate_px: f64,
+}
+
+impl AppAnswer {
+    pub(super) fn of(p: &SeedProposal) -> Self {
+        Self {
+            hint: p.lift.hint,
+            reason: p.lift.reason.clone(),
+            plate_px: p.plate_diameter_px,
+        }
+    }
+}
+
+/// How the run on screen was started, for its `.run.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RunStart {
+    seed: Seed,
+    answer: Option<AppAnswer>,
+}
+
+impl AppState {
+    /// The lift a run started now would count reps for.
+    pub fn lift(&self) -> LiftType {
+        self.chosen_lift.unwrap_or(self.confirmed_lift)
+    }
+
+    /// The lift to show as chosen: the person's, else the one behind the
+    /// results, the pending proposal or the Seed, in that order.
+    pub fn shown_lift(&self) -> LiftType {
+        if let Some(lift) = self.chosen_lift {
+            lift
+        } else if let Some(results) = &self.results {
+            results.lift
+        } else if let Some(p) = &self.proposal {
+            p.lift.lift
+        } else {
+            self.confirmed_lift
+        }
+    }
+
+    /// What an unknown lift can still be narrowed down to.
+    pub fn lift_hint(&self) -> Option<LiftHint> {
+        match &self.proposal {
+            Some(p) => p.lift.hint,
+            None => self.app_answer.as_ref().and_then(|a| a.hint),
+        }
+    }
+
+    /// The lift can be chosen before and after tracking. Only the automatic
+    /// search may be running meanwhile: its answer never wins over a choice.
+    pub fn can_choose_lift(&self) -> bool {
+        matches!(self.job, Job::Idle | Job::FindingBar { .. })
+    }
+
+    /// The person says which lift this is. Results on screen are counted again
+    /// at once, without tracking again.
+    pub fn choose_lift(&mut self, lift: LiftType) {
+        if lift == LiftType::Unknown || !self.can_choose_lift() {
+            return;
+        }
+        let before = self.shown_lift();
+        if self.chosen_lift == Some(lift) {
+            return;
+        }
+        self.chosen_lift = Some(lift);
+        tracing::info!(?lift, "lift chosen");
+        self.push_event(
+            EventLevel::Info,
+            format!("lift chosen: {}", lift_label(lift)),
+        );
+        if before != lift && self.results.is_some() {
+            self.rebuild_results();
+            let reps = self.results.as_ref().map_or(0, |r| r.reps.len());
+            self.push_event(EventLevel::Info, format!("reps counted again: {reps}"));
+        }
+    }
+
+    /// Remembers how the run that is starting was seeded.
+    pub(super) fn note_run_start(&mut self, seed: Seed) {
+        self.run_start = Some(RunStart {
+            seed,
+            answer: self.app_answer.clone(),
+        });
+    }
+
+    /// The `.run.json` of the results `lift` was counted for.
+    pub(super) fn run_info(&self, lift: LiftType) -> Option<RunInfo> {
+        let start = self.run_start.as_ref()?;
+        let (lift_reason, lift_chosen_by) = match (self.chosen_lift, &start.answer) {
+            (Some(_), _) => (run_info::CHOSEN_BY_HAND, ChosenBy::Person),
+            (None, Some(answer)) => (answer.reason.as_str(), ChosenBy::App),
+            (None, None) => (run_info::NOT_LOOKED_FOR, ChosenBy::App),
+        };
+        Some(RunInfo {
+            lift: run_info::lift_name(lift).to_string(),
+            lift_reason: lift_reason.to_string(),
+            lift_chosen_by,
+            // A run in the window only ever starts from a person's Seed.
+            verified: true,
+            seed_frame: start.seed.frame_index,
+            seed: [start.seed.position.x, start.seed.position.y],
+            detected_plate_px: start.answer.as_ref().map(|a| a.plate_px),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::super::test_support::{deadlift_bar_path, dummy_tracking_handle, meta, TempVideo};
+    use super::super::Mode;
+    use super::*;
+    use crate::prepass_job::{PrepassHandle, PrepassMessage};
+    use crate::tracking::{self, TrackingRunState};
+    use tracker_core::{LiftClassification, PhaseOrder, Point};
+
+    fn proposal(lift: LiftType, hint: Option<LiftHint>) -> SeedProposal {
+        SeedProposal {
+            frame_index: 7,
+            position: Point::new(12.0, 34.0),
+            plate_diameter_px: 80.0,
+            lift: LiftClassification {
+                lift,
+                hint,
+                reason: "test reason".to_string(),
+            },
+            confidence: 0.87,
+        }
+    }
+
+    fn search(state: &mut AppState, found: SeedProposal) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        state.attach_prepass(PrepassHandle::new(rx, Arc::default()));
+        tx.send(PrepassMessage::Done(Ok(Some(found)))).unwrap();
+        assert!(state.poll_prepass());
+    }
+
+    fn state_with(lift: LiftType, hint: Option<LiftHint>) -> AppState {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        search(&mut state, proposal(lift, hint));
+        state
+    }
+
+    /// Finishes a run over the deadlift path, as the tracking worker would.
+    fn finish_run(state: &mut AppState) {
+        let (handle, tx) = tracking::TrackingHandle::for_test();
+        state.job = Job::Tracking {
+            handle,
+            paused: false,
+        };
+        state.tracking_run = TrackingRunState::started();
+        state.note_run_start(state.seed.expect("seeded"));
+        tx.send(tracking::TrackingMessage::Done(deadlift_bar_path()))
+            .unwrap();
+        assert!(state.poll_tracking());
+    }
+
+    #[test]
+    fn an_automatic_answer_never_overwrites_the_persons_choice() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        state.choose_lift(LiftType::Bench);
+        search(&mut state, proposal(LiftType::Deadlift, None));
+        assert_eq!(state.shown_lift(), LiftType::Bench);
+        state.confirm_proposal().unwrap();
+        assert_eq!(state.lift(), LiftType::Bench);
+    }
+
+    #[test]
+    fn the_choice_can_be_made_while_the_bar_is_searched_for() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        state.attach_prepass(PrepassHandle::new(rx, Arc::default()));
+        state.choose_lift(LiftType::Squat);
+        assert_eq!(state.lift(), LiftType::Squat);
+        assert!(state.is_finding_bar());
+    }
+
+    #[test]
+    fn the_person_can_correct_a_proposal_before_confirming_it() {
+        let mut state = state_with(LiftType::Squat, None);
+        assert_eq!(state.shown_lift(), LiftType::Squat);
+        state.choose_lift(LiftType::Deadlift);
+        assert_eq!(state.shown_lift(), LiftType::Deadlift);
+        assert!(state.seed.is_none(), "choosing confirms nothing");
+        state.confirm_proposal().unwrap();
+        assert_eq!(state.lift(), LiftType::Deadlift);
+    }
+
+    #[test]
+    fn the_choice_stays_when_the_bar_is_picked_again() {
+        let mut state = state_with(LiftType::Squat, None);
+        state.choose_lift(LiftType::Bench);
+        state.reject_proposal();
+        assert_eq!(state.lift(), LiftType::Bench);
+        state.set_mode(Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(1.0, 1.0)));
+        assert_eq!(state.lift(), LiftType::Bench);
+    }
+
+    #[test]
+    fn the_hint_stays_after_confirming_and_after_a_correcting_click() {
+        let hint = Some(LiftHint::SquatOrBench);
+        let mut state = state_with(LiftType::Unknown, hint);
+        assert_eq!(state.lift_hint(), hint);
+        state.confirm_proposal().unwrap();
+        assert_eq!(state.lift_hint(), hint);
+
+        let mut state = state_with(LiftType::Deadlift, None);
+        state.set_mode(Mode::PlacingSeed);
+        state.set_frame(7);
+        assert!(state.place_seed(Point::new(12.0, 34.0)));
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(state.lift()).unwrap();
+        assert_eq!(info.lift_reason, "test reason");
+        assert_eq!(info.detected_plate_px, Some(80.0));
+    }
+
+    #[test]
+    fn a_seed_far_from_the_proposal_forgets_the_apps_answer() {
+        let mut state = state_with(LiftType::Unknown, Some(LiftHint::SquatOrBench));
+        state.set_mode(Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift_hint(), None);
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(state.lift()).unwrap();
+        assert_eq!(info.lift_reason, run_info::NOT_LOOKED_FOR);
+        assert_eq!(info.detected_plate_px, None);
+    }
+
+    #[test]
+    fn a_new_choice_counts_the_reps_again_without_tracking() {
+        let video = TempVideo::new("lift-recount");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Unknown, None));
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.job = Job::Idle; // the export has ended
+        let orders = |s: &AppState| -> Vec<PhaseOrder> {
+            s.results().unwrap().reps.iter().map(|r| r.order).collect()
+        };
+        assert!(!orders(&state).contains(&PhaseOrder::ConcentricFirst));
+
+        state.choose_lift(LiftType::Deadlift);
+        assert_eq!(orders(&state), [PhaseOrder::ConcentricFirst]);
+        assert_eq!(state.shown_lift(), LiftType::Deadlift);
+        assert!(state.is_idle(), "nothing was started");
+        let info = state.run_info(state.results().unwrap().lift).unwrap();
+        assert_eq!(info.lift, "deadlift");
+        assert_eq!(info.lift_chosen_by, ChosenBy::Person);
+        assert!(info.verified);
+    }
+
+    #[test]
+    fn the_lift_cannot_be_changed_while_a_run_is_going() {
+        let mut state = state_with(LiftType::Squat, None);
+        state.job = Job::Tracking {
+            handle: dummy_tracking_handle(),
+            paused: false,
+        };
+        assert!(!state.can_choose_lift());
+        state.choose_lift(LiftType::Deadlift);
+        assert_ne!(state.lift(), LiftType::Deadlift);
+        assert!(state.busy_hint().is_some());
+    }
+
+    #[test]
+    fn not_chosen_cannot_be_chosen() {
+        let mut state = state_with(LiftType::Squat, None);
+        state.confirm_proposal().unwrap();
+        state.choose_lift(LiftType::Unknown);
+        assert_eq!(state.lift(), LiftType::Squat);
+    }
+}

@@ -246,6 +246,7 @@ pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
         velocity: None,
         metrics: Vec::new(),
         reps: Vec::new(),
+        run_info: None,
     })
 }
 

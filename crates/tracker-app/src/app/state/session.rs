@@ -217,15 +217,17 @@ impl AppState {
         // pixel) only when it lands within one plate diameter of it on the
         // proposal's frame; any other click carries no lift type.
         let kept_lift = self.lift_kept_by_correction(position);
+        let kept_answer = self.answer_kept_by_correction(position);
         self.clear_seed_proposal_state();
         self.confirmed_lift = kept_lift;
+        self.app_answer = kept_answer;
         self.set_seed_at_current_frame(position);
         if kept_lift != tracker_core::LiftType::Unknown {
             self.push_event(
                 EventLevel::Info,
                 format!(
                     "seed corrected; keeping proposed lift: {}",
-                    super::proposal::lift_label(kept_lift)
+                    crate::lift_choice::lift_label(kept_lift)
                 ),
             );
         }

@@ -221,6 +221,7 @@ impl AppState {
             paused: false,
         };
         self.clear_run_outputs();
+        self.note_run_start(seed);
         self.tracking_run = TrackingRunState::started();
         self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
@@ -295,11 +296,10 @@ impl AppState {
                 if let Ok(timebase) =
                     tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
                 {
-                    if let Some(summary) = self.tracking_run.live_summary(
-                        timebase,
-                        self.calibration,
-                        self.confirmed_lift,
-                    ) {
+                    if let Some(summary) =
+                        self.tracking_run
+                            .live_summary(timebase, self.calibration, self.lift())
+                    {
                         self.live_reps = Some(summary.completed_reps);
                         self.live_summary = Some(summary);
                     }
@@ -366,7 +366,7 @@ impl AppState {
             bar_path,
             self.calibration,
             self.tracking_run.reseed_count,
-            self.confirmed_lift,
+            self.lift(),
         )
     }
 
@@ -516,6 +516,7 @@ impl AppState {
             velocity: results.velocity.as_ref().ok().cloned(),
             metrics: results.metrics.clone(),
             reps: results.reps.clone(),
+            run_info: self.run_info(results.lift),
         };
         self.exported_files.clear();
         self.export_errors.clear();
