@@ -13,10 +13,11 @@ use std::sync::atomic::AtomicBool;
 
 use tracker_core::{
     all_rep_metrics, export_csv, export_json, export_reps_csv, export_reps_json, hue_histogram,
-    recommend_marker_hues, segment_reps, velocity_series, Calibration, HueHistogramConfig, Point,
-    Preprocessor, Source,
+    recommend_marker_hues, segment_reps_for_lift, velocity_series, Calibration, HueHistogramConfig,
+    LiftType, Point, Preprocessor, Source,
 };
 
+use crate::counting_start::counting_start_note;
 use crate::ffprobe;
 use crate::frame_cache::FrameDecoder;
 use crate::overlay_export::render_overlay_video;
@@ -24,12 +25,18 @@ use crate::partial_file;
 use crate::seek_source::SeekingFrameDecoder;
 use crate::tracking;
 
+mod seed;
+use seed::run_warnings;
+pub use seed::{lift_line, resolve_seed, write_run_sidecar, AutoSeedInfo, ResolvedSeed};
+
 /// Parsed `track` subcommand arguments.
 #[derive(Debug)]
 pub struct TrackArgs {
     pub video_path: PathBuf,
-    pub seed_frame: u64,
-    pub seed: Point,
+    /// `--seed-frame`/`--seed` are given together (manual) or not at all
+    /// (auto: the pre-pass proposes the seed and the lift type).
+    pub seed_frame: Option<u64>,
+    pub seed: Option<Point>,
     pub out_dir: PathBuf,
     /// Optional tracker tuning overrides (task 3.6): `--patch-radius`,
     /// `--search-radius`, `--min-score`, `--update-threshold`,
@@ -50,6 +57,37 @@ pub struct TrackArgs {
     /// computed in m/s/meters instead of px/s/px.
     pub cal_points: Option<(Point, Point)>,
     pub cal_length_m: Option<f64>,
+    /// `--lift squat|bench|deadlift`: the lift the person says it is. Wins
+    /// over the automatic answer.
+    pub lift: Option<LiftType>,
+}
+
+/// What `track --help` prints.
+pub const TRACK_HELP: &str = "\
+Follow the bar in a video and count the reps.
+
+usage: tracker-app track <video> [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir>
+
+  --out <dir>        where the results are written
+  --seed-frame N     frame on which you mark the bar, together with --seed
+  --seed X,Y         where the bar is on that frame, in pixels
+                     (leave both out to let the app look for the bar)
+  --lift squat|bench|deadlift
+                     say which lift it is: Squat, Bench press or Deadlift.
+                     Reps are counted for that lift, and your choice wins over
+                     the app's own answer. Bench press is not tested on real
+                     video yet.
+  --cal x1,y1,x2,y2  two points a known distance apart, with --cal-length-m,
+  --cal-length-m M   to get meters instead of pixels
+
+more: --tracker auto|template|color|circle, --filter gaussian:S|median:K,
+--patch-radius, --search-radius, --min-score, --update-threshold,
+--anchor-floor, --coast-limit, --reacquire-min-score
+";
+
+/// Whether the person asked for help rather than a run.
+pub fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
 }
 
 /// Everything that can go wrong parsing CLI args, probing, tracking, or
@@ -102,6 +140,7 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
     let mut tracker_selection = tracking::TrackerSelection::default();
     let mut cal_points: Option<(Point, Point)> = None;
     let mut cal_length_m: Option<f64> = None;
+    let mut lift: Option<LiftType> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -119,6 +158,13 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
                 let x: f64 = x.trim().parse().map_err(|_| format!("bad --seed x: {v}"))?;
                 let y: f64 = y.trim().parse().map_err(|_| format!("bad --seed y: {v}"))?;
                 seed = Some(Point::new(x, y));
+                i += 2;
+            }
+            "--lift" => {
+                let v = args
+                    .get(i + 1)
+                    .ok_or("--lift needs a value: squat, bench or deadlift")?;
+                lift = Some(crate::lift_choice::parse_lift(v)?);
                 i += 2;
             }
             "--out" => {
@@ -207,16 +253,35 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
         }
     }
 
+    if seed_frame.is_some() != seed.is_some() {
+        return Err(
+            "--seed-frame and --seed must be given together (or neither, to auto-detect the bar)"
+                .into(),
+        );
+    }
+
     Ok(TrackArgs {
         video_path: video_path.ok_or("missing <video> argument")?,
-        seed_frame: seed_frame.ok_or("missing --seed-frame")?,
-        seed: seed.ok_or("missing --seed")?,
+        seed_frame,
+        seed,
         out_dir: out_dir.ok_or("missing --out")?,
         tuning,
         tracker_selection,
         cal_points,
         cal_length_m,
+        lift,
     })
+}
+
+/// Rep segmentation honouring the lift's phase order (a deadlift is
+/// concentric-first); `Unknown` keeps the eccentric-first default.
+fn segment_run_reps(
+    lift: LiftType,
+    velocity: &[tracker_core::VelocitySample],
+    calibration: Option<&Calibration>,
+    plate_px: Option<f64>,
+) -> Vec<tracker_core::Rep> {
+    segment_reps_for_lift(lift, velocity, tracking::rep_config(calibration, plate_px))
 }
 
 /// Runs the `track` subcommand: probe -> track (blocking, on this thread) ->
@@ -233,14 +298,58 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     std::fs::create_dir_all(&args.out_dir)
         .map_err(|e| format!("failed to create out dir {}: {e}", args.out_dir.display()))?;
 
+    let manual = args.seed_frame.zip(args.seed);
+    let seed = if let Some((frame_index, position)) = manual {
+        ResolvedSeed::manual(frame_index, position)
+    } else {
+        let frame_count = metadata.frame_count.ok_or_else(|| {
+            "could not determine the video's frame count for auto-detection; \
+             pass --seed-frame and --seed manually"
+                .to_string()
+        })?;
+        let mut decoder = SeekingFrameDecoder::new(
+            args.video_path.clone(),
+            metadata.display_width(),
+            metadata.display_height(),
+            metadata.fps_num,
+            metadata.fps_den,
+        );
+        let mut last_decile = 0;
+        let seed = resolve_seed(None, &mut decoder, frame_count, |done, total| {
+            let decile = done * 10 / total.max(1);
+            if decile > last_decile {
+                last_decile = decile;
+                eprintln!("pre-pass: {}% ({done}/{total} samples)", decile * 10);
+            }
+        })?;
+        if let Some(auto) = &seed.auto {
+            println!(
+                "seed proposal: frame {} at ({:.1}, {:.1}), plate {:.1} px, confidence {:.2}",
+                seed.frame_index,
+                seed.position.x,
+                seed.position.y,
+                auto.detected_plate_px,
+                auto.confidence
+            );
+            println!("UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed");
+            if let Some(note) =
+                counting_start_note(seed.frame_index, metadata.fps_num, metadata.fps_den)
+            {
+                println!("{note}");
+            }
+        }
+        seed
+    };
+    let seed = seed.choose(args.lift);
+
     let handle = tracking::spawn_tracking(tracking::TrackingJob {
         video_path: args.video_path.clone(),
         width: metadata.display_width(),
         height: metadata.display_height(),
         fps_num: metadata.fps_num,
         fps_den: metadata.fps_den,
-        seed_frame_index: args.seed_frame,
-        seed_position: args.seed,
+        seed_frame_index: seed.frame_index,
+        seed_position: seed.position,
         tracker_config: tracking::tracker_config(args.tuning.clone()),
         session_config: tracking::session_config(args.tuning.clone()),
         tracker_selection: args.tracker_selection,
@@ -354,6 +463,11 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         _ => None,
     };
 
+    let seed = seed.after_tracking(bar_path.points());
+    if let Some(line) = lift_line(&seed) {
+        println!("{line}");
+    }
+
     // Velocity/rep metrics (task 5.2-5.4): best-effort -- a bar path too
     // short to differentiate (e.g. a single point) just yields no
     // velocity/reps rather than failing the whole run. But a failure here
@@ -383,10 +497,12 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     // m/s, so with a `Calibration` the dead-band must be overridden much
     // smaller (per `rep.rs`'s own doc comment) or every sample stays
     // `Idle` and zero reps are ever detected.
-    let rep_config = tracking::rep_segmentation_config(cal.is_some());
     let reps = velocity
         .as_ref()
-        .map(|v| segment_reps(v, rep_config))
+        .map(|v| {
+            let plate_px = seed.auto.as_ref().map(|a| a.detected_plate_px);
+            segment_run_reps(seed.lift, v, cal.as_ref(), plate_px)
+        })
         .unwrap_or_default();
     let metrics = velocity
         .as_ref()
@@ -409,6 +525,13 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     )?;
     write_export(&reps_csv_path, &export_reps_csv(&metrics))?;
     write_export(&reps_json_path, &export_reps_json(&metrics))?;
+    let run_info = write_run_sidecar(&args.out_dir, stem, &seed)?;
+    let unverified = if seed.auto.is_some() {
+        " (UNVERIFIED)"
+    } else {
+        ""
+    };
+    println!("run info{unverified} -> {}", run_info.display());
     tracing::info!(
         csv_path = %csv_path.display(),
         json_path = %json_path.display(),
@@ -445,6 +568,14 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         json_path.display(),
         overlay_path.display(),
     );
+
+    let gave_up = run_state.session_state == Some(tracker_core::SessionState::Lost);
+    let gaps = bar_path.gaps().len() as u64;
+    let path = bar_path.points();
+    let found_reps = metrics.len();
+    for warning in run_warnings(&seed, path, found_reps, gaps, reseed_events, gave_up) {
+        println!("{warning}");
+    }
 
     for (i, m) in metrics.iter().enumerate() {
         let unit = match m.unit {
@@ -610,8 +741,8 @@ mod tests {
 
         let parsed = parse_track_args(&args).unwrap();
         assert_eq!(parsed.video_path, PathBuf::from("video.mp4"));
-        assert_eq!(parsed.seed_frame, 42);
-        assert_eq!(parsed.seed, Point::new(10.5, 20.25));
+        assert_eq!(parsed.seed_frame, Some(42));
+        assert_eq!(parsed.seed, Some(Point::new(10.5, 20.25)));
         assert_eq!(parsed.out_dir, PathBuf::from("out/dir"));
         assert_eq!(parsed.tuning.patch_radius, None);
         assert_eq!(parsed.tuning.search_radius, None);
@@ -971,5 +1102,344 @@ mod tests {
             .map(String::from)
             .collect();
         assert!(parse_advise_args(&args).is_err());
+    }
+
+    // --- auto mode (no seed) ---
+
+    fn sv(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn track_args_without_seed_means_auto() {
+        let a = parse_track_args(&sv(&["v.mp4", "--out", "o"])).unwrap();
+        assert_eq!(a.seed_frame, None);
+        assert_eq!(a.seed, None);
+    }
+
+    #[test]
+    fn track_args_with_only_one_of_seed_and_seed_frame_is_a_usage_error() {
+        let e = parse_track_args(&sv(&["v.mp4", "--seed-frame", "3", "--out", "o"])).unwrap_err();
+        assert!(e.contains("--seed-frame") && e.contains("--seed"), "{e}");
+        let e = parse_track_args(&sv(&["v.mp4", "--seed", "1,2", "--out", "o"])).unwrap_err();
+        assert!(e.contains("--seed-frame") && e.contains("--seed"), "{e}");
+    }
+
+    #[test]
+    fn track_args_with_seed_is_unchanged() {
+        let a = parse_track_args(&sv(&[
+            "v.mp4",
+            "--seed-frame",
+            "3",
+            "--seed",
+            "1.5,2",
+            "--out",
+            "o",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (a.seed_frame, a.seed),
+            (Some(3), Some(Point::new(1.5, 2.0)))
+        );
+    }
+
+    struct NoPlate;
+    impl FrameDecoder for NoPlate {
+        type Error = String;
+        type Frame = tracker_core::Frame;
+        fn decode_frame(&mut self, _i: u64) -> Result<Self::Frame, String> {
+            Ok(tracker_core::Frame::new(120, 160, vec![90; 120 * 160 * 3]).unwrap())
+        }
+    }
+
+    #[test]
+    fn auto_run_with_no_proposal_returns_clear_error_not_panic() {
+        let err = resolve_seed(None, &mut NoPlate, 40, |_, _| {}).unwrap_err();
+        assert!(
+            err.contains("no bar") && err.contains("--seed-frame"),
+            "{err}"
+        );
+    }
+
+    fn lift_args(extra: &[&str]) -> Result<TrackArgs, CliError> {
+        let mut args = vec!["v.mp4", "--out", "o"];
+        args.extend_from_slice(extra);
+        parse_track_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_lift_can_be_chosen_with_and_without_a_seed() {
+        assert_eq!(lift_args(&[]).unwrap().lift, None);
+        assert_eq!(
+            lift_args(&["--lift", "bench"]).unwrap().lift,
+            Some(tracker_core::LiftType::Bench)
+        );
+        let seeded = lift_args(&["--seed-frame", "3", "--seed", "1,2", "--lift", "deadlift"]);
+        assert_eq!(seeded.unwrap().lift, Some(tracker_core::LiftType::Deadlift));
+    }
+
+    #[test]
+    fn a_wrong_or_missing_lift_word_is_refused() {
+        let e = lift_args(&["--lift", "press"]).unwrap_err();
+        assert!(e.contains("squat, bench or deadlift"), "{e}");
+        assert!(lift_args(&["--lift"]).unwrap_err().contains("squat"));
+    }
+
+    #[test]
+    fn a_chosen_lift_wins_over_the_automatic_answer() {
+        let auto = auto_seed().choose(Some(tracker_core::LiftType::Bench));
+        assert_eq!(auto.lift, tracker_core::LiftType::Bench);
+        let kept = auto_seed().choose(None);
+        assert_eq!(kept.lift, tracker_core::LiftType::Deadlift);
+        assert_eq!(
+            lift_line(&auto).unwrap(),
+            "lift: Bench press (chosen with --lift). Not tested on real video yet"
+        );
+        assert_eq!(
+            lift_line(&kept).unwrap(),
+            "lift: Deadlift (rises from floor)"
+        );
+    }
+
+    #[test]
+    fn an_unknown_lift_asks_the_person_to_choose() {
+        let mut seed = auto_seed();
+        seed.lift = tracker_core::LiftType::Unknown;
+        assert_eq!(
+            lift_line(&seed).unwrap(),
+            "lift: Not chosen (rises from floor)\nWhich lift is this? Please choose. \
+             Use --lift squat|bench|deadlift"
+        );
+        let auto = seed.auto.as_mut().unwrap();
+        auto.hint = Some(tracker_core::LiftHint::SquatOrBench);
+        auto.lift_reason = "Squat or bench press: please choose (down and up 1 plates)".into();
+        let line = lift_line(&seed).unwrap();
+        assert_eq!(line.matches("please choose").count(), 1, "{line}");
+        assert!(
+            line.ends_with("Choose with --lift squat|bench|deadlift"),
+            "{line}"
+        );
+        // A manual seed without --lift says nothing, as before.
+        assert_eq!(lift_line(&manual_seed()), None);
+    }
+
+    #[test]
+    fn the_tracked_path_names_a_cut_off_squat_over_the_search_but_not_over_the_person() {
+        use tracker_core::LiftType;
+        let (plate, path) = crate::recorded_paths::recorded("SQUAT_A");
+        // Unknown, and a wrong automatic answer alike.
+        for searched in [LiftType::Unknown, LiftType::Deadlift] {
+            let mut seed = auto_seed();
+            seed.lift = searched;
+            seed.auto.as_mut().unwrap().detected_plate_px = plate;
+            let named = seed.clone().after_tracking(&path);
+            assert_eq!(named.lift, LiftType::Squat);
+            let line = lift_line(&named).unwrap();
+            assert!(
+                line.starts_with("lift: Squat (from the tracked path"),
+                "{line}"
+            );
+            assert!(line.ends_with("use --lift to change it)"), "{line}");
+            let info = sidecar(&fresh_dir("from-path"), "clip", &named);
+            assert_eq!(info.lift, "squat");
+            assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
+
+            let chosen = seed.choose(Some(LiftType::Bench)).after_tracking(&path);
+            assert_eq!(chosen.lift, LiftType::Bench);
+        }
+        // No plate size with a manual seed: nothing is named.
+        assert_eq!(manual_seed().after_tracking(&path).lift, LiftType::Unknown);
+    }
+
+    #[test]
+    fn a_tracked_path_that_is_no_cut_off_squat_keeps_the_answer() {
+        for name in ["DEADLIFT_PHONE_A", "DEADLIFT_PHONE_B"] {
+            let (plate, path) = crate::recorded_paths::recorded(name);
+            let mut seed = auto_seed();
+            seed.auto.as_mut().unwrap().detected_plate_px = plate;
+            assert_eq!(seed.clone().after_tracking(&path), seed, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_help_explains_the_lift_option() {
+        for wanted in ["--lift squat|bench|deadlift", "Bench press", "count"] {
+            assert!(TRACK_HELP.contains(wanted), "{wanted}");
+        }
+        assert!(wants_help(&["v.mp4".to_string(), "--help".to_string()]));
+        assert!(wants_help(&["-h".to_string()]));
+        assert!(!wants_help(&["v.mp4".to_string()]));
+    }
+
+    #[test]
+    fn manual_seed_resolves_without_touching_the_decoder() {
+        struct Panics;
+        impl FrameDecoder for Panics {
+            type Error = String;
+            type Frame = tracker_core::Frame;
+            fn decode_frame(&mut self, _i: u64) -> Result<Self::Frame, String> {
+                panic!("manual seed must not run the pre-pass");
+            }
+        }
+        let r = resolve_seed(Some((7, Point::new(1.0, 2.0))), &mut Panics, 40, |_, _| {}).unwrap();
+        assert_eq!((r.frame_index, r.position), (7, Point::new(1.0, 2.0)));
+        assert!(r.auto.is_none());
+        assert_eq!(r.lift, tracker_core::LiftType::Unknown);
+    }
+
+    fn sidecar(dir: &Path, stem: &str, seed: &ResolvedSeed) -> crate::run_info::RunInfo {
+        let path = write_run_sidecar(dir, stem, seed).unwrap();
+        crate::run_info::read_run_info(&path).unwrap().unwrap()
+    }
+
+    #[test]
+    fn manual_run_records_that_no_lift_was_looked_for() {
+        let info = sidecar(&fresh_dir("nolift"), "clip", &manual_seed());
+        assert_eq!(info.lift, "unknown");
+        assert_eq!(info.lift_reason, crate::run_info::NOT_LOOKED_FOR);
+        assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
+        assert!(info.verified);
+        assert_eq!(info.detected_plate_px, None);
+    }
+
+    #[test]
+    fn a_chosen_lift_is_recorded_as_the_persons() {
+        for seed in [manual_seed(), auto_seed()] {
+            let seed = seed.choose(Some(tracker_core::LiftType::Bench));
+            let info = sidecar(&fresh_dir("person"), "clip", &seed);
+            assert_eq!(info.lift, "bench");
+            assert_eq!(info.lift_reason, crate::run_info::CHOSEN_BY_HAND);
+            assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::Person);
+        }
+    }
+
+    fn manual_seed() -> ResolvedSeed {
+        ResolvedSeed {
+            frame_index: 0,
+            position: Point::new(0.0, 0.0),
+            lift: tracker_core::LiftType::Unknown,
+            auto: None,
+            lift_chosen: false,
+            lift_from_path: false,
+        }
+    }
+
+    fn auto_seed() -> ResolvedSeed {
+        ResolvedSeed {
+            frame_index: 12,
+            position: Point::new(3.0, 4.0),
+            lift: tracker_core::LiftType::Deadlift,
+            auto: Some(AutoSeedInfo {
+                lift_reason: "rises from floor".into(),
+                detected_plate_px: 88.0,
+                lift: LiftType::Squat,
+                confidence: 0.9,
+                hint: None,
+            }),
+            lift_chosen: false,
+            lift_from_path: false,
+        }
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cli-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn manual_run_replaces_a_stale_sidecar_for_its_stem() {
+        let dir = fresh_dir("stale");
+        sidecar(&dir, "clip", &auto_seed());
+        assert_eq!(sidecar(&dir, "clip", &manual_seed()).lift, "unknown");
+    }
+
+    #[test]
+    fn manual_run_leaves_other_stems_sidecars_alone() {
+        let dir = fresh_dir("others");
+        sidecar(&dir, "other", &auto_seed());
+        sidecar(&dir, "clip", &manual_seed());
+        let other = crate::run_info::read_run_info(&dir.join("other.run.json"));
+        assert_eq!(other.unwrap().unwrap().lift, "deadlift");
+    }
+
+    #[test]
+    fn only_an_automatic_run_warns_that_the_bar_was_lost() {
+        assert_eq!(
+            run_warnings(&auto_seed(), &[], 0, 1, 3, false),
+            ["The bar was lost 3 times. Check the path against the video."]
+        );
+        let manual = ResolvedSeed::manual(0, Point::new(1.0, 1.0));
+        assert!(run_warnings(&manual, &[], 0, 1, 3, false).is_empty());
+    }
+
+    #[test]
+    fn auto_run_overwrites_an_existing_sidecar() {
+        let dir = fresh_dir("overwrite");
+        std::fs::write(dir.join("clip.run.json"), "stale").unwrap();
+        let p = write_run_sidecar(&dir, "clip", &auto_seed()).unwrap();
+        let info = crate::run_info::read_run_info(&p).unwrap().unwrap();
+        assert_eq!(info.seed_frame, 12);
+    }
+
+    #[test]
+    fn auto_run_writes_unverified_sidecar() {
+        let dir = std::env::temp_dir().join(format!("cli-sidecar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = ResolvedSeed {
+            frame_index: 12,
+            position: Point::new(3.0, 4.0),
+            lift: tracker_core::LiftType::Deadlift,
+            auto: Some(AutoSeedInfo {
+                lift_reason: "rises from floor".into(),
+                detected_plate_px: 88.0,
+                lift: LiftType::Squat,
+                confidence: 0.9,
+                hint: None,
+            }),
+            lift_chosen: false,
+            lift_from_path: false,
+        };
+        let p = write_run_sidecar(&dir, "clip", &r).unwrap();
+        let info = crate::run_info::read_run_info(&p).unwrap().unwrap();
+        assert_eq!(info.lift, "deadlift");
+        assert!(!info.verified);
+        assert_eq!(info.seed_frame, 12);
+        assert_eq!(info.detected_plate_px, Some(88.0));
+        assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
+        assert_eq!(info.seed, [3.0, 4.0]);
+        assert_eq!(info.lift_reason, "rises from floor");
+    }
+
+    #[test]
+    fn deadlift_lift_threads_concentric_first_reps_through_segmentation() {
+        use tracker_core::{LiftType, PhaseOrder, VelocitySample, VelocityUnit};
+        let mut vys = vec![0.0; 10];
+        vys.extend(vec![-200.0; 30]); // pull
+        vys.extend(vec![200.0; 30]); // lower
+        vys.extend(vec![0.0; 10]);
+        let velocity: Vec<VelocitySample> = vys
+            .iter()
+            .enumerate()
+            .map(|(i, &vy)| VelocitySample {
+                frame_index: i as u64,
+                t_seconds: i as f64 / 30.0,
+                vx: 0.0,
+                vy,
+                speed: vy.abs(),
+                unit: VelocityUnit::PixelsPerSecond,
+                from_interpolated: false,
+            })
+            .collect();
+        let dl = segment_run_reps(LiftType::Deadlift, &velocity, None, None);
+        assert_eq!(dl.len(), 1);
+        assert_eq!(dl[0].order, PhaseOrder::ConcentricFirst);
+        assert_eq!(dl[0].bottom_index(), 10);
+        assert_eq!(*dl[0].concentric_span().start(), 10);
+        // Unknown keeps today's eccentric-first behaviour.
+        for r in segment_run_reps(LiftType::Unknown, &velocity, None, None) {
+            assert_eq!(r.order, PhaseOrder::EccentricFirst);
+        }
     }
 }

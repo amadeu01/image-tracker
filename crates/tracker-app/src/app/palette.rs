@@ -50,12 +50,17 @@ pub fn status_color(dark_mode: bool, kind: StatusKind) -> Color32 {
     } else {
         match kind {
             StatusKind::Error => Color32::from_rgb(180, 30, 30),
-            StatusKind::Warn => Color32::from_rgb(150, 105, 0),
+            StatusKind::Warn => Color32::from_rgb(125, 87, 0),
             StatusKind::Success => Color32::from_rgb(20, 120, 40),
             StatusKind::Neutral => Color32::from_rgb(90, 90, 90),
             StatusKind::Info => Color32::from_rgb(20, 90, 190),
         }
     }
+}
+
+/// The faint fill behind a warning, on which the warning colour still reads.
+pub fn warn_tint(dark_mode: bool) -> Color32 {
+    status_color(dark_mode, StatusKind::Warn).gamma_multiply(0.12)
 }
 
 /// Background/text pair for the mode banner (`banner.rs`), one per
@@ -392,6 +397,29 @@ mod tests {
                 contrast_ratio(light, LIGHT_PANEL_BG) >= 3.0,
                 "{kind:?} light-mode color {light:?} too low contrast on light panel"
             );
+        }
+    }
+
+    #[test]
+    fn warning_text_reads_on_every_ground_it_stands_on() {
+        for dark_mode in [true, false] {
+            let text = status_color(dark_mode, StatusKind::Warn);
+            let chrome = chrome_palette(dark_mode);
+            for ground in [chrome.panel_bg, chrome.side_bg] {
+                let tint = warn_tint(dark_mode);
+                // egui blends premultiplied colours as they are.
+                let rest = 1.0 - f32::from(tint.a()) / 255.0;
+                let mix = |over: u8, under: u8| over + (f32::from(under) * rest) as u8;
+                let tinted = Color32::from_rgb(
+                    mix(tint.r(), ground.r()),
+                    mix(tint.g(), ground.g()),
+                    mix(tint.b(), ground.b()),
+                );
+                for bg in [ground, tinted] {
+                    let ratio = contrast_ratio(text, bg);
+                    assert!(ratio >= 4.5, "dark={dark_mode} {bg:?}: {ratio:.2}");
+                }
+            }
         }
     }
 

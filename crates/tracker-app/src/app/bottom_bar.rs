@@ -4,6 +4,8 @@
 
 use eframe::egui;
 
+use super::tab_focus::greyable;
+
 use super::icons::{self, Icon};
 use super::palette::{self, StatusKind};
 use super::state::{format_clip_time, AppState};
@@ -32,21 +34,21 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                 return;
             };
             let file_name = state
-                .video_path
+                .video_path()
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| state.video_path.display().to_string());
+                .unwrap_or_else(|| state.video_path().display().to_string());
             let left_summary = format!(
                 "{}  ·  frame {}/{}  ·  {}",
                 file_name,
-                state.current_frame,
-                state.metadata.frame_count.unwrap_or(0).saturating_sub(1),
+                state.current_frame(),
+                state.metadata().frame_count.unwrap_or(0).saturating_sub(1),
                 state.status_line(),
             );
-            let left_tooltip = format!("{}\n{}", state.video_path.display(), state.status_line());
+            let left_tooltip = format!("{}\n{}", state.video_path().display(), state.status_line());
             let tracking_active = state.is_tracking()
-                || state.tracking_run.error.is_some()
-                || state.bar_path.is_some();
+                || state.tracking_run().error.is_some()
+                || state.bar_path().is_some();
 
             // Place errors and live tracking status on the right first so they
             // are never clipped off-screen, while the left-hand file/mode
@@ -75,7 +77,7 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                         ui.separator();
                     }
                     if tracking_active {
-                        let is_error = state.tracking_run.error.is_some();
+                        let is_error = state.tracking_run().error.is_some();
                         let is_paused = state.is_awaiting_reseed();
                         let color = if is_error {
                             palette::status_color(dark_mode, StatusKind::Error)
@@ -84,7 +86,7 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                         } else {
                             palette::status_color(dark_mode, StatusKind::Success)
                         };
-                        let line = state.tracking_run.status_line();
+                        let line = state.tracking_run().status_line();
                         ui.add(
                             egui::Label::new(egui::RichText::new(&line).monospace().color(color))
                                 .truncate(),
@@ -158,14 +160,14 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
         };
         show_rep_segments(ui, state);
         let can_scrub = state.can_scrub();
-        let has_reps = state.results.as_ref().is_some_and(|r| !r.reps.is_empty());
-        let max = state.metadata.frame_count.unwrap_or(1).saturating_sub(1);
+        let has_reps = state.results().is_some_and(|r| !r.reps.is_empty());
+        let max = state.metadata().frame_count.unwrap_or(1).saturating_sub(1);
         let timecode = format_clip_time(
-            state.current_frame,
-            state.metadata.fps_num,
-            state.metadata.fps_den,
+            state.current_frame(),
+            state.metadata().fps_num,
+            state.metadata().fps_den,
         );
-        let readout = format!("{} / {} · {timecode}", state.current_frame, max);
+        let readout = format!("{} / {} · {timecode}", state.current_frame(), max);
 
         ui.horizontal(|ui| {
             // Bigger prev/next buttons (10.6) -- easier click targets than
@@ -196,14 +198,17 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             let target_slider_w = (ui.available_width() - fixed_w).max(100.0);
 
             ui.add_enabled_ui(can_scrub, |ui| {
-                if ui
-                    .add_sized(button_size, egui::Button::new("<< prev"))
+                let step = |ui: &mut egui::Ui, label| {
+                    let button = egui::Button::new(label).min_size(button_size);
+                    greyable(ui, can_scrub, button)
+                };
+                if step(ui, "<< prev")
                     .on_hover_text("previous frame (Left arrow)")
                     .clicked()
                 {
                     state.prev_frame();
                 }
-                let mut frame_val = state.current_frame;
+                let mut frame_val = state.current_frame();
                 let prev_slider_w = ui.spacing().slider_width;
                 ui.spacing_mut().slider_width = target_slider_w;
                 let slider = ui
@@ -213,8 +218,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                 if slider.changed() {
                     state.scrub_frame(frame_val as i64);
                 }
-                if ui
-                    .add_sized(button_size, egui::Button::new("next >>"))
+                if step(ui, "next >>")
                     .on_hover_text("next frame (Right arrow)")
                     .clicked()
                 {
@@ -239,7 +243,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                     .inner
                     .clicked()
                 {
-                    let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
+                    let target = state.rep_clip().or(state.selected_rep()).unwrap_or(0);
                     state.toggle_rep_clip(target);
                 }
             }
@@ -276,7 +280,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
 /// coarse seek (the design notes' deviation: the slider below stays for
 /// fine scrub).
 fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
-    let bounds: Vec<(u64, u64)> = match &state.results {
+    let bounds: Vec<(u64, u64)> = match state.results() {
         Some(results) if !results.reps.is_empty() => (0..results.reps.len())
             .filter_map(|i| results.rep_frame_bounds(i))
             .collect(),
@@ -285,7 +289,7 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
     if bounds.is_empty() {
         return;
     }
-    let total = state.metadata.frame_count.unwrap_or(1).saturating_sub(1);
+    let total = state.metadata().frame_count.unwrap_or(1).saturating_sub(1);
     if total == 0 {
         return;
     }
@@ -315,7 +319,7 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
             egui::pos2(frac_x(left), rect.top() + SEGMENT_INSET),
             egui::pos2(frac_x(left + width), rect.bottom() - SEGMENT_INSET),
         );
-        let selected = state.selected_rep == Some(i);
+        let selected = state.selected_rep() == Some(i);
         let fill = chrome
             .accent
             .gamma_multiply(if selected { 0.45 } else { 0.16 });
@@ -328,7 +332,7 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     // Playhead: 2px vline at the current frame.
-    let playhead_x = frac_x((state.current_frame as f64 / total as f64).clamp(0.0, 1.0) as f32);
+    let playhead_x = frac_x((state.current_frame() as f64 / total as f64).clamp(0.0, 1.0) as f32);
     painter.rect_filled(
         egui::Rect::from_min_max(
             egui::pos2(playhead_x - 1.0, rect.top()),
@@ -342,7 +346,7 @@ fn show_rep_segments(ui: &mut egui::Ui, state: &mut AppState) {
     // sets `rep_clip`; nothing arms it yet, but the drawing seam is 13.2's).
     if let Some(clip_bounds) = state
         .rep_clip()
-        .and_then(|i| state.results.as_ref()?.rep_frame_bounds(i))
+        .and_then(|i| state.results()?.rep_frame_bounds(i))
     {
         let (left, width) = segment_fraction(clip_bounds.0, clip_bounds.1, total);
         for frac in [left, left + width] {

@@ -305,7 +305,7 @@ pub fn render_rep_bottoms(
     let tick_half_width: i64 = 8;
     let tick_height: i64 = 3;
     for rep in reps {
-        let Some(&frame_index) = velocity_frame_indices.get(rep.bottom) else {
+        let Some(&frame_index) = velocity_frame_indices.get(rep.bottom_index()) else {
             continue;
         };
         if frame_index > current_frame_index {
@@ -525,9 +525,11 @@ mod tests {
         let path = BarPath::new(&samples, &[], tb(), 0);
         let velocity_frame_indices = vec![0u64, 1, 2];
         let reps = vec![Rep {
+            order: crate::rep::PhaseOrder::EccentricFirst,
             eccentric_start: 0,
             bottom: 1,
             concentric_start: 1,
+            concentric_stop: 2,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();
@@ -546,9 +548,11 @@ mod tests {
         let path = BarPath::new(&samples, &[], tb(), 0);
         let velocity_frame_indices = vec![0u64, 1, 2];
         let reps = vec![Rep {
+            order: crate::rep::PhaseOrder::EccentricFirst,
             eccentric_start: 0,
             bottom: 1,
             concentric_start: 1,
+            concentric_stop: 2,
             concentric_end: 2,
         }];
         let style = OverlayStyle::builder().show_legend(false).build();

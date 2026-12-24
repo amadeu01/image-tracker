@@ -8,7 +8,7 @@
 //! `mod.rs` since it's derived from `jobs.rs`'s tracking state, not owned by
 //! this concern.
 
-use super::{AppState, EventLevel};
+use super::{AppState, EventLevel, Job};
 use crate::frame_cache::clamp_frame_index;
 
 /// What clicking on the frame view currently does.
@@ -61,6 +61,29 @@ impl WorkflowStep {
 }
 
 impl AppState {
+    /// Path of the video this session is for.
+    pub fn video_path(&self) -> &std::path::Path {
+        &self.video_path
+    }
+
+    pub fn metadata(&self) -> &crate::ffprobe::VideoMetadata {
+        &self.metadata
+    }
+
+    /// The frame currently shown / scrubbed to.
+    pub fn current_frame(&self) -> u64 {
+        self.current_frame
+    }
+
+    /// The Seed, once placed.
+    pub fn seed(&self) -> Option<Seed> {
+        self.seed
+    }
+
+    pub fn calibration(&self) -> Option<&tracker_core::Calibration> {
+        self.calibration.as_ref()
+    }
+
     /// The current click mode.
     pub fn mode(&self) -> Mode {
         self.mode
@@ -76,6 +99,19 @@ impl AppState {
         self.last_calibration_segment
     }
 
+    /// The probe's frame count is an estimate, and a decoder can yield a
+    /// frame past it: the known length grows to include that frame.
+    pub(in crate::app) fn note_frame_exists(&mut self, index: u64) {
+        if self.metadata.frame_count.is_some_and(|n| n <= index) {
+            self.metadata.frame_count = Some(index + 1);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn metadata_mut(&mut self) -> &mut crate::ffprobe::VideoMetadata {
+        &mut self.metadata
+    }
+
     /// Bottom status bar text (errors surface here).
     pub fn status(&self) -> &str {
         &self.status
@@ -89,11 +125,32 @@ impl AppState {
         self.status.clear();
     }
 
-    /// Toggle between `ViewOnly` and `PlacingSeed`.
+    /// Whether a manual seed click may take effect right now. A running or
+    /// user-paused tracking run owns its seed (overwriting it would also be
+    /// meaningless); but a run the tracker itself paused with `NeedsReseed`
+    /// is waiting for exactly this click. Every other job allows it (idle,
+    /// bar search, export, and the strategy test, whose result then no longer
+    /// describes the Seed and is dropped: see `benchmark_is_stale`).
+    pub fn can_place_seed(&self) -> bool {
+        match self.job {
+            Job::Tracking { .. } => {
+                self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
+            }
+            Job::Idle
+            | Job::FindingBar { .. }
+            | Job::Exporting { .. }
+            | Job::Benchmarking { .. } => true,
+        }
+    }
+
+    /// Toggle between `ViewOnly` and `PlacingSeed`. Never arms
+    /// `PlacingSeed` while a seed click would be refused.
     pub fn toggle_placing_seed(&mut self) {
+        self.acted_since_search = true;
         self.mode = match self.mode {
             Mode::PlacingSeed => Mode::ViewOnly,
-            _ => Mode::PlacingSeed,
+            _ if self.can_place_seed() => Mode::PlacingSeed,
+            other => other,
         };
         tracing::info!(mode = ?self.mode, "mode changed");
     }
@@ -102,6 +159,7 @@ impl AppState {
     /// starts a fresh pair (no first point yet) and defaults the known
     /// length to `DEFAULT_CALIBRATION_LENGTH_METERS` (450mm plate).
     pub fn toggle_calibrating(&mut self) {
+        self.acted_since_search = true;
         self.mode = match self.mode {
             Mode::Calibrating { .. } => Mode::ViewOnly,
             _ => Mode::Calibrating {
@@ -142,11 +200,56 @@ impl AppState {
     }
 
     /// Record a Seed at the given image-pixel position on the current frame.
-    /// Only takes effect in `Mode::PlacingSeed`.
-    pub fn place_seed(&mut self, position: tracker_core::Point) {
+    /// Only takes effect in `Mode::PlacingSeed`. Returns whether a seed was
+    /// stored, so callers can skip follow-up work (tracker suggestion) for a
+    /// refused click rather than act on the stale previous seed.
+    pub fn place_seed(&mut self, position: tracker_core::Point) -> bool {
         if self.mode != Mode::PlacingSeed {
-            return;
+            return false;
         }
+        // Overwriting the seed while a tracking run is using it is
+        // nonsensical and would also reset the confirmed lift the run's
+        // results depend on, so refuse -- and disarm the mode so the UI does
+        // not stay in a "Placing Seed" state that silently does nothing.
+        if !self.can_place_seed() {
+            self.mode = Mode::ViewOnly;
+            self.push_event(
+                EventLevel::Warn,
+                "cannot place a new seed while a run is in progress".to_string(),
+            );
+            return false;
+        }
+        // A reseed after the tracker lost the bar (`NeedsReseed`) only
+        // replaces the seed: it never changes which lift this is, so the
+        // confirmed lift (and any proposal) must survive.
+        if matches!(self.job, Job::Tracking { .. }) {
+            self.set_seed_at_current_frame(position);
+            return true;
+        }
+        // A manual seed always wins: stop any automatic search and forget any
+        // proposal. A click is a correction of the proposal (so its lift
+        // survives: it was inferred from the whole track, not the click
+        // pixel) only when it lands within one plate diameter of it on the
+        // proposal's frame; any other click carries no lift type.
+        let kept_lift = self.lift_kept_by_correction(position);
+        let kept_answer = self.answer_kept_by_correction(position);
+        self.clear_seed_proposal_state();
+        self.confirmed_lift = kept_lift;
+        self.app_answer = kept_answer;
+        self.set_seed_at_current_frame(position);
+        if kept_lift != tracker_core::LiftType::Unknown {
+            self.push_event(
+                EventLevel::Info,
+                format!(
+                    "seed corrected; keeping proposed lift: {}",
+                    crate::lift_choice::lift_label(kept_lift)
+                ),
+            );
+        }
+        true
+    }
+
+    fn set_seed_at_current_frame(&mut self, position: tracker_core::Point) {
         self.seed = Some(Seed {
             position,
             frame_index: self.current_frame,
@@ -241,6 +344,7 @@ impl AppState {
     /// valid range and disarms any active rep-clip loop so the playhead doesn't
     /// immediately snap back on the next frame.
     pub fn scrub_frame(&mut self, requested: i64) {
+        self.acted_since_search = true;
         self.rep_clip = None;
         self.set_frame(requested);
     }
@@ -342,6 +446,17 @@ mod tests {
         );
         state.place_seed(tracker_core::Point::new(1.0, 2.0));
         assert!(state.seed.is_none());
+    }
+
+    #[test]
+    fn place_seed_reports_whether_a_seed_was_stored() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let p = tracker_core::Point::new(1.0, 2.0);
+        assert!(!state.place_seed(p), "refused outside placing mode");
+        assert!(state.seed.is_none());
+        state.toggle_placing_seed();
+        assert!(state.place_seed(p), "accepted in placing mode");
+        assert!(state.seed.is_some());
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 use eframe::egui;
 
+use super::super::tab_focus::greyable;
+
 use super::education;
 use crate::app::palette;
 use crate::app::state::{format_clip_time, AppState};
@@ -64,7 +66,7 @@ fn rep_col_offsets(row_width: f32) -> [f32; 6] {
 }
 
 /// What a click inside the rep table asked for, resolved after the render
-/// loop (the rows borrow `state.results` immutably while drawing).
+/// loop (the rows borrow `state.results()` immutably while drawing).
 enum RepTableAction {
     /// Row click: select + jump (the mock's `onSelect`).
     Select(usize),
@@ -90,8 +92,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     let calibrated = state
-        .results
-        .as_ref()
+        .results()
         .is_some_and(|r| matches!(r.unit, Some(tracker_core::VelocityUnit::MetersPerSecond)));
     let (depth_header, peak_header, mean_header) = if calibrated {
         ("DEPTH\nm", "PEAK V\nm/s", "MEAN V\nm/s")
@@ -100,7 +101,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
     };
 
     let rows: Vec<Row> = {
-        let Some(results) = &state.results else {
+        let Some(results) = state.results() else {
             return;
         };
         if results.metrics.is_empty() {
@@ -116,7 +117,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
                 format!("{}", v.round() as i64)
             }
         };
-        let (num, den) = (state.metadata.fps_num, state.metadata.fps_den);
+        let (num, den) = (state.metadata().fps_num, state.metadata().fps_den);
         results
             .metrics
             .iter()
@@ -137,7 +138,7 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
                     })
                     .unwrap_or_else(|| "—".to_string()),
                 clip_armed: state.rep_clip() == Some(i),
-                selected: state.selected_rep == Some(i),
+                selected: state.selected_rep() == Some(i),
             })
             .collect()
     };
@@ -338,15 +339,15 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             state.settings().burn_overlay_in_rep_clips,
         );
     }
-    let button = ui
-        .add_enabled(
-            state.can_export_rep_clips(),
-            egui::Button::new("Export all rep clips"),
-        )
-        .on_hover_text(
-            "write one <video>.repNN.mp4 per rep next to the video \
+    let button = greyable(
+        ui,
+        state.can_export_rep_clips(),
+        egui::Button::new("Export all rep clips"),
+    )
+    .on_hover_text(
+        "write one <video>.repNN.mp4 per rep next to the video \
              (ffmpeg, in the background)",
-        );
+    );
     if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
         state.start_rep_clip_export();
     }

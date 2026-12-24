@@ -53,6 +53,39 @@ so opening a second video mid-session resets the workspace (seed,
 calibration, tracking run) exactly the way a fresh launch on that video
 would.
 
+#### Auto bar finding in the GUI
+
+When a video opens (and no Seed exists yet), the app searches for the bar in
+the background; the window stays responsive.
+
+1. The hint banner reads **"Finding the bar… N%"** with a **Cancel** button.
+   Cancelling (or placing a seed by hand) stops the search and returns to
+   manual seeding.
+2. If it finds a moving plate, the banner shows
+   **"Proposed bar (confidence 87%). Confirm only if this is the bar."** with
+   the lift below it, and a ring is drawn on the frame at the proposed spot,
+   with a label. Nothing is a Seed yet. If you were already doing something
+   else (scrubbing, calibrating, placing a seed), the picture stays where it
+   is and the banner offers **Show the bar** first.
+   - **Confirm** makes the proposal the Seed (jumping to its frame) and keeps
+     the lift type for rep counting. Then calibrate and **Track** as usual.
+   - **Not the bar** discards it and arms click-to-seed.
+3. If the lift is unknown the banner says so and asks you to confirm only if
+   the ring is on the bar. If nothing is found (or the clip length is
+   unknown) the banner reads "Could not find the bar automatically — click on
+   the bar end to seed manually".
+
+While the search runs, Track and the benchmark are refused. While a track is
+running or paused by you, clicking a new seed is refused too; after the
+tracker loses the bar (the reseed prompt) a click is accepted as before.
+
+Confirm is offered only while the proposed bar is in view; after scrubbing,
+zooming or panning away, **Show the bar** brings it back.
+
+Status: implemented and unit-tested. The ring, the label and the banner have
+been looked at on eight clips; step 9 of the manual test script below is the
+check for a new one.
+
 ### Headless CLI (`track` subcommand)
 
 Runs the same tracking pipeline the GUI drives, without a window, and writes
@@ -62,7 +95,7 @@ painfully.
 
 ```bash
 cargo run --release -p tracker-app -- track <video> \
-  --seed-frame N --seed X,Y --out <dir> \
+  [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir> \
   [--tracker auto|template|color|circle] \
   [--filter gaussian:<sigma>|median:<k>]... \
   [--patch-radius N] [--search-radius N] [--min-score F] \
@@ -76,8 +109,9 @@ Flags:
 | Flag | Required | Meaning |
 |------|----------|---------|
 | `<video>` | yes | Positional path to the input video. |
-| `--seed-frame N` | yes | Frame index to seed the tracker on. |
-| `--seed X,Y` | yes | Pixel coordinates of the seed point on that frame. |
+| `--seed-frame N` | with `--seed` | Frame index to seed the tracker on. Omit both seed flags for auto mode (below). |
+| `--seed X,Y` | with `--seed-frame` | Pixel coordinates of the seed point on that frame. |
+| `--lift squat\|bench\|deadlift` | no | Say which lift it is: Squat, Bench press or Deadlift. Works with and without a seed, and wins over the automatic answer. Bench press is not tested on real video yet. |
 | `--out <dir>` | yes | Output directory (created if missing). |
 | `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
 | `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |
@@ -98,8 +132,81 @@ Headless runs have no UI to place a new seed if the tracker loses the bar, so
 `track` auto-resumes from the last known tracked position on every `NeedsReseed`
 pause and counts the reseed events, rather than stopping the run.
 
-Output written to `--out/<video-stem>.{csv,json,overlay.mp4}` and
-`--out/<video-stem>.reps.{csv,json}`.
+Output written to `--out/<video-stem>.{csv,json,overlay.mp4}`,
+`--out/<video-stem>.reps.{csv,json}` and `--out/<video-stem>.run.json`.
+
+#### Auto mode: no seed
+
+Leave out **both** `--seed-frame` and `--seed` and `track` finds the bar
+itself:
+
+```bash
+cargo run --release -p tracker-app -- track <video> --out <dir>
+```
+
+It samples the clip (every 4th frame), looks for plate-like circles, picks the
+moving plate, names the lift, and then tracks from there. Progress goes to
+stderr (`pre-pass: 10% (…)`); stdout gets three lines:
+
+```
+seed proposal: frame 0 at (178.3, 664.2), plate 196.2 px, confidence 0.84
+UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
+lift: Deadlift (starts at its lowest point and rises 1.32 plate diameters)
+```
+
+- `lift:` is printed once the bar has been tracked. The plate search cannot
+  see a plate that the top edge cuts off, so the whole tracked path is judged
+  again. It may name a squat or a deadlift, or ask you to choose between squat
+  and bench press: `lift: Squat (from the tracked path: …; use --lift to change
+  it)`. When the path does not show the lift, the answer from before tracking
+  stays. It never changes a lift given with `--lift`, and it needs the plate
+  size, so it does not run with a manual seed. The window does the same when
+  tracking ends.
+- `lift:` is `Squat`, `Deadlift` or `Not chosen`, with the reason in brackets
+  (bench press is never auto-detected). Deadlift reps are segmented
+  pull-first, each pull is one rep, and a rep ends when the bar returns to
+  the floor (with or without rest, tiny upward blips during a lowering do not
+  split it). A pull at the end of the clip counts even if its lowering is cut
+  off, but not while the bar is still going up at the last sample.
+- `seed proposal:` is the frame, Bar Point (pixels), apparent plate diameter in
+  pixels and a 0-1 confidence. Low confidence or `unknown` means: check the
+  overlay, or rerun with a manual seed.
+- `UNVERIFIED` is always printed: the CLI accepts the proposal without a
+  human looking at it. Check `<stem>.overlay.mp4` before trusting the numbers.
+- If no moving plate is found, the command exits with status 1 and
+  `error: no bar could be found automatically (no moving plate-like circle);
+  pass --seed-frame and --seed to track manually`. A seed given on only one of
+  the two flags is a usage error (exit 2).
+- A seed you give always wins: no pre-pass runs.
+- An unknown lift asks you to choose one with `--lift`.
+
+Every run writes `--out/<stem>.run.json` (auto runs print
+`run info (UNVERIFIED) -> <path>`):
+
+| Field | Meaning |
+|-------|---------|
+| `lift` | `deadlift`, `squat`, `bench` or `unknown` |
+| `lift_reason` | why the classifier said so (also the reason for `unknown`) |
+| `lift_chosen_by` | `person` (`--lift`, or chosen in the window) or `app` |
+| `verified` | `false` for CLI auto runs (nobody confirmed the proposal) |
+| `seed_frame` | frame the proposal was made on and tracking started from |
+| `seed` | `[x, y]` Bar Point in pixels |
+| `detected_plate_px` | absent for a seed placed by hand; else the apparent plate diameter in pixels, from the detections (the detector's estimate; never the grading scale, which is the owner's manifest `plate_px`) |
+
+The export `<stem>.json` is unchanged (still a top-level array); `grade` reads
+the lift from this sidecar.
+
+The "unverified" marker lives only in the sidecar (`verified: false`) and on
+stdout; the exported `.csv`, `.json` and `.reps.json` carry nothing about it.
+
+Sidecars written before the field rename (key `plate_px`, now
+`detected_plate_px`) no longer parse; regenerate them by re-running auto
+tracking on the clip.
+
+Known limit: tracking runs forward from the proposed frame, so a proposal made
+late in the clip drops the reps before it. The thresholds behind auto mode
+were tuned on four clips and have not yet been checked against hand labels
+(see [docs/architecture.md section 6b](docs/architecture.md)).
 
 ### Other CLI subcommands (`compare`, `grade`, `advise`)
 
@@ -124,15 +231,42 @@ With `--export-overlays`, renders `<stem>.<strategy-slug>.overlay.mp4` per
 strategy into `--out-dir` (or beside the source video if omitted) for visual
 side-by-side inspection.
 
-#### Ground-truth accuracy grading (`grade`)
-
-Scores an exported per-frame points CSV against hand-labelled `bar_sleeve_end`
-ground truth (`groundtruth/*.csv`; see [groundtruth/README.md](groundtruth/README.md)):
+#### Grading a run: `grade`
 
 ```bash
-cargo run --release -p tracker-app -- grade <points.csv> <truth.csv> \
-  [--plate-px 134] [--tolerance-dia 0.1]
+cargo run -p tracker-app -- grade <export.csv> [<truth.csv>] \
+  [--plate-px N] [--tolerance-dia F] [--manifest groundtruth/clips.json --clip v5]
 ```
+
+Without `--manifest` it prints the positional accuracy against the truth CSV
+(`--plate-px` default 134, `--tolerance-dia` default 0.1).
+
+With `--manifest` and `--clip` (both, or neither) it also reads the clip's
+entry in `clips.json`: `plate_px` becomes the plate diameter (an explicit
+`--plate-px` overrides it; a missing or non-positive `plate_px` is an error,
+there is no default), the truth CSV defaults to `groundtruth/<clip>.csv` next
+to the manifest, and two run checks are printed:
+
+| Check | PASS | MISS | UNKNOWN |
+|-------|------|------|---------|
+| `LIFT TYPE` | the run's `<stem>.run.json` lift equals the manifest `lift` | a different lift, or the run said `unknown` | no sidecar, an unreadable one, a lift chosen by hand, or a manual seed with no lift looked for |
+| `REP COUNT` | `<stem>.reps.json` has exactly the manifest `reps` | a different count | manifest `reps` is `null` (owner has not counted yet) or no `.reps.json` |
+
+Every report starts with `plate_px: <value> (source: manifest | --plate-px |
+default 134)`, so the plate scale behind the numbers is always visible. In
+manifest mode the report ends with the pass bar, judged on all labelled
+visible frames (a visible label the run never covered counts as a miss, so a
+late seed cannot hide the untracked part of the clip):
+
+```
+visible labels covered: 5/10 (50.0%)
+pass bar: MISS (50.0% of visible labels within tolerance, need 90%)
+```
+
+The legacy `within <tol> plate-dia` line is unchanged (scored frames only).
+
+UNKNOWN means "cannot be judged", not "wrong". The manifest is filled in by
+hand; see [groundtruth/README.md](groundtruth/README.md).
 
 Reports the percentage of visible labelled frames within `--tolerance-dia` plate
 diameters (default `0.1` = 45 mm on a 450 mm competition plate), mean/max pixel
@@ -312,6 +446,10 @@ result.
    plate in the frame.
    *Expected*: after the second click, the status section shows a
    pixels-per-meter (or similar) calibration value.
+   The **Lift** card at the top of the side panel chooses Squat, Bench press
+   or Deadlift (mouse, or Tab then Enter), before tracking or afterwards in
+   Results. Changing it afterwards counts the reps again at once and marks the
+   files written before as out of date.
 5. **Track** — click "Track".
    *Expected*: a live crosshair follows the bar frame by frame; the side
    panel's events list appends entries (tracking started, any reseed
@@ -340,12 +478,31 @@ result.
    ./scripts/smoke-report.sh
    ```
 
-   *Expected*: builds the release binary, runs the 5 scriptable checks (invalid
+   *Expected*: builds the release binary, runs the 6 scriptable checks (invalid
    CLI usage exit code, headless `track` accuracy graded against
    `groundtruth/v3.csv` >= 80% and `groundtruth/v4.csv` >= 90% within 0.1
-   plate-diameters, all 5 export files present, and startup banner + log file
-   presence), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
+   plate-diameters, all 5 export files present, startup banner + log file
+   presence, and `track` on v3 without a seed saying squat and 8 reps), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
    with those results auto-filled and 8 empty GUI checkboxes. Walk through the
    GUI checklist by hand, check off the boxes, fill in tester/platform/notes,
    and commit the report. See [docs/smoke/README.md](docs/smoke/README.md) and
    [docs/smoke/](docs/smoke/) for prior runs.
+9. **Auto bar finding (GUI)** — open a clip of a squat or deadlift (not yet
+   seeded) and watch.
+   *Expected*: the banner shows "Finding the bar… N%" with Cancel; then
+   "Proposed bar (confidence N%). Confirm only if this is the bar." with the
+   lift below it and a ring on the plate, plus Confirm / Not the bar. Look at
+   it: is the ring on the moving plate, is the label readable, does the banner
+   fit on three rows? Confirm, calibrate, Track:
+   the reps should be counted pull-first for a deadlift. Also try Cancel
+   mid-search and "Not the bar" (click-to-seed should arm). *These GUI details
+   have not been verified by eye yet; record what you see.*
+10. **CLI auto mode** — run `track` with no seed:
+
+    ```bash
+    cargo run --release -p tracker-app -- track path/to/video.mp4 --out /tmp/auto-out
+    ```
+
+    *Expected*: prints `lift:`, `seed proposal:` and `UNVERIFIED`; exits 0;
+    `/tmp/auto-out/` has the usual files plus `<stem>.run.json`. On a clip with
+    no moving plate it exits 1 with "no bar could be found automatically".

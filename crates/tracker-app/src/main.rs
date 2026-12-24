@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tracker_app::{app, cli, compare, ffprobe, grade, telemetry};
+use tracker_app::{app, bench, cli, ffprobe, grade, telemetry};
 
 #[expect(
     clippy::too_many_lines,
@@ -53,11 +53,22 @@ fn main() -> ExitCode {
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
 
+    if args.first().is_some_and(|a| a == "--help" || a == "-h") {
+        println!("usage: tracker-app [<video>]        open the window");
+        println!("       tracker-app track|compare|grade|advise ...");
+        println!("       tracker-app track --help      how to track from the command line");
+        return ExitCode::SUCCESS;
+    }
+
     if !args.is_empty() && args[0] == "track" {
+        if cli::wants_help(&args[1..]) {
+            print!("{}", cli::TRACK_HELP);
+            return ExitCode::SUCCESS;
+        }
         let track_args = match cli::parse_track_args(&args[1..]) {
             Ok(a) => a,
             Err(e) => {
-                eprintln!("usage: tracker-app track <video> --seed-frame N --seed X,Y --out <dir>");
+                eprintln!("usage: tracker-app track <video> [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir>   (omit the seed to auto-detect the bar; --help says more)");
                 eprintln!("error: {e}");
                 return ExitCode::from(2);
             }
@@ -90,7 +101,7 @@ fn main() -> ExitCode {
             Ok(a) => a,
             Err(e) => {
                 eprintln!(
-                    "usage: tracker-app grade <points.csv> <truth.csv> [--plate-px N] [--tolerance-dia F]"
+                    "usage: tracker-app grade <points.csv> [<truth.csv>] [--plate-px N] [--tolerance-dia F] [--manifest M --clip ID]"
                 );
                 eprintln!("error: {e}");
                 return ExitCode::from(2);
@@ -104,7 +115,7 @@ fn main() -> ExitCode {
     }
 
     if !args.is_empty() && args[0] == "compare" {
-        let compare_args = match compare::parse_compare_args(&args[1..]) {
+        let compare_args = match bench::parse_compare_args(&args[1..]) {
             Ok(a) => a,
             Err(e) => {
                 eprintln!(
@@ -114,7 +125,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        if let Err(e) = compare::run_compare(compare_args) {
+        if let Err(e) = bench::run_compare(compare_args) {
             eprintln!("error: {e}");
             return ExitCode::from(1);
         }

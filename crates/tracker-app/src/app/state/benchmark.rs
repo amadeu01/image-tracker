@@ -1,9 +1,9 @@
 //! What the finished strategy test recommends: one rule for the side panel,
 //! the event log and "Apply winner", and the same rule the `compare`
-//! subcommand uses (`compare::recommend_viable`).
+//! subcommand uses (`bench::recommend_viable`).
 
 use super::{AppState, EventLevel, Seed};
-use crate::compare::{recommend_viable, BenchmarkRow, FilterKind};
+use crate::bench::{recommend_viable, BenchmarkRow, FilterKind};
 
 /// What a strategy test was run on: the Seed and every setting its trackers
 /// read. A result is only offered while these still hold, so moving the Seed
@@ -96,7 +96,7 @@ mod tests {
 
     use super::super::test_support::{paint, state_in_review, state_with_active_run};
     use super::super::{AppState, Job, Mode};
-    use crate::compare::{
+    use crate::bench::{
         BenchmarkHandle, BenchmarkMessage, BenchmarkRow, FilterKind, Strategy, StrategyMetrics,
     };
     use crate::tracking::TrackerSelection;
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn the_strategy_count_shown_is_the_matrix_size() {
-        let count = crate::compare::strategy_matrix().len();
+        let count = crate::bench::strategy_matrix().len();
         let mut state = state_in_review();
 
         let tip = hovering(&mut state, "Test strategies");

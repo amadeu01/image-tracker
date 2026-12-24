@@ -48,13 +48,13 @@ Three layers, dependencies point inward (see architecture.md §3):
 
 ```
 egui panels  ─read/write─►  AppState  ─spawns─►  worker thread  ─calls─►  tracker-core (domain)
-(app/*.rs)                 (app/state/*)         (tracking/*)             (session.rs, tracker.rs, …)
+(app/*.rs)                 (app/state/*)         (tracking/)              (session.rs, tracker.rs, …)
 ```
 
 - **The GUI never calls `Tracker::step` or `TrackingSession::step` directly.**
   It calls `AppState::start_tracking()`, which spawns the worker and returns a
   `TrackingHandle` (a channel sender + receiver).
-- Communication is **one channel, three message types** (`tracking/state.rs`):
+- Communication is **one channel, three message types** (`tracking/state.rs`, `TrackingMessage`):
 
 ```rust
 pub enum TrackingMessage {
@@ -321,6 +321,14 @@ the bottom is not counted as ascent time:
 - **Peak velocity** = max `|vy|` in the phase
 - **Velocity loss** = drop from rep 1's mean to the worst rep (fatigue proxy)
 
+A deadlift is concentric-first, so the app calls `segment_reps_for_lift`
+(each pull is a rep; it ends at 95% of its lowering travel, i.e. when the
+bar is back on the floor, tiny upward blips inside a lowering do not split
+it, and a qualifying pull at the end of the clip counts unless it is still on the
+way up) and reads phases through the
+phase-neutral accessors (`concentric_span()`, `bottom_index()`, ...), never
+the raw `Rep` index fields; see architecture.md section 6b.
+
 ```mermaid
 graph TD
     BP["BarPath.points"] --> SM["smooth (velocity.rs)"]
@@ -364,8 +372,8 @@ on the finished output — nobody measures them live.
 | ZNCC peak | measured, live | `metric.rs` | `TemplateTracker::step`, once per candidate |
 | anchor veto | measured, live | `tracker.rs` (17.3) | `TemplateTracker::step`, gates eligibility |
 | motion reachability | measured, live | `motion.rs` (17.2) | `TemplateTracker::step`, gates acceptance |
-| jitter | derived | `compare.rs` | `compute_metrics`, after the run |
-| gaps / reseeds | derived | `compare.rs` / `session.rs` | `compute_metrics` / live gap logic |
+| jitter | derived | `bench/strategy.rs` | `compute_metrics`, after the run |
+| gaps / reseeds | derived | `bench/strategy.rs` / `session.rs` | `compute_metrics` / live gap logic |
 
 ---
 
@@ -491,7 +499,7 @@ bootstrap the first real motion (the frame-25 false-loss regression, 17.2).
 #### (4) jitter — derived, post-hoc
 
 **When:** not live at all. Computed once, after the whole run, in
-`compare.rs::compute_metrics` — pure arithmetic on the positions the tracker
+`bench/strategy.rs::compute_metrics` — pure arithmetic on the positions the tracker
 already emitted.
 
 ```rust
@@ -516,7 +524,7 @@ across a wall scores *great* while tracking nothing (PLAN 20.3).
 #### (5) gaps / reseeds — derived counting
 
 **When:** two contexts. *Live*, `session.rs` opens a gap on a miss-streak and
-flips to `NeedsReseed` past the coast limit. *Post-hoc*, `compare.rs` recounts
+flips to `NeedsReseed` past the coast limit. *Post-hoc*, `bench/strategy.rs` recounts
 them from the outcome sequence:
 
 ```rust
@@ -547,15 +555,27 @@ did — never a verdict on whether it was right.
 | Background jobs as a state (`Job` enum) | `crates/tracker-app/src/app/state/jobs.rs` | `Job` |
 | Review/results state, rep clips | `crates/tracker-app/src/app/state/review.rs` | `SessionResults`, `toggle_rep_clip` |
 | rep clip playback | `crates/tracker-app/src/clip_playback.rs`, `app/playback.rs` | `Player::poll` |
-| Seed / calibration / frame position | `crates/tracker-app/src/app/state/session.rs` | `place_seed`, `set_frame` |
+| Seed / calibration / frame position (accessors `seed()`, `calibration()`, ...) | `crates/tracker-app/src/app/state/session.rs` | `place_seed`, `can_place_seed`, `set_frame` |
 | decode + orchestration | `crates/tracker-app/src/tracking/{worker,run_loop}.rs` | `run_tracking_worker`, `run_tracking_loop` |
+| tracking run state / messages | `crates/tracker-app/src/tracking/{state,config}.rs` | `TrackingMessage`, `TrackingRunState` |
+| strategy shootout (`compare`) | `crates/tracker-app/src/bench/{strategy,runner,report,command}.rs` | `compare` command |
+| tuning -> config mapping | `crates/tracker-core/src/tuning.rs` | `session_config`, `tracker_config`, `rep_segmentation_config` |
+| find plates in a frame (no seed) | `crates/tracker-core/src/plate_finder.rs` | `find_plates` |
+| pick the moving plate from detections | `crates/tracker-core/src/seed_proposal.rs` | `propose_seed` |
+| squat / deadlift / unknown | `crates/tracker-core/src/lift.rs` | `classify_lift` |
+| lift-aware rep segmentation, phase accessors | `crates/tracker-core/src/rep.rs` | `segment_reps_for_lift`, `PhaseOrder` |
+| unseeded pre-pass (stride, cancel) | `crates/tracker-app/src/prepass.rs` | `run_prepass` |
+| background pre-pass job | `crates/tracker-app/src/prepass_job.rs` | `spawn_prepass`, `PrepassHandle` |
+| proposal state, banner, confirm / reject | `crates/tracker-app/src/app/state/proposal.rs` | `start_prepass`, `poll_prepass` |
+| `<stem>.run.json` provenance sidecar | `crates/tracker-app/src/run_info.rs` | `write_run_info`, `read_run_info` |
+| grade lift type + rep count vs manifest | `crates/tracker-app/src/grade.rs` | `lift_check`, `rep_check` |
 | the search ("where did it go") | `crates/tracker-core/src/tracker.rs` | `TemplateTracker::step` |
 | ZNCC similarity metric | `crates/tracker-core/src/metric.rs` | `Zncc::score` |
 | trust/veto/gaps/state machine | `crates/tracker-core/src/session.rs` | `TrackingSession::step` |
 | motion model / reachability gate | `crates/tracker-core/src/motion.rs` | — |
 | the trajectory aggregate | `crates/tracker-core/src/bar_path.rs` | `PathPoint`, `BarPath::new` |
 | **velocity maths** | `crates/tracker-core/src/velocity.rs` | `velocity_series` |
-| rep segmentation | `crates/tracker-core/src/rep.rs` | `segment_reps` |
+| rep segmentation | `crates/tracker-core/src/rep.rs` | `segment_reps`, `segment_reps_for_lift` |
 | per-rep metrics (mean/peak/loss) | `crates/tracker-core/src/rep_metrics.rs` | — |
 | pixel↔metre calibration | `crates/tracker-core/src/calibration.rs` | `px_to_meters` |
 | ground-truth grading | `crates/tracker-core/src/accuracy.rs`, `crates/tracker-app/src/grade.rs` | `grade` |
@@ -644,5 +664,5 @@ The load-bearing "why we picked A over B" calls, each with where to read more.
 | **Lost is opt-in, default OFF** | Confidence can't reliably separate a dim-but-correct track from a false lock; a wrong terminal fire kills a good run. So the terminal state stays off unless footage has reliable confidence. | [§4](#the-two-lost-the-bar-outcomes--they-are-opposites-dont-conflate-them) |
 | **Worker thread** for tracking, never in `update` | A synchronous decode in the egui loop froze the window (the OS "not responding" dialog). The render loop must never block. | [gui-threading.md](gui-threading.md) |
 | **Ground truth grades correctness**, self-metrics only steer | ZNCC score / jitter / gap-count are all *maxed* by a confident false lock. They can't referee themselves. | [§6](#6-confidence-vs-correctness--the-load-bearing-lesson) |
-| **`tracker-core` dependency-free**, IO only in `tracker-app` | Keeps the domain testable without ffmpeg (249 pure tests run in ~0.1s) and makes the layering compiler-enforced. | [architecture §3](architecture.md#3-layers-and-the-dependency-rule) |
+| **`tracker-core` dependency-free**, IO only in `tracker-app` | Keeps the domain testable without ffmpeg (357 pure tests run in under a second) and makes the layering compiler-enforced. | [architecture §3](architecture.md#3-layers-and-the-dependency-rule) |
 | **No video stabilization (yet)**, tripod guidance instead | Small shake is absorbed by the moving search window; real stabilization warps pixels (its own noise) and must be graded before trusting. A frame-source decorator is the clean place if we build it. | [theory §10.4](theory.md#104-what-if-the-video-shakes-can-we-stabilize-first) |

@@ -4,6 +4,8 @@
 
 use eframe::egui;
 
+use super::tab_focus::greyable;
+
 use super::icons::{self, Icon};
 use super::palette::{self, StatusKind};
 use super::state::{DisplayMode, Mode};
@@ -81,7 +83,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 };
 
                 let paused = state.is_awaiting_reseed();
-                let can_edit_seed = state.can_edit_seed();
+                let can_edit_seed = state.can_place_seed();
                 let can_edit_cal = state.can_edit_calibration();
 
                 // Mode buttons take effect after the length field below is
@@ -94,13 +96,18 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 } else {
                     "Place Seed"
                 };
-                if ui
-                    .add_enabled(
-                        can_edit_seed,
-                        egui::SelectableLabel::new(state.mode() == Mode::PlacingSeed, label),
-                    )
+                // Disabled while a seed click would be refused (a run in
+                // progress, or the benchmark); `toggle_placing_seed` also
+                // refuses to arm in those states, covering the S key.
+                let selected = state.mode() == Mode::PlacingSeed;
+                if greyable(
+                    ui,
+                    can_edit_seed,
+                    egui::Button::new(label).selected(selected).frame(selected),
+                )
                     .on_hover_text(
-                        "click a frame to mark the object to track (S toggles this mode)",
+                        "click a frame to mark the object to track (S toggles this mode); \
+                         unavailable while a run is in progress",
                     )
                     .clicked()
                 {
@@ -126,11 +133,12 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 } else {
                     "Calibrate"
                 };
-                if ui
-                    .add_enabled(
-                        can_edit_cal,
-                        egui::SelectableLabel::new(calibrating, cal_label),
-                    )
+                let selected = calibrating;
+                if greyable(
+                    ui,
+                    can_edit_cal,
+                    egui::Button::new(cal_label).selected(selected).frame(selected),
+                )
                     .on_hover_text(
                         "click two points a known real-world distance apart, \
                      to convert pixels to meters (C toggles this mode)",
@@ -186,16 +194,15 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
 
                 if paused {
                     let ready = state
-                        .seed
-                        .map(|s| Some(s.frame_index) == state.tracking_run.last_frame_index)
+                        .seed()
+                        .map(|s| Some(s.frame_index) == state.tracking_run().last_frame_index)
                         .unwrap_or(false);
                     ui.colored_label(
                         palette::status_color(dark_mode, StatusKind::Warn),
                         "Reseed:",
                     )
                     .on_hover_text("tracking paused: click a new seed on the frame, then Resume");
-                    if ui
-                        .add_enabled(ready, egui::Button::new("Resume"))
+                    if greyable(ui, ready, egui::Button::new("Resume"))
                         .on_hover_text(
                             "resume tracking from the new seed you just placed on the paused frame",
                         )
@@ -203,11 +210,8 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     {
                         state.resume_tracking();
                     }
-                    if ui
-                        .add_enabled(
-                            state.can_continue_from_last_position(),
-                            egui::Button::new("Continue"),
-                        )
+                    let can_continue = state.can_continue_from_last_position();
+                    if greyable(ui, can_continue, egui::Button::new("Continue"))
                         .on_hover_text(
                             "continue tracking from the last known position without placing a new seed",
                         )
@@ -233,8 +237,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         {
                             state.unpause_tracking();
                         }
-                    } else if ui
-                        .add_enabled(state.can_pause_tracking(), egui::Button::new("Pause"))
+                    } else if greyable(ui, state.can_pause_tracking(), egui::Button::new("Pause"))
                         .on_hover_text("pause the active tracking run")
                         .clicked()
                     {
@@ -303,9 +306,7 @@ fn job_button(
     label: &str,
     hover: &str,
 ) -> bool {
-    let response = ui
-        .add_enabled(enabled, egui::Button::new(label))
-        .on_hover_text(hover);
+    let response = greyable(ui, enabled, egui::Button::new(label)).on_hover_text(hover);
     say_why_it_waits(response, state).clicked()
 }
 
@@ -326,8 +327,7 @@ pub(super) fn say_why_it_waits(
 /// which is where a real session got stuck. "Finish" (renamed from "Stop")
 /// keeps the results collected so far; a finished run can't resume.
 fn finish_discard_buttons(ui: &mut egui::Ui, state: &mut super::state::AppState) {
-    if ui
-        .add_enabled(state.can_stop_tracking(), egui::Button::new("Finish"))
+    if greyable(ui, state.can_stop_tracking(), egui::Button::new("Finish"))
         .on_hover_text(
             "end the run now and keep the results so far — a finished run can't resume; \
              Re-track starts over from the seed",
@@ -336,10 +336,13 @@ fn finish_discard_buttons(ui: &mut egui::Ui, state: &mut super::state::AppState)
     {
         state.stop_tracking();
     }
-    if ui
-        .add_enabled(state.can_discard_tracking(), egui::Button::new("Discard"))
-        .on_hover_text("abort the run and throw away its results, keeping the seed")
-        .clicked()
+    if greyable(
+        ui,
+        state.can_discard_tracking(),
+        egui::Button::new("Discard"),
+    )
+    .on_hover_text("abort the run and throw away its results, keeping the seed")
+    .clicked()
     {
         state.discard_tracking();
     }

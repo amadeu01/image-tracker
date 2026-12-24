@@ -8,6 +8,7 @@ use eframe::egui;
 use super::icons;
 use super::live_panel;
 use super::palette::{self, StatusKind};
+use super::proposal_marker::{draw_proposal_marker, LABEL_PAD};
 use super::state::{
     effective_patch_radius, format_clip_time, DisplayMode, Mode, PATCH_RADIUS_RANGE,
 };
@@ -48,7 +49,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 let failed = app
                     .state
                     .as_ref()
-                    .is_some_and(|s| app.failed_decode_frame == Some(s.current_frame));
+                    .is_some_and(|s| app.failed_decode_frame == Some(s.current_frame()));
                 let msg = if failed {
                     app.state
                         .as_ref()
@@ -73,11 +74,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             };
 
             let decoding_current = app.state.as_ref().is_some_and(|state| {
-                app.texture_frame != Some(state.current_frame)
-                    && app.failed_decode_frame != Some(state.current_frame)
+                app.texture_frame != Some(state.current_frame())
+                    && app.failed_decode_frame != Some(state.current_frame())
             });
             let tex_size = texture.size_vec2();
             let canvas_rect = ui.available_rect_before_wrap();
+            app.canvas = Some(canvas_rect);
+            let view_before = (app.viewport.zoom, app.viewport.pan);
             let response = ui.allocate_rect(canvas_rect, egui::Sense::click_and_drag());
 
             // Dark letterbox stage framing the video (U1.3).
@@ -96,7 +99,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // While tracking is actively running (outside a NeedsReseed pause),
             // suppress seed/calibration interaction so hovering/clicking/scrolling
             // cannot overwrite the seed or mutate locked tuning mid-run.
-            let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_edit_seed());
+            let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_place_seed());
             // A run keeps the patch radius it started with.
             let tracking = app.state.as_ref().is_some_and(|s| s.is_tracking());
             let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
@@ -165,6 +168,12 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 ctx.set_cursor_icon(cursor);
             }
 
+            if (app.viewport.zoom, app.viewport.pan) != view_before {
+                if let Some(state) = &mut app.state {
+                    state.note_acted();
+                }
+            }
+
             let image_rect = app.viewport.image_rect(canvas_rect, tex_size);
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             painter.image(texture.id(), image_rect, uv, egui::Color32::WHITE);
@@ -201,13 +210,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         if let Some(image_px) = app.viewport.screen_to_image_px(
                             click_pos,
                             canvas_rect,
-                            state.metadata.display_width(),
-                            state.metadata.display_height(),
+                            state.metadata().display_width(),
+                            state.metadata().display_height(),
                         ) {
-                            if placing_seed && app.texture_frame != Some(state.current_frame) {
+                            if placing_seed && app.texture_frame != Some(state.current_frame()) {
                                 // The click was aimed at another frame's picture.
                                 // A failed decode already says why on screen.
-                                if app.failed_decode_frame != Some(state.current_frame) {
+                                if app.failed_decode_frame != Some(state.current_frame()) {
                                     state.set_status(
                                         "This frame's picture is still loading. \
                                          Click again when it shows.",
@@ -215,7 +224,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 }
                             } else if placing_seed {
                                 state.place_seed(image_px);
-                                if let Some(seed) = state.seed {
+                                if let Some(seed) = state.seed() {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
                                         let kind = tracker_core::suggest_tracker(
                                             frame,
@@ -248,8 +257,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                     if let Some(image_px) = app.viewport.screen_to_image_px(
                         hover_pos,
                         canvas_rect,
-                        state.metadata.display_width(),
-                        state.metadata.display_height(),
+                        state.metadata().display_width(),
+                        state.metadata().display_height(),
                     ) {
                         if placing_seed {
                             draw_patch_region(
@@ -283,8 +292,23 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 }
             }
 
-            if let Some(seed) = state.seed {
-                if seed.frame_index == state.current_frame {
+            // Proposed bar (not yet a Seed): a ring the size of the proposed
+            // plate plus a label, only on the frame it was found on.
+            if let (Some(p), Some(headline)) = (state.proposal(), state.proposal_headline()) {
+                if p.frame_index == state.current_frame() {
+                    draw_proposal_marker(
+                        &painter,
+                        image_rect,
+                        tex_size,
+                        p.position,
+                        p.plate_diameter_px / 2.0,
+                        &headline,
+                    );
+                }
+            }
+
+            if let Some(seed) = state.seed() {
+                if seed.frame_index == state.current_frame() {
                     draw_patch_region(
                         &painter,
                         image_rect,
@@ -318,11 +342,11 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // Mirrors 19.1's `show_path` scoping: when `show_path` is off,
             // draws a recent ~120-frame tail so multi-rep tracking stays clean;
             // when `show_path` is on, draws the whole run.
-            if state.results.is_none()
-                && !state.tracking_run.samples.is_empty()
-                && (state.is_tracking() || state.tracking_run.running)
+            if state.results().is_none()
+                && !state.tracking_run().samples.is_empty()
+                && (state.is_tracking() || state.tracking_run().running)
             {
-                let samples = &state.tracking_run.samples;
+                let samples = &state.tracking_run().samples;
                 let slice = if state.show_path() || samples.len() <= 120 {
                     samples.as_slice()
                 } else {
@@ -340,13 +364,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // Live tracking crosshair (frozen & gray when searching/lost, 10.2).
             // Only shown before final Review results exist so it never doubles
             // up on top of the Review crosshair on the final frame.
-            if state.results.is_none() {
+            if state.results().is_none() {
                 if let (Some(idx), Some(pos)) = (
-                    state.tracking_run.last_frame_index,
-                    state.tracking_run.last_tracked_position,
+                    state.tracking_run().last_frame_index,
+                    state.tracking_run().last_tracked_position,
                 ) {
-                    if idx == state.current_frame {
-                        let color = if state.tracking_run.is_searching() {
+                    if idx == state.current_frame() {
+                        let color = if state.tracking_run().is_searching() {
                             egui::Color32::from_rgb(150, 150, 150)
                         } else {
                             egui::Color32::from_rgb(60, 255, 120)
@@ -369,8 +393,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             }
 
             // Review bar-path polyline (per-rep by default per 19.1).
-            if let Some(results) = &state.results {
-                let points = results.path_points_to_draw(state.selected_rep, state.show_path());
+            if let Some(results) = state.results() {
+                let points = results.path_points_to_draw(state.selected_rep(), state.show_path());
                 if !points.is_empty() {
                     draw_polyline_segments(
                         &painter,
@@ -379,7 +403,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         points.iter().map(|p| (p.frame_index, p.position, p.source)),
                         egui::Color32::from_rgb(60, 200, 90),
                     );
-                    if let Some(point) = results.bar_path.position_at(state.current_frame) {
+                    if let Some(point) = results.bar_path.position_at(state.current_frame()) {
                         draw_crosshair(
                             &painter,
                             image_rect,
@@ -394,15 +418,15 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // Active rep clip pill top-left (U2.4, matches design mock).
             if let Some(clip_idx) = state.rep_clip() {
                 if let Some((s, e)) = state
-                    .results
+                    .results()
                     .as_ref()
                     .and_then(|r| r.rep_frame_bounds(clip_idx))
                 {
                     let label = format!(
                         "▶ rep {:02} clip · {}–{}",
                         clip_idx + 1,
-                        format_clip_time(s, state.metadata.fps_num, state.metadata.fps_den),
-                        format_clip_time(e, state.metadata.fps_num, state.metadata.fps_den),
+                        format_clip_time(s, state.metadata().fps_num, state.metadata().fps_den),
+                        format_clip_time(e, state.metadata().fps_num, state.metadata().fps_den),
                     );
                     let y_offset = if decoding_current { 36.0 } else { 10.0 };
                     // Always use dark-mode bright accent on the fixed dark
@@ -562,7 +586,7 @@ fn paint_drop_overlay(painter: &egui::Painter, rect: egui::Rect, chrome: &palett
     );
 }
 
-fn draw_crosshair(
+pub(super) fn draw_crosshair(
     painter: &egui::Painter,
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
@@ -661,7 +685,7 @@ fn draw_patch_hint(
         ));
     }
     painter.rect_filled(
-        text_rect.expand(3.0),
+        text_rect.expand(LABEL_PAD),
         3.0,
         egui::Color32::from_black_alpha(150),
     );
@@ -719,7 +743,7 @@ fn empty_state_prompt(
     clicked_open
 }
 
-fn image_px_to_screen(
+pub(super) fn image_px_to_screen(
     image_rect: egui::Rect,
     image_native_size: egui::Vec2,
     px: tracker_core::Point,
@@ -762,4 +786,66 @@ fn draw_calibration_segment(
     painter.line_segment([a, b], stroke);
     painter.circle_filled(a, 4.0, color);
     painter.circle_filled(b, 4.0, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::proposal_marker::label_anchor;
+    use super::*;
+
+    fn panel() -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 700.0))
+    }
+
+    #[test]
+    fn label_stays_right_when_there_is_room() {
+        let a = label_anchor(
+            egui::pos2(100.0, 300.0),
+            20.0,
+            egui::vec2(120.0, 14.0),
+            panel(),
+        );
+        assert_eq!(a, egui::pos2(128.0, 300.0));
+    }
+
+    #[test]
+    fn label_flips_left_near_the_right_edge() {
+        let center = egui::pos2(370.0, 300.0);
+        let a = label_anchor(center, 20.0, egui::vec2(120.0, 14.0), panel());
+        assert!(
+            a.x + 120.0 <= center.x - 20.0,
+            "label ends left of the ring"
+        );
+    }
+
+    #[test]
+    fn the_label_never_covers_the_ring_or_its_crosshair() {
+        // Too wide for either side of the ring, at the edges and the middle.
+        let size = egui::vec2(350.0, 30.0);
+        for center in [
+            egui::pos2(390.0, 300.0),
+            egui::pos2(10.0, 300.0),
+            egui::pos2(200.0, 10.0),
+            egui::pos2(200.0, 690.0),
+        ] {
+            let a = label_anchor(center, 20.0, size, panel());
+            let label = egui::Align2::LEFT_CENTER.anchor_size(a, size);
+            let ring = egui::Rect::from_center_size(center, egui::vec2(40.0, 40.0));
+            assert!(!label.intersects(ring), "{center:?}: {label:?}");
+            assert!(panel().contains_rect(label), "{center:?}: {label:?}");
+        }
+    }
+
+    #[test]
+    fn label_stays_inside_the_panel_rect() {
+        let size = egui::vec2(120.0, 14.0);
+        for cx in [0.0f32, 5.0, 60.0, 200.0, 340.0, 380.0, 400.0] {
+            let a = label_anchor(egui::pos2(cx, 300.0), 20.0, size, panel());
+            assert!(a.x - LABEL_PAD >= panel().left(), "cx {cx}: {a:?}");
+            assert!(
+                a.x + size.x + LABEL_PAD <= panel().right(),
+                "cx {cx}: {a:?}"
+            );
+        }
+    }
 }

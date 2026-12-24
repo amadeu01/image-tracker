@@ -30,7 +30,7 @@ expect() {
   shift 3
   PATH="$WORK/bin:$PATH" "$@" >"$WORK/out.txt" 2>&1 || status=$?
   [ "$status" -eq 0 ] || got=fail
-  if [ "$got" = "$want" ] && grep -qF -- "$text" "$WORK/out.txt"; then
+  if [ "$got" = "$want" ] && { [ -z "$text" ] || grep -qF -- "$text" "$WORK/out.txt"; }; then
     echo "ok: $what"
   else
     echo "FAIL: $what: exit $status"
@@ -47,6 +47,22 @@ expect fail "CHECK FAILED: exceptions-list" "the list crashes" "$WORK/repo/scrip
 printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/find"
 chmod +x "$WORK/bin/find"
 expect fail "cannot list" "the files cannot be listed" "$WORK/repo/scripts/check-file-sizes.sh"
+
+# Tests must not leave files in the checkout.
+repo="$WORK/tree"
+git init -q "$repo"
+mkdir "$repo/scripts"
+cp "$SCRIPTS/check-clean.sh" "$repo/scripts/" 2>/dev/null || true
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+  commit -qm base --allow-empty
+echo 'already there' >"$repo/before.txt"
+clean="$repo/scripts/check-clean.sh"
+expect ok "" "a command that writes nothing" "$clean" true
+expect fail "x.json" "a command that leaves a file" "$clean" touch "$repo/x.json"
+expect fail "" "a command that fails" "$clean" false
+rm -rf "$repo/.git"
+expect fail "" "git cannot say what changed" env GIT_CEILING_DIRECTORIES="$WORK" "$clean" true
 
 # A `v*` tag can be put on any commit, so the release cannot count on CI having
 # run the tests.

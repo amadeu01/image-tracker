@@ -2,17 +2,33 @@
 //! config mapping lives in `tracker_core::tuning` and is re-exported here so
 //! `crate::tracking::*` paths stay stable.
 
+use tracker_core::tuning::rep_segmentation_config;
 use tracker_core::{
-    CircleTracker, ColorTracker, Frame, StepOutcome, TemplateTracker, Track, Tracker,
+    Calibration, CircleTracker, ColorTracker, Frame, RepSegmentationConfig, StepOutcome,
+    TemplateTracker, Track, Tracker,
 };
 
 pub use tracker_core::tuning::{
     color_tracker_config, default_circle_tracker_config, default_color_tracker_config,
-    default_session_config, default_tracker_config, rep_segmentation_config, session_config,
-    tracker_config, TrackerTuning, DEFAULT_ANCHOR_FLOOR, DEFAULT_COAST_LIMIT, DEFAULT_MIN_SCORE,
-    DEFAULT_PATCH_RADIUS, DEFAULT_REACQUIRE_MIN_SCORE, DEFAULT_SEARCH_RADIUS,
-    DEFAULT_UPDATE_THRESHOLD,
+    default_session_config, default_tracker_config, session_config, tracker_config, TrackerTuning,
+    DEFAULT_ANCHOR_FLOOR, DEFAULT_COAST_LIMIT, DEFAULT_MIN_SCORE, DEFAULT_PATCH_RADIUS,
+    DEFAULT_REACQUIRE_MIN_SCORE, DEFAULT_SEARCH_RADIUS, DEFAULT_UPDATE_THRESHOLD,
 };
+
+/// The rep rules for every count of one run (live, results, files and a
+/// recount), so that they cannot disagree. The plate's diameter, when the
+/// plate search found one, is in pixels and is converted to meters with a
+/// Calibration, as the positions are.
+pub fn rep_config(
+    calibration: Option<&Calibration>,
+    plate_px: Option<f64>,
+) -> RepSegmentationConfig {
+    let config = rep_segmentation_config(calibration.is_some());
+    match plate_px {
+        Some(px) => config.with_plate_size(calibration.map_or(px, |c| c.px_to_meters(px))),
+        None => config,
+    }
+}
 
 /// Which tracker `run_tracking_worker` should use once it has decoded the
 /// seed frame (task 4.3): `Auto` runs `tracker_core::suggest_tracker` on the
@@ -65,5 +81,22 @@ impl Tracker for AnyTracker {
             AnyTracker::Color(t) => t.step(frame, track, dt),
             AnyTracker::Circle(t) => t.step(frame, track, dt),
         }
+    }
+}
+
+#[cfg(test)]
+mod rep_config_tests {
+    use super::*;
+    use tracker_core::Point;
+
+    #[test]
+    fn the_plate_size_is_in_the_units_of_the_positions() {
+        let cal = Calibration::new(Point::new(0.0, 0.0), Point::new(200.0, 0.0), 0.45).unwrap();
+        assert_eq!(rep_config(None, Some(100.0)).plate_size(), Some(100.0));
+        assert_eq!(
+            rep_config(Some(&cal), Some(100.0)).plate_size(),
+            Some(0.225)
+        );
+        assert_eq!(rep_config(Some(&cal), None).plate_size(), None);
     }
 }

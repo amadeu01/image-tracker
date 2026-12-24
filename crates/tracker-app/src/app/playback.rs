@@ -24,7 +24,7 @@ impl TrackerApp {
         };
         let Some(bounds) = state
             .rep_clip()
-            .and_then(|i| state.results.as_ref()?.rep_frame_bounds(i))
+            .and_then(|i| state.results()?.rep_frame_bounds(i))
         else {
             // Dropping the player kills its ffmpegs.
             self.playback = None;
@@ -32,11 +32,11 @@ impl TrackerApp {
         };
         if self.playback.as_ref().is_none_or(|p| p.bounds != bounds) {
             let video = ClipVideo {
-                path: state.video_path.clone(),
-                width: state.metadata.display_width(),
-                height: state.metadata.display_height(),
-                fps_num: state.metadata.fps_num,
-                fps_den: state.metadata.fps_den,
+                path: state.video_path().to_path_buf(),
+                width: state.metadata().display_width(),
+                height: state.metadata().display_height(),
+                fps_num: state.metadata().fps_num,
+                fps_den: state.metadata().fps_den,
             };
             let frame_seconds = video.fps_den.max(1) as f64 / video.fps_num.max(1) as f64;
             let player = Player::new(bounds.0, bounds.1, frame_seconds, move |from, to| {
@@ -61,10 +61,7 @@ impl TrackerApp {
                 Some(ctx.load_texture("current-frame", image, egui::TextureOptions::LINEAR));
             self.texture_frame = Some(index);
             self.failed_decode_frame = None;
-            // The probe's frame count is an estimate: a frame past it exists.
-            if state.metadata.frame_count.is_some_and(|n| n <= index) {
-                state.metadata.frame_count = Some(index + 1);
-            }
+            state.note_frame_exists(index);
             state.set_frame(index as i64);
             state.clear_status();
         }

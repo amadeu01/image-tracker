@@ -11,14 +11,13 @@ The trajectory of the barbell across a lift, as a sequence of positions over tim
 A user-placed point marking the object to track (e.g., the end of the barbell) on a chosen starting frame.
 
 ### Seed Proposal
-_Planned, not built yet._
-
 The software's own suggestion for where the bar is, shown on one frame for the user to confirm or correct. Once confirmed it becomes the Seed. A run that accepted a proposal without confirmation is marked unverified.
 
-### Lift Type
-_Planned, not built yet._
+### Unverified Run
+A tracking run whose Seed was proposed by the software and never confirmed by a person. Its results are real output, but nobody has checked that the tracked point is the bar.
 
-Which movement a video shows: squat, deadlift or bench press. Inferred from the footage. When the software cannot decide it says "unknown" and asks for a manual Seed instead of guessing.
+### Lift Type
+Which movement a video shows: squat, deadlift or bench press. Inferred from the footage. When the software cannot decide it says "unknown" and asks the person to choose. Bench press is never inferred. A lift chosen by the person wins over the inferred one.
 
 ### Bar Point
 The one position that stands for "the bar" in every lift: where the sleeve exits the plate face as seen in profile, not the plate-disc centre. Ground-truth labels and tracking accuracy are measured against it.
@@ -48,7 +47,7 @@ A noise-reduction filter (e.g. Gaussian blur, median) applied to image regions b
 The full recipe used to process one video: which Tracker, which Preprocessor chain, and the tuning thresholds. Strategies are swappable per video, and can be compared on a short segment to pick what fits a particular clip.
 
 ### Rep
-One cycle of the lift between rest positions, segmented from the Bar Path by vertical velocity sign. A Rep is always read as eccentric (descent) then concentric (ascent), which fits squat and bench press. A deadlift goes concentric (pull from the floor) then eccentric (lowering back to the floor), and that order is not implemented yet: its first pull has no descent before it and is not counted. Per-rep metrics include depth, peak concentric velocity, and mean concentric velocity.
+One cycle of the lift between rest positions, segmented from the Bar Path by vertical velocity sign. The order of phases depends on the Lift Type: squat and bench press go eccentric (descent) then concentric (ascent) between lockouts; deadlift goes concentric (pull from the floor) then eccentric (lowering back to the floor). A deadlift rep ends when the bar returns to the floor, whether or not it rests there: each pull counts as its own rep, so a touch-and-go set counts one rep per pull (owner ruling, 2026-10-28). Per-rep metrics include depth, peak concentric velocity, and mean concentric velocity.
 
 ### Overlay Video
 The rendered output video: original frames plus the traced Bar Path, marker legend, and metrics.
