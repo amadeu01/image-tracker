@@ -537,11 +537,14 @@ impl TrackerApp {
     fn draw(&mut self, ctx: &egui::Context, probing: Option<&str>) {
         toolbar::show(ctx, self);
         self.note_whether_the_bar_is_in_view();
-        guidance::step_strip::show(ctx, self);
+        // What the panels below change shows in the next frame, which follows
+        // every event.
+        let card = guidance::guidance(self);
+        guidance::step_strip::show(ctx, self, &card);
         bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing);
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
         thumbnail_panel::show(ctx, self);
-        let asked = side_panel::show(ctx, self);
+        let asked = side_panel::show(ctx, self, &card);
         video_panel::show(self, ctx);
         for action in asked {
             self.carry_out(action, ctx);
@@ -739,12 +742,13 @@ mod tests {
         let _ = ctx.run(raw, |ctx| {
             palette::apply_chrome(ctx, true);
             toolbar::show(ctx, app);
-            guidance::step_strip::show(ctx, app);
+            let card = guidance::guidance(app);
+            guidance::step_strip::show(ctx, app, &card);
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
             before_side = ctx.available_rect();
-            side_panel::show(ctx, app);
+            side_panel::show(ctx, app, &card);
             central = ctx.available_rect();
             video_panel::show(app, ctx);
         });
@@ -1331,7 +1335,8 @@ mod tests {
         raw.events = events;
         let out = ctx.run(raw, |ctx| {
             toolbar::show(ctx, app);
-            side_panel::show(ctx, app);
+            let card = guidance::guidance(app);
+            side_panel::show(ctx, app, &card);
             video_panel::show(app, ctx);
         });
         let mut painted = Vec::new();

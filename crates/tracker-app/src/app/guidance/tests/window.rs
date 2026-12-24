@@ -4,6 +4,7 @@ use eframe::egui;
 
 use super::results::{fail_to_save, finished, squats, with_gaps};
 use super::*;
+use crate::app::guidance::TIMES_WORKED_OUT;
 use crate::app::state::test_support::start_export;
 use crate::app::state::ExportKind;
 use crate::app::test_window::{Shown, Window};
@@ -141,6 +142,16 @@ fn the_card_is_the_first_thing_in_the_panel_in_every_state() {
                 assert!(shown.shows(label), "{what} at {size:?}: {label}");
             }
         }
+    }
+}
+
+#[test]
+fn a_frame_works_out_the_card_once() {
+    for (what, (app, _job)) in states() {
+        let mut window = Window::on(app, USUAL);
+        let before = TIMES_WORKED_OUT.get();
+        window.frame(vec![]);
+        assert_eq!(TIMES_WORKED_OUT.get() - before, 1, "{what}");
     }
 }
 

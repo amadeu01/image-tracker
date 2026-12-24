@@ -13,7 +13,7 @@
 
 use eframe::egui;
 
-use super::guidance::{self, GuidanceAction};
+use super::guidance::{self, Guidance, GuidanceAction};
 use super::live_panel;
 use super::palette::{self, LossSeverity, StatusKind};
 use super::results::{self, headline_card, rep_table, velocity_chart};
@@ -81,9 +81,9 @@ pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-/// Draws the panel and returns what was asked for with the card at its top.
-pub fn show(ctx: &egui::Context, app: &mut TrackerApp) -> Vec<GuidanceAction> {
-    let card = guidance::guidance(app);
+/// Draws the panel with `card` at its top and returns what was asked for with
+/// that.
+pub fn show(ctx: &egui::Context, app: &mut TrackerApp, card: &Guidance) -> Vec<GuidanceAction> {
     let mut asked = Vec::new();
     let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);
     // Cap the width so no overflowing widget can make the panel swallow the
@@ -105,12 +105,12 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) -> Vec<GuidanceAction> {
         )
         .show(ctx, |ui| {
             let mut scroll = egui::ScrollArea::vertical();
-            if app.has_a_new_problem(&card) {
+            if app.has_a_new_problem(card) {
                 // Wherever the person has scrolled to, they get to see it.
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
             scroll.show(ui, |ui| {
-                asked = guidance::card::show(ui, &card, &|action| app.why_it_waits(action));
+                asked = guidance::card::show(ui, card, &|action| app.why_it_waits(action));
                 let Some(state) = app.state.as_mut() else {
                     return;
                 };

@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Color32, Stroke, Vec2};
 
-use super::{guidance, steps, symbols, Kind, Step, StepState};
+use super::{steps, symbols, Guidance, Kind, Step, StepState};
 use crate::app::palette::{self, ChromePalette};
 use crate::app::TrackerApp;
 
@@ -12,8 +12,8 @@ const HEIGHT: f32 = 40.0;
 const PILL_HEIGHT: f32 = 28.0;
 const CIRCLE: f32 = 20.0;
 
-pub(in crate::app) fn show(ctx: &egui::Context, app: &TrackerApp) {
-    let steps = steps(app, &guidance(app));
+pub(in crate::app) fn show(ctx: &egui::Context, app: &TrackerApp, card: &Guidance) {
+    let steps = steps(app, card);
     let dark = ctx.style().visuals.dark_mode;
     let chrome = palette::chrome_palette(dark);
     let frame = egui::Frame::default()

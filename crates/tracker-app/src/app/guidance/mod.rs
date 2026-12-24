@@ -203,8 +203,16 @@ impl Guidance {
     }
 }
 
-/// The card for what is on screen now.
+#[cfg(test)]
+thread_local! {
+    static TIMES_WORKED_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The card for what is on screen now. It looks at the whole path of a
+/// finished run, so a frame asks for it once.
 pub(super) fn guidance(app: &TrackerApp) -> Guidance {
+    #[cfg(test)]
+    TIMES_WORKED_OUT.set(TIMES_WORKED_OUT.get() + 1);
     let mut found = in_order_of_importance(app).into_iter();
     let mut card = found.next().unwrap_or_else(open_a_video);
     for other in found {

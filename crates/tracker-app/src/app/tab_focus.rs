@@ -51,8 +51,9 @@ mod tests {
             };
             let out = ctx.run(input, |ctx| {
                 toolbar::show(ctx, app);
-                guidance::step_strip::show(ctx, app);
-                side_panel::show(ctx, app);
+                let card = guidance::guidance(app);
+                guidance::step_strip::show(ctx, app, &card);
+                side_panel::show(ctx, app, &card);
             });
             let focused = ctx.memory(|m| m.focused());
             let Some(rect) = focused.and_then(|id| ctx.read_response(id)).map(|r| r.rect) else {

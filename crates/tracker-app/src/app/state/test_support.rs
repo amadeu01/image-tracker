@@ -394,7 +394,8 @@ pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
         // Panels settle their size over the first frames; keep only the last.
         for _ in 0..3 {
             let out = ctx.run(input(), |ctx| {
-                crate::app::side_panel::show(ctx, app);
+                let card = guidance(app);
+                crate::app::side_panel::show(ctx, app, &card);
             });
             texts.clear();
             out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));

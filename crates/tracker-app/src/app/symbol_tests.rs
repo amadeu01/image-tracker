@@ -41,11 +41,12 @@ fn check_panels(ctx: &egui::Context, app: &mut TrackerApp, missing: &mut Vec<Str
     for _ in 0..3 {
         let out = ctx.run(input.clone(), |ctx| {
             toolbar::show(ctx, app);
-            guidance::step_strip::show(ctx, app);
+            let card = guidance::guidance(app);
+            guidance::step_strip::show(ctx, app, &card);
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
-            side_panel::show(ctx, app);
+            side_panel::show(ctx, app, &card);
             video_panel::show(app, ctx);
         });
         for s in &out.shapes {
