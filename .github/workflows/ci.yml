@@ -86,7 +86,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test --workspace
+        run: ./scripts/check-clean.sh cargo test --workspace
 
       - name: cargo build --release
         run: cargo build --workspace --release
