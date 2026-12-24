@@ -21,7 +21,7 @@ fn long() {}
 mod tests {
     #[test]
     fn stays() {
-        assert_eq!(1, 1);
+        assert_eq!(one(), 1);
     }
 
     #[test]
@@ -69,6 +69,10 @@ const QUOTE: char = '"';
 RS
 run
 want "EXCEPTIONS: none."
+if ! python3 -I "$SCRIPT" --fail-if-any base > /dev/null; then
+  echo "FAIL: --fail-if-any failed on an empty list"
+  FAILURES=$((FAILURES + 1))
+fi
 
 # `expect` loosened to `allow` is news.
 sed -i.bak 's/#\[expect(clippy::panic/#[allow(clippy::panic/' crates/core/src/other.rs
@@ -103,7 +107,15 @@ RS
 mkdir -p .cargo
 echo 'exclude_re = ["x"]' > .cargo/mutants.toml
 run
-want "EXCEPTIONS: 8 found. This change waits for the owner."
+want "EXCEPTIONS: 9 found. This change waits for the owner."
+status=0
+python3 -I "$SCRIPT" --fail-if-any base > out.md || status=$?
+want "EXCEPTIONS: 9 found. This change waits for the owner."
+if [ "$status" -ne 3 ]; then
+  echo "FAIL: --fail-if-any: exit $status on a list that is not empty, expected 3"
+  FAILURES=$((FAILURES + 1))
+fi
+want 'test `stays` has fewer assertions'
 want '`#![allow(dead_code, reason = "no")]`'
 want 'clippy::expect_used, reason = "new" )]` on `fn fresh`'
 want '`#[mutants::skip]` on `fn skipped`'
@@ -112,7 +124,47 @@ want 'test `goes` removed or renamed'
 want 'test `gets_ignored` is now ignored'
 want '`mod other;` is gone'
 want '`#[allow(clippy::panic, reason = "and here")]` on `fn b`'
-want '`crates/core/src/lib.rs`: test `stays`'
+want '- `crates/core/src/lib.rs`: test `stays`'
+
+# Three ways that were not listed: an exception moved from a test helper to
+# the program, a changed smoke video, and a test that asserts nothing now.
+git_ add -A
+git_ commit -qm second
+git_ branch -qf base
+mkdir -p crates/core/tests/common test_videos
+printf '#![allow(dead_code)]\nfn helper() {}\n' > crates/core/tests/common/mod.rs
+printf 'fn compare() {}\n' > crates/core/src/compare.rs
+printf 'video' > test_videos/smoke.mp4
+cat > crates/core/tests/app.rs <<'RS'
+#[test]
+fn app() {
+    assert_eq!(run(), "assert!(true)");
+}
+RS
+git_ add -A
+git_ commit -qm third
+git_ branch -qf base
+printf 'fn helper() {}\n' > crates/core/tests/common/mod.rs
+printf '#![allow(dead_code)]\nfn compare() {}\n' > crates/core/src/compare.rs
+run
+want "EXCEPTIONS: 1 found."
+want '`crates/core/src/compare.rs`: `#![allow(dead_code)]`'
+git_ checkout -q -- crates
+printf 'another video' > test_videos/smoke.mp4
+run
+want "EXCEPTIONS: 1 found."
+want '`test_videos/smoke.mp4`'
+git_ checkout -q -- test_videos
+cat > crates/core/tests/app.rs <<'RS'
+#[test]
+fn app() {
+    run();
+    assert!(true);
+}
+RS
+run
+want "EXCEPTIONS: 1 found."
+want 'test `app` has fewer assertions'
 
 if [ "$FAILURES" -ne 0 ]; then
   cat out.md

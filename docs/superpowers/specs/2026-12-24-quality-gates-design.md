@@ -33,9 +33,12 @@ next agent must be able to check it.
    `wildcard_imports`, `semicolon_if_nothing_returned`, `needless_pass_by_value`).
    Their fixes are spread over many files, so they come after the other large
    branch that is open now is merged, to avoid conflicts with it.
-2. **Long functions**: `too_many_lines` is denied, and the functions that break them today get an `#[expect]` with a
-   reason. New ones cannot be added, and the compiler says when an exception is no
-   longer needed. Splitting the old ones is later work, a few at a time.
+2. **Long functions**: `too_many_lines` is denied, and the functions that break it
+   today get an `#[expect]` with a reason. New ones cannot be added, and the
+   compiler says when an exception is no longer needed. Splitting the old ones is
+   later work, a few at a time. This rule **comes in its own pull request**
+   (`chore/long-functions`): it adds many exceptions, so it waits for the owner,
+   and the other rules do not have to wait with it.
 3. **Mutation testing on pull requests**: only on changed lines. A missed mutant in
    `tracker-core` fails the check **when it is not already missed on the base**.
    In `tracker-app` it is only reported, because those tests depend on ffmpeg and
@@ -64,7 +67,10 @@ next agent must be able to check it.
    mutants, `#![allow]` lines, changed rule files, and tests that were removed or
    ignored. The list is made by the script as it is on `main`, not by the copy in the
    pull request. Owner's decision: a pull request with anything on that list waits
-   for the owner. Agents may open it, not merge it.
+   for the owner. Agents may open it, not merge it. The job that makes the list is
+   red when the list is not empty, so that an agent that looks only at colours stops
+   too. It must **not** become a required check: the owner merges those pull
+   requests, and a required red check would stop that.
 8. **One command for agents**, `scripts/check.sh`, runs everything that CI blocks
    on, the changed-lines mutation test included. `CLAUDE.md` says to run it before
    calling work done, to fix a missed mutant with a test of the behaviour and not

@@ -19,6 +19,6 @@ unimplemented = "deny"
 unreachable = "deny"
 dbg_macro = "deny"
 # `#[expect]` fails once it is not needed; `#[allow]` stays for ever. Neither
-# lint sees an inner `#![allow]`: scripts/list-exceptions.sh lists those.
+# lint sees an inner `#![allow]`: scripts/list-exceptions.py lists those.
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
