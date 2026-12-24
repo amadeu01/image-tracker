@@ -100,6 +100,9 @@ jobs:
       - name: Test the list of ways around the rules
         run: ./scripts/test-list-exceptions.sh
 
+      - name: Test how the mutation check decides
+        run: ./scripts/test-mutants-diff.sh
+
       - name: Test that a check which cannot run fails
         run: ./scripts/test-check.sh
 
@@ -141,3 +144,138 @@ jobs:
           name: smoke-report
           path: docs/smoke/*.md
           retention-days: 14
+
+  # Mutation testing of the lines a pull request changes (scripts/mutants-diff.sh).
+  # A mutant in the core that is missed now and was not missed on the base fails:
+  # a change no test would notice. So does running past the time limit. A mutant
+  # that hangs the tests is only reported. A pull request without Rust changes in
+  # the core skips everything after the checkout, and the job still reports.
+  mutants-core:
+    name: mutants — changed lines of tracker-core
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # Measured on GitHub: about 15 mutants a minute with 3 jobs. A change of the
+    # tests of the largest core file mutates all of it (778 mutants): about 53
+    # minutes, and as long again on the base if most of its functions have a miss.
+    # That is close to the limit, so this is not a required check.
+    timeout-minutes: 130
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Look for Rust changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- 'crates/tracker-core/*.rs'; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "core=$(git rev-parse "$BASE_SHA:crates/tracker-core")" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        if: steps.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        if: steps.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-mutants
+        if: steps.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # What the base already misses, worked out once per state of the core.
+      - name: Restore the results of the base
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: target/mutants-base
+          key: mutants-base-${{ steps.changes.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutants-base-${{ steps.changes.outputs.core }}-
+
+      - name: Mutate the changed lines
+        if: steps.changes.outputs.rust == 'true'
+        timeout-minutes: 120
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MUTANTS_JOBS: 3
+        run: ./scripts/mutants-diff.sh core "$BASE_SHA"
+
+      # Also when the check failed: otherwise every push of a failing pull
+      # request would mutate the base again.
+      - name: Save the results of the base
+        if: always() && steps.changes.outputs.rust == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/mutants-base
+          key: mutants-base-${{ steps.changes.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Show the missed mutants
+        if: always() && steps.changes.outputs.rust == 'true'
+        run: ./scripts/mutants-summary.sh target/mutants-core >> "$GITHUB_STEP_SUMMARY"
+
+  # The same for the app, only as information: its tests start ffmpeg and
+  # measure time, so a mutant can look caught or missed by chance.
+  mutants-app:
+    name: mutants — changed lines of tracker-app (report only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Look for Rust changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- 'crates/tracker-app/*.rs'; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install ffmpeg
+        if: steps.changes.outputs.rust == 'true'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Rust toolchain
+        if: steps.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        if: steps.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-mutants
+        if: steps.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # A report must not hold a pull request up for long. The summary says when
+      # the time ran out.
+      - name: Mutate the changed lines
+        if: steps.changes.outputs.rust == 'true'
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MUTANTS_JOBS: 2
+        run: ./scripts/mutants-diff.sh app "$BASE_SHA"
+
+      - name: Show the missed mutants
+        if: always() && steps.changes.outputs.rust == 'true'
+        run: ./scripts/mutants-summary.sh target/mutants-app >> "$GITHUB_STEP_SUMMARY"

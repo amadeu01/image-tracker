@@ -286,6 +286,7 @@ def show(text):
 
 def compare(base):
     paths = changed_paths(base)
+    # Mutation testing does not see a weaker test, helper or recording here.
     test_files = [
         p for p in paths if fnmatch.fnmatchcase(p, TEST_FILES) and before(base, p)
     ]

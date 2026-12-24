@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Everything that CI blocks a pull request on, in one command. Run it before
+# Everything that CI checks on a pull request, in one command. Run it before
 # calling work done.
 #
 #     scripts/check.sh
 #
 # One line per step. The output of each step is in target/check/<step>.log, and
 # the end of it is printed when a step fails. Every step runs, even after a
-# failure. The exit code is 0 only if all of them passed. Needs ffmpeg.
+# failure. The exit code is 0 only if all of them passed. Needs ffmpeg and
+# cargo-mutants 27.1.0 (cargo install --locked cargo-mutants --version 27.1.0).
 #
 # Keep the steps in line with .github/workflows/ci.yml. CI uses the latest
 # stable Rust: an older local one can miss a newer Clippy warning.
@@ -54,6 +55,7 @@ step test ./scripts/check-clean.sh cargo test --workspace
 step build-release cargo build --workspace --release
 step smoke-gate-test ./scripts/test-smoke-gate.sh
 step exceptions-test ./scripts/test-list-exceptions.sh
+step mutants-diff-test ./scripts/test-mutants-diff.sh
 step check-test ./scripts/test-check.sh
 step smoke-accuracy smoke
 
@@ -63,6 +65,10 @@ echo
 if ! python3 -I scripts/list-exceptions.py origin/main; then
   FAILED+=(exceptions-list)
 fi
+echo
+
+# Last, because it can take up to an hour when the core changed.
+step mutants-core ./scripts/mutants-diff.sh core origin/main
 
 echo
 if [ "${#FAILED[@]}" -ne 0 ]; then

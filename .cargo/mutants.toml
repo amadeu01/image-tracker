@@ -1,0 +1,12 @@
+# Settings for cargo-mutants 27.1.0 (scripts/mutants-diff.sh and the weekly run).
+#
+# A mutant that changes nothing a user or a caller could see may be skipped
+# here, in `exclude_re`, with the reason above it. Never skip one because it is
+# hard to test. Each new skip is listed in the pull request's summary and waits
+# for the owner.
+
+# A mutant that loops for ever is cut off, and counts as noticed. The core's
+# tests take about 15 seconds on GitHub, and three times that with three mutants
+# at once, so the usual limit of five times could cut off a real miss.
+timeout_multiplier = 10
+minimum_test_timeout = 30

@@ -663,4 +663,38 @@ mod tests {
         assert_eq!(linear_trend(&[0.8, f64::NAN]), None);
         assert_eq!(linear_trend(&[0.8, f64::INFINITY, 0.7]), None);
     }
+
+    #[test]
+    fn depth_and_velocity_do_not_depend_on_where_in_the_picture_the_bar_is() {
+        let (points, velocity, rep) = synthetic_rep();
+        let lower: Vec<PathPoint> = points
+            .iter()
+            .map(|p| PathPoint {
+                position: Point::new(p.position.x, p.position.y + 500.0),
+                ..*p
+            })
+            .collect();
+        let metrics = rep_metrics(&rep, &velocity, &lower, None);
+        assert!((metrics.depth - 10.0).abs() < 1e-9, "{}", metrics.depth);
+        // 10 px up in 10 frames.
+        let expected = 10.0 / (10.0 / 30.0);
+        assert!(
+            (metrics.mean_concentric_velocity - expected).abs() < 1e-9,
+            "{}",
+            metrics.mean_concentric_velocity
+        );
+    }
+
+    #[test]
+    fn set_duration_counts_from_the_first_rep_not_from_the_start_of_the_video() {
+        let mut metrics = metrics_with_means(&[100.0, 90.0]);
+        metrics[0].start_t = 10.0;
+        metrics[1].end_t = 14.0;
+        assert_eq!(set_duration_seconds(&metrics), Some(4.0));
+    }
+
+    #[test]
+    fn linear_trend_draws_a_line_through_two_points() {
+        assert_eq!(linear_trend(&[1.0, 3.0]), Some((2.0, 1.0)));
+    }
 }

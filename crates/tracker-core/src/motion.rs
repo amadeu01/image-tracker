@@ -225,4 +225,15 @@ mod tests {
         // A generous barbell speed (3000 px/s) admits tens of px per frame.
         assert!(gate_radius(&seed, 3000.0, dt) > 40.0);
     }
+
+    #[test]
+    fn observed_measures_velocity_on_both_axes() {
+        let track = Track::new(Point::new(1.0, 10.0)).observed(Point::new(7.0, 2.0), 2.0);
+        assert_eq!(track.velocity, Point::new(3.0, -4.0));
+    }
+
+    #[test]
+    fn distance_is_the_euclidean_distance() {
+        assert_eq!(distance(Point::new(1.0, 2.0), Point::new(4.0, 6.0)), 5.0);
+    }
 }

@@ -1265,4 +1265,62 @@ mod tests {
         assert_eq!(last.frame_index, 5);
         assert_eq!(last.position, Point::new(30.0, 20.0));
     }
+
+    #[test]
+    fn missed_frames_are_placed_evenly_on_the_line_across_the_gap() {
+        let found = |x, y| StepOutcome::Found {
+            position: Point::new(x, y),
+            score: 1.0,
+            identity_confidence: 1.0,
+        };
+        let mut session = make_scripted_session_with_distance_guard(
+            5,
+            1000.0,
+            vec![
+                found(10.0, 80.0),
+                StepOutcome::Miss,
+                StepOutcome::Miss,
+                found(40.0, 20.0),
+            ],
+        );
+        for _ in 0..4 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        let filled: Vec<Point> = session
+            .samples()
+            .iter()
+            .filter(|s| s.source == Source::Interpolated)
+            .map(|s| s.position)
+            .collect();
+        assert_eq!(filled, [Point::new(20.0, 60.0), Point::new(30.0, 40.0)]);
+    }
+
+    #[test]
+    fn the_distance_guard_measures_the_straight_line_from_the_last_position() {
+        // Last position (50, 50), guard 20 px. Each reacquisition is one step.
+        let reacquires = |x, y| {
+            let mut session = TrackingSession::new(
+                ScriptedTracker::new(vec![
+                    StepOutcome::Miss,
+                    StepOutcome::Found {
+                        position: Point::new(x, y),
+                        score: 1.0,
+                        identity_confidence: 1.0,
+                    },
+                ]),
+                0,
+                Point::new(50.0, 50.0),
+                TrackingSessionConfig::builder()
+                    .coast_limit(5)
+                    .max_reacquire_distance(20.0)
+                    .build(),
+            );
+            session.step(&blank_frame(W, H), 1.0);
+            session.step(&blank_frame(W, H), 1.0);
+            !session.gaps().is_empty()
+        };
+        assert!(reacquires(62.0, 66.0), "20 px away");
+        assert!(!reacquires(75.0, 50.0), "25 px to the side");
+        assert!(!reacquires(50.0, 75.0), "25 px below");
+    }
 }

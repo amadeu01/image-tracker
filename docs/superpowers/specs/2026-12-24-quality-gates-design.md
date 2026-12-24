@@ -40,14 +40,34 @@ next agent must be able to check it.
    (`chore/long-functions`): it adds many exceptions, so it waits for the owner,
    and the other rules do not have to wait with it.
 3. **Mutation testing on pull requests**: only on changed lines. A missed mutant in
-   `tracker-core` fails the check. In `tracker-app` it is only reported, because
-   those tests depend on ffmpeg and on time. (The recommended option shown to the
-   owner, who explained the purpose but did not name an option.) When a pull request
-   changes tests of the core, the whole matching source file is mutated, because a
-   weakened test shows up only there. There is a time limit, and a timeout fails.
+   `tracker-core` fails the check **when it is not already missed on the base**.
+   In `tracker-app` it is only reported, because those tests depend on ffmpeg and
+   on time. (The recommended option shown to the owner, who explained the purpose
+   but did not name an option.) When a pull request changes tests of the core, the
+   whole matching source file is mutated, because a weakened test shows up only
+   there.
+   - *Already missed on the base*: when a mutant is missed, the functions with a
+     miss are mutated whole, both as they are now and as they are on the base
+     commit, so that like is compared with like: comparing changed lines with more
+     than that hid new misses behind old ones. Whole files were too slow for a
+     pull request (one of them has 771 mutants). A mutant with no known function
+     takes its whole file. The base results are cached by that commit. Misses are
+     matched by file, function and replacement, not by line number, and duplicates
+     are counted.
+     Why: the first full run found hundreds of old misses, so a file rule without
+     this would fail every pull request that touches a core test, for gaps it did
+     not make. Why not a committed list of known misses: it would be a list of
+     exceptions that an agent could add to.
+   - *A mutant that hangs the tests is reported, not failed.* A hang does get
+     noticed, and nobody could write a test that clears it, so failing on it
+     would block every later change to that file. The time limit of the whole
+     job still fails.
 4. **The whole of `tracker-core`** runs once a week and on demand, and only reports.
+   It is split into 8 parts that run side by side, so that none comes near the six
+   hours GitHub allows a job.
 5. A mutant that changes nothing real is skipped only in `.cargo/mutants.toml`, with
-   a reason. The attribute would need a dependency, which the core may not have.
+   a reason: one place to read, not attributes all over the code. The list of
+   exceptions shows such an attribute too.
 6. The tool version is pinned.
 7. **Going around a rule is visible.** `#[allow]` is denied; an exception has to be
    an `#[expect(..., reason = "...")]`, which fails once it is not needed. A check
@@ -59,8 +79,8 @@ next agent must be able to check it.
    red when the list is not empty, so that an agent that looks only at colours stops
    too. It must **not** become a required check: the owner merges those pull
    requests, and a required red check would stop that.
-8. **One command for agents**, `scripts/check.sh`, runs everything that CI blocks
-   on, the changed-lines mutation test included. `CLAUDE.md` says to run it before
+8. **One command for agents**, `scripts/check.sh`, runs everything that CI checks,
+   the changed-lines mutation test included. `CLAUDE.md` says to run it before
    calling work done, to fix a missed mutant with a test of the behaviour and not
    with a skip, and never to weaken a rule or delete a test to get a pass. The
    `CLAUDE.md` lines are a separate pull request that waits for the owner.
@@ -78,6 +98,14 @@ next agent must be able to check it.
   given. With 0, the tests after it never run and the run counts as passed.
 - **An early `return` in a test** skips its assertions. They are still there to be
   counted, so it shows only as a changed test.
+- **A test weakened outside the file it tests mutates nothing**: under a crate's
+  `tests/`, or in another source file. `recorded_paths.rs` and
+  `recorded_circles.rs` in `crates/tracker-core/tests/`, with their data, hold the
+  rules for naming lifts and counting reps: **a change there has to be read by a
+  person.** The list counts changed data there as a changed rule, and names every
+  changed Rust file, below "Existing tests and helpers whose code changed".
+- **A changed constant has no mutants**, so the check tests nothing there and says
+  so. Only a test that pins the value notices it.
 - **Mutants are matched without line numbers.** Fixing one old miss while adding
   another of the same kind in the same function still passes.
 - **A weaker test that keeps its number of assertions** is not counted by the
@@ -89,11 +117,9 @@ next agent must be able to check it.
 - **`.github/workflows/ci.yml` can switch the list off**: GitHub runs the copy in
   the pull request. Any change under `.github/` has to be read.
 - **A pure rename or move of poorly tested code fails `mutants`**: its old misses
-  have new names. That stops the owner too, because the branch protection includes
-  admins. What to do: add tests for the renamed code in the same pull request,
-  which is the better end. If that cannot wait, the owner takes the mutation check
-  off the required checks in the branch settings, merges, and puts it back at
-  once. No agent does that.
+  have new names. What to do: add tests for the renamed code in the same pull
+  request. The check is not required today. If it becomes required, it stops the
+  owner too, because the branch protection includes admins.
 
 ## Approaches
 
