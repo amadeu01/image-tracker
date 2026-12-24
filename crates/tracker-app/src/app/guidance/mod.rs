@@ -78,6 +78,8 @@ pub enum GuidanceAction {
     SearchOn,
     Finish,
     ChooseFolder,
+    /// Use the chosen folder although it has files of the same names.
+    ReplaceFiles,
     /// Leave the files where they are.
     LeaveFolder,
     /// Write every file again.

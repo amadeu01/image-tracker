@@ -12,6 +12,9 @@ use crate::save_error::SaveError;
 pub enum UnusedFolder {
     /// A job was running when it was chosen.
     Busy,
+    /// It already has files with these names, which were not written for this
+    /// video since it was opened.
+    HasFiles { folder: PathBuf, names: Vec<String> },
 }
 
 impl AppState {
@@ -36,15 +39,46 @@ impl AppState {
         }
     }
 
+    /// The names to look for in `folder` before it is used: of every file that
+    /// may be written there, except those that already were, for this video.
+    pub fn names_to_look_for(&self, folder: &Path) -> Vec<String> {
+        let paths = export_job::every_path(&self.save_in(folder)).into_iter();
+        let unknown = paths.filter(|path| !self.written_files.contains(path));
+        let name = |path: PathBuf| Some(path.file_name()?.to_string_lossy().into_owned());
+        unknown.filter_map(name).collect()
+    }
+
+    /// The person chose `folder`, which has files with the names `taken`. It
+    /// is used at once unless writing there would replace them or a job runs.
+    pub fn choose_export_folder(&mut self, folder: PathBuf, taken: Vec<String>) {
+        let unused = if !self.is_idle() {
+            UnusedFolder::Busy
+        } else if !taken.is_empty() {
+            UnusedFolder::HasFiles {
+                folder,
+                names: taken,
+            }
+        } else {
+            return self.use_folder(folder);
+        };
+        tracing::info!(?unused, "export folder not used");
+        self.unused_folder = Some(unused);
+    }
+
+    /// Uses the folder that has files of the same names, which replaces them.
+    pub fn replace_files(&mut self) {
+        let Some(UnusedFolder::HasFiles { folder, .. }) = &self.unused_folder else {
+            return;
+        };
+        if self.is_idle() {
+            self.use_folder(folder.clone());
+        }
+    }
+
     /// Writes this video's files to `folder` from now on, and all there are at
     /// once: they belong together. What was left elsewhere stays there and is
     /// no longer listed.
-    pub fn set_export_folder(&mut self, folder: PathBuf) {
-        if !self.is_idle() {
-            tracing::info!(folder = %folder.display(), "export folder not used: a job is running");
-            self.unused_folder = Some(UnusedFolder::Busy);
-            return;
-        }
+    fn use_folder(&mut self, folder: PathBuf) {
         tracing::info!(folder = %folder.display(), "export folder chosen");
         self.unused_folder = None;
         self.export_folder = Some(folder);
@@ -74,10 +108,14 @@ impl AppState {
     /// The video's path, or its name in the folder chosen for the files, which
     /// are named after it.
     pub(super) fn save_as(&self) -> PathBuf {
-        match (&self.export_folder, self.video_path.file_name()) {
-            (Some(folder), Some(name)) => folder.join(name),
-            _ => self.video_path.clone(),
+        match &self.export_folder {
+            Some(folder) => self.save_in(folder),
+            None => self.video_path.clone(),
         }
+    }
+
+    fn save_in(&self, folder: &Path) -> PathBuf {
+        folder.join(self.video_path.file_name().unwrap_or_default())
     }
 
     fn write_every_file(&mut self, results: &SessionResults) {
@@ -131,6 +169,7 @@ impl AppState {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| path.display().to_string());
                     self.push_event(EventLevel::Info, format!("exported: {name}"));
+                    self.written_files.insert(path.clone());
                     // A rewrite writes files that are listed already.
                     if !self.exported_files.contains(&path) {
                         self.exported_files.push(path);
@@ -393,7 +432,7 @@ mod tests {
         std::fs::remove_dir(&blocked).expect("remove");
         let by_the_video = missing(dir.path());
 
-        state.set_export_folder(other.path().to_path_buf());
+        state.choose_export_folder(other.path().to_path_buf(), vec![]);
         finish(&mut state);
         assert!(state.export_errors.is_empty(), "{:?}", state.export_errors);
         assert_eq!(missing(other.path()), [""; 0]);
@@ -428,7 +467,7 @@ mod tests {
         cut_rep_clips(&mut state);
         assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED);
 
-        state.set_export_folder(other.path().to_path_buf());
+        state.choose_export_folder(other.path().to_path_buf(), vec![]);
         assert_eq!(card(&mut state).title, "Saving your files");
         finish(&mut state);
         assert_eq!(missing(other.path()), [""; 0]);
@@ -451,13 +490,62 @@ mod tests {
     }
 
     #[test]
+    fn files_in_a_chosen_folder_are_replaced_only_when_the_person_says_so() {
+        let (dir, other) = (TempDir::new("asks"), TempDir::new("asks-chosen"));
+        let (mut state, _) = blocked_by(dir.path(), "lift.csv");
+        export(&mut state);
+        let theirs = other.path().join("lift.json");
+        std::fs::write(&theirs, "theirs").expect("write");
+        let taken = vec!["lift.json".to_string()];
+        state.choose_export_folder(other.path().to_path_buf(), taken.clone());
+        assert_eq!((state.export_folder(), state.is_exporting()), (None, false));
+        assert_eq!(std::fs::read(&theirs).expect("read"), b"theirs");
+
+        // The answer can come while a job runs too.
+        let results = state.results.clone().expect("results");
+        state.write_every_file(&results);
+        state.replace_files();
+        assert_eq!(state.export_folder(), None);
+        finish(&mut state);
+
+        press(&mut state, "Replace them");
+        finish(&mut state);
+        assert_eq!(state.export_folder(), Some(other.path()));
+        assert_eq!(missing(other.path()), [""; 0]);
+        assert_ne!(std::fs::read(&theirs).expect("read"), b"theirs");
+        assert!(card(&mut state).title.starts_with("1 rep in"));
+
+        // Forgotten with the run it was about.
+        state.choose_export_folder(dir.path().to_path_buf(), taken);
+        state.retrack();
+        assert_eq!(state.unused_folder(), None);
+    }
+
+    #[test]
+    fn files_written_for_this_video_are_no_reason_to_ask() {
+        let (dir, other) = (TempDir::new("mine"), TempDir::new("mine-chosen"));
+        let mut state = finished_run(dir.path());
+        let names = state.names_to_look_for(dir.path());
+        assert_eq!(names[..6], EVERY_FILE);
+        assert!(names.contains(&"lift.rep01.mp4".to_string()));
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        state.choose_export_folder(other.path().to_path_buf(), vec![]);
+        finish(&mut state);
+
+        let back = state.names_to_look_for(dir.path());
+        assert!(!back.iter().any(|n| names[..7].contains(n)), "{back:?}");
+        assert_eq!(back.len(), names.len() - 7, "the others are not mine");
+    }
+
+    #[test]
     fn a_folder_chosen_while_a_job_runs_changes_nothing_and_the_card_says_so() {
         let (dir, other) = (TempDir::new("busy"), TempDir::new("busy-chosen"));
         let (mut state, csv) = blocked_by(dir.path(), "lift.csv");
         export(&mut state);
         std::fs::remove_dir(&csv).expect("remove");
         press(&mut state, "Try again");
-        state.set_export_folder(other.path().to_path_buf());
+        state.choose_export_folder(other.path().to_path_buf(), vec![]);
         assert_eq!(state.export_folder(), None);
         assert_eq!(card(&mut state).title, "Your folder was not used");
         finish(&mut state);
@@ -473,7 +561,7 @@ mod tests {
         assert!(card(&mut state).title.starts_with("1 rep in"));
 
         state.unused_folder = Some(UnusedFolder::Busy);
-        state.set_export_folder(other.path().to_path_buf());
+        state.choose_export_folder(other.path().to_path_buf(), vec![]);
         assert_eq!(card(&mut state).title, "Saving your files", "used now");
         finish(&mut state);
         assert_eq!(missing(other.path()), [""; 0]);
@@ -485,7 +573,7 @@ mod tests {
         let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
         export(&mut state);
         cut_rep_clips(&mut state);
-        state.set_export_folder(dir.path().join("gone"));
+        state.choose_export_folder(dir.path().join("gone"), vec![]);
         finish(&mut state);
         assert_eq!(card(&mut state).problems(), [NOT_SAVED, CLIPS_NOT_SAVED]);
     }
@@ -497,7 +585,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("lift.csv")).expect("a folder");
         export(&mut state);
 
-        state.set_export_folder(dir.path().join("gone"));
+        state.choose_export_folder(dir.path().join("gone"), vec![]);
         assert!(state.export_errors.is_empty(), "of the folder before");
         finish(&mut state);
         assert!(!state.export_errors.is_empty());

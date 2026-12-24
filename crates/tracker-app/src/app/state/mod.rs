@@ -46,7 +46,7 @@ pub(in crate::app) use saving::UnusedFolder;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -256,6 +256,9 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
+    /// Every file written for this video since it was opened, in any folder:
+    /// writing it again replaces nothing of the person's.
+    written_files: HashSet<PathBuf>,
     /// Why data files or the overlay video of the run on screen were not
     /// saved. Only an export that writes all of them again ends this.
     export_errors: Vec<SaveError>,
@@ -352,6 +355,7 @@ impl AppState {
             benchmark_rows: None,
             benchmark_tested: None,
             exported_files: Vec::new(),
+            written_files: HashSet::new(),
             export_errors: Vec::new(),
             clip_errors: Vec::new(),
             clips_follow: false,

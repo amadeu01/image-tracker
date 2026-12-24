@@ -108,7 +108,8 @@ fn files_cannot_be_written() {
 #[test]
 fn a_folder_chosen_while_a_job_ran() {
     let choose = |app: &mut TrackerApp| {
-        state(app).set_export_folder(PathBuf::from("/nonexistent-tracker-test/y"));
+        let folder = PathBuf::from("/nonexistent-tracker-test/y");
+        state(app).choose_export_folder(folder, vec![]);
     };
     let mut app = squats();
     let tx = start_export(state(&mut app), ExportKind::RepClips);
@@ -132,6 +133,33 @@ fn a_folder_chosen_while_a_job_ran() {
     assert_eq!(card.also[0].title, "Your folder was not used");
     let choose_again = card.also[0].button.as_ref().unwrap().1;
     assert!(app.why_it_waits(choose_again).is_some());
+}
+
+#[test]
+fn a_chosen_folder_with_files_of_the_same_names() {
+    let mut app = squats();
+    fail_to_save(&mut app, ExportKind::Auto, &[SaveProblem::DiskFull]);
+    let folder = PathBuf::from("/v/Exports");
+    let names = ["x.csv", "x.json", "x.overlay.mp4"].map(String::from);
+    state(&mut app).choose_export_folder(folder.clone(), names.to_vec());
+    let card = says(
+        &app,
+        Kind::CheckThis,
+        "This folder already has files with these names",
+        "x.csv\nx.json\nx.overlay.mp4",
+        &["Replace them", "Choose another folder…"],
+    );
+    let raw = card.technical.as_deref();
+    assert_eq!(raw, Some("/v/Exports\nx.csv\nx.json\nx.overlay.mp4"));
+    assert_eq!(card.also[0].title, "The files were not saved");
+
+    // A long list does not push the buttons out of sight.
+    let clips: Vec<_> = (1..=9).map(|n| format!("x.rep{n:02}.mp4")).collect();
+    state(&mut app).choose_export_folder(folder, clips.clone());
+    let card = guidance(&app);
+    assert_eq!(card.text, format!("{}\nand 3 more", clips[..6].join("\n")));
+    let raw = card.technical.unwrap();
+    assert_eq!(raw, format!("/v/Exports\n{}", clips.join("\n")));
 }
 
 #[test]

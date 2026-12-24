@@ -53,7 +53,9 @@ impl TrackerApp {
                 state.can_place_seed()
             }
             GuidanceAction::SearchOn => state.can_continue_from_last_position(),
-            GuidanceAction::SaveAgain | GuidanceAction::ChooseFolder => state.is_idle(),
+            GuidanceAction::SaveAgain
+            | GuidanceAction::ChooseFolder
+            | GuidanceAction::ReplaceFiles => state.is_idle(),
             GuidanceAction::UpdateFiles => state.can_rewrite_data_files(),
             GuidanceAction::ExportRepClips => state.can_export_rep_clips(),
             GuidanceAction::ShowFiles => !state.exported_files().is_empty(),
@@ -89,6 +91,7 @@ fn carry_out_on(state: &mut AppState, action: GuidanceAction) {
         GuidanceAction::GoOn => state.unpause_tracking(),
         GuidanceAction::SearchOn => state.continue_tracking_from_last_position(),
         GuidanceAction::Finish => state.stop_tracking(),
+        GuidanceAction::ReplaceFiles => state.replace_files(),
         GuidanceAction::LeaveFolder => state.leave_folder(),
         GuidanceAction::SaveAgain => state.save_again(),
         GuidanceAction::UpdateFiles => state.start_data_rewrite(),

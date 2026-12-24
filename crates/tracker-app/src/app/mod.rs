@@ -6,6 +6,7 @@
 //! subprocesses (`docs/gui-threading.md`).
 
 mod bottom_bar;
+mod chosen_folder;
 #[cfg(test)]
 mod exit_tests;
 mod guidance;
@@ -94,6 +95,8 @@ pub struct TrackerApp {
     pub space_pan_used: bool,
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
     pending_file_dialog: Option<opening::Dialog>,
+    /// The folder chosen for the files, until it is known what is in it.
+    folder_check: Option<chosen_folder::FolderCheck>,
     /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
     probe: Option<ProbeHandle>,
     /// Last persisted logical window size `[w, h]` (U1.3).
@@ -142,6 +145,7 @@ impl TrackerApp {
             canvas: None,
             space_pan_used: false,
             pending_file_dialog: None,
+            folder_check: None,
             probe: None,
             last_window_size: theme::load_window_size(),
             pending_window_save: None,
@@ -470,6 +474,9 @@ impl eframe::App for TrackerApp {
         }
 
         if self.poll_file_dialog(ctx) {
+            ctx.request_repaint();
+        }
+        if self.poll_folder_check() {
             ctx.request_repaint();
         }
         if self.poll_probe() {

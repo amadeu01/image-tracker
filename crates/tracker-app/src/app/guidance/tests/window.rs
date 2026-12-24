@@ -90,6 +90,13 @@ fn with_a_picture() -> Vec<(&'static str, (TrackerApp, Job))> {
             fail_to_save(&mut app, ExportKind::Auto, &[SaveProblem::DiskFull]);
             done(app)
         }),
+        ("files in the chosen folder", {
+            let mut app = squats();
+            fail_to_save(&mut app, ExportKind::Auto, &[SaveProblem::DiskFull]);
+            let names = (1..=9).map(|n| format!("x.rep{n:02}.mp4")).collect();
+            state(&mut app).choose_export_folder(PathBuf::from("/v/Exports"), names);
+            done(app)
+        }),
         ("all fine", done(squats())),
     ]
 }

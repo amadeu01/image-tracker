@@ -60,6 +60,9 @@ fn not_saved(title: &str, errors: &[SaveError], again: GuidanceAction) -> Option
     )
 }
 
+/// More names than this would push the buttons out of a small window.
+const NAMES_LISTED: usize = 6;
+
 /// About the folder that was chosen last, if the files do not go there.
 pub(super) fn unused_folder(state: &AppState) -> Option<Guidance> {
     Some(match state.unused_folder()? {
@@ -70,6 +73,21 @@ pub(super) fn unused_folder(state: &AppState) -> Option<Guidance> {
         )
         .button("Choose another folder…", GuidanceAction::ChooseFolder)
         .button("Leave it", GuidanceAction::LeaveFolder),
+        UnusedFolder::HasFiles { folder, names } => {
+            let (first, more) = names.split_at(names.len().min(NAMES_LISTED));
+            let mut listed = first.join("\n");
+            if !more.is_empty() {
+                listed += &format!("\nand {} more", more.len());
+            }
+            Guidance::new(
+                Kind::CheckThis,
+                "This folder already has files with these names",
+                listed,
+            )
+            .button("Replace them", GuidanceAction::ReplaceFiles)
+            .button("Choose another folder…", GuidanceAction::ChooseFolder)
+            .technical(format!("{}\n{}", folder.display(), names.join("\n")))
+        }
     })
 }
 

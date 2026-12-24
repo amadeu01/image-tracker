@@ -150,6 +150,20 @@ fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
     }
 }
 
+/// Rep clips whose names are looked for in a folder before it is used: all
+/// with two digits, since another lift can count more reps later.
+const REP_CLIP_NAMES: usize = 99;
+
+/// Everything that may be written beside `save_as`, the files of a finished
+/// run first.
+pub(crate) fn every_path(save_as: &Path) -> Vec<PathBuf> {
+    let (csv, json, reps_csv, reps_json, overlay) = output_paths(save_as);
+    let run_file = run_info::sidecar_path(&csv);
+    let clips = (1..=REP_CLIP_NAMES).map(|n| rep_clip_output_path(save_as, n));
+    let files = [csv, json, reps_csv, reps_json, run_file, overlay];
+    files.into_iter().chain(clips).collect()
+}
+
 /// Where a run's overlay video goes.
 pub(crate) fn overlay_path(video_path: &Path) -> PathBuf {
     output_paths(video_path).4
