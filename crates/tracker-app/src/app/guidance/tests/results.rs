@@ -326,26 +326,26 @@ fn card_about(app: &mut TrackerApp, title: &str) -> Guidance {
 
 #[test]
 fn every_change_is_named_in_a_whole_sentence() {
-    let bench = |app: &mut TrackerApp| state(app).choose_lift(LiftType::Bench);
-    let scale = |app: &mut TrackerApp| set_scale(app, 100.0);
-    let changes: [(&str, fn(&mut TrackerApp)); 3] = [
-        ("the lift", bench),
-        ("the scale", scale),
-        ("the scale and the lift", |app| {
-            set_scale(app, 100.0);
-            state(app).choose_lift(LiftType::Bench);
-        }),
+    let changes = [
+        ("the lift", false, true),
+        ("the scale", true, false),
+        ("the scale and the lift", true, true),
     ];
     let ends_well = |app: &mut TrackerApp, kind| {
         let tx = start_export(state(app), kind);
         tx.send(ExportMessage::Done).unwrap();
         assert!(state(app).poll_export());
     };
-    for (what, change) in changes {
+    for (what, scale, lift) in changes {
         let mut app = squats();
         state(&mut app).start_rep_clip_export();
         ends_well(&mut app, ExportKind::RepClips);
-        change(&mut app);
+        if scale {
+            set_scale(&mut app, 100.0);
+        }
+        if lift {
+            state(&mut app).choose_lift(LiftType::Bench);
+        }
         let files = card_about(&mut app, "Your saved files are out of date");
         let said = format!("You changed {what} after they were saved.");
         assert_eq!(files.text, said);
