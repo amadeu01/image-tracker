@@ -125,16 +125,6 @@ pub struct Check {
     pub technical: Option<String>,
 }
 
-impl From<Guidance> for Check {
-    fn from(card: Guidance) -> Self {
-        Self {
-            title: card.title,
-            button: card.buttons.into_iter().next(),
-            technical: card.technical,
-        }
-    }
-}
-
 /// The plate that gives the scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plate {
@@ -190,6 +180,16 @@ impl Guidance {
         self
     }
 
+    /// This card and all that is listed under it, to list under another one.
+    fn into_checks(self) -> Vec<Check> {
+        let first = Check {
+            title: self.title,
+            button: self.buttons.into_iter().next(),
+            technical: self.technical,
+        };
+        std::iter::once(first).chain(self.also).collect()
+    }
+
     /// The titles of everything on the card that needs a look.
     pub(super) fn problems(&self) -> Vec<String> {
         let first = self.is_a_problem().then_some(&self.title);
@@ -207,8 +207,12 @@ impl Guidance {
 pub(super) fn guidance(app: &TrackerApp) -> Guidance {
     let mut found = in_order_of_importance(app).into_iter();
     let mut card = found.next().unwrap_or_else(open_a_video);
-    let others = found.filter(Guidance::is_a_problem).map(Check::from);
-    card.also.extend(others);
+    for other in found {
+        // A card that is no problem can wait. What is listed under it cannot.
+        let waits = usize::from(!other.is_a_problem());
+        card.also
+            .extend(other.into_checks().into_iter().skip(waits));
+    }
     card
 }
 

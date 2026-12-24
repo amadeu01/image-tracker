@@ -2,7 +2,7 @@
 
 use tracker_core::LiftType;
 
-use super::{Check, Guidance, GuidanceAction, Kind, Plate};
+use super::{Guidance, GuidanceAction, Kind, Plate};
 use crate::app::state::{format_clip_time, AppState, Mode};
 use crate::lift_choice::{lift_label, LIFTS};
 
@@ -22,14 +22,15 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
             edges_clicked: usize::from(first_point.is_some()),
         });
         // The clicks come first, and a bar found meanwhile is not forgotten.
-        card.also.extend(found_bar(state).map(Check::from));
+        let found = found_bar(state).into_iter();
+        card.also.extend(found.flat_map(Guidance::into_checks));
         return Some(card);
     }
     if let Some(card) = found_bar(state) {
         if state.mode().places_the_bar() && state.proposal_unseen() {
             // The person is about to click it themselves.
             let mut click = click_the_bar(HOW_TO_CLICK);
-            click.also.push(card.into());
+            click.also = card.into_checks();
             return Some(click);
         }
         return Some(card);
@@ -73,8 +74,9 @@ fn found_bar(state: &AppState) -> Option<Guidance> {
     let mut card = card
         .button("Not the bar", GuidanceAction::RejectBar)
         .technical(headline);
-    let from = state.proposal_counts_from();
-    card.also.extend(from.map(|f| starts_late(state, f).into()));
+    if let Some(from) = state.proposal_counts_from() {
+        card.also = starts_late(state, from).into_checks();
+    }
     Some(card)
 }
 

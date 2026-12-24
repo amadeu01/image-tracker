@@ -116,6 +116,37 @@ fn a_bar_found_while_the_plate_is_clicked_waits_beside_the_clicks() {
 }
 
 #[test]
+fn a_problem_beside_a_card_that_waits_is_not_hidden() {
+    // A bar found late, while the plate is clicked and then in every state
+    // that comes before both.
+    let mut app = with_video();
+    state(&mut app).toggle_calibrating();
+    deliver_proposal(state(&mut app), proposal(228, LiftType::Squat));
+    let late = "Reps before 0:07.6 are missing";
+    let card = guidance(&app);
+    assert_eq!(card.title, "Click the top edge of the plate");
+    assert_eq!(also(&card), ["The app found a bar", late]);
+
+    let frame = state(&mut app).current_frame();
+    app.failed_picture = Some((frame, "broken".to_string()));
+    let card = guidance(&app);
+    assert_eq!(card.title, "The picture at 0:00.0 can't be read");
+    assert_eq!(also(&card), ["The app found a bar", late]);
+
+    app.open_error = failed_to_open(ProbeError::NoVideoStream).open_error;
+    let card = guidance(&app);
+    assert_eq!(also(&card)[1..], ["The app found a bar", late]);
+
+    // The same bar, not looked at yet while the person is about to click it.
+    let mut app = with_video();
+    state(&mut app).toggle_placing_seed();
+    deliver_proposal(state(&mut app), proposal(228, LiftType::Squat));
+    let card = guidance(&app);
+    assert_eq!(card.title, "Click the end of your bar");
+    assert_eq!(also(&card), ["The app found a bar", late]);
+}
+
+#[test]
 fn raw_errors_are_only_in_the_technical_message() {
     let raw = "raw words";
     let mut opened = TrackerApp::empty();
