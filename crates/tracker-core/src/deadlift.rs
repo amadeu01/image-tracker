@@ -22,20 +22,19 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
             i += 1;
             continue;
         }
-        // Pull: Ascending runs joined across Idle-only gaps.
-        let mut p = i;
-        while runs.get(p + 1).is_some_and(|r| r.phase == Phase::Idle)
-            && runs.get(p + 2).is_some_and(|r| r.phase == Phase::Ascending)
-        {
-            p += 2;
-        }
+        let p = last_run_of_pull(velocity, &height, &runs, i);
         let start = pull_start(velocity, &height, &runs[i..=p]);
         let pull_travel = height[runs[p].end] - height[start];
-        // Lowering span: runs after the pull up to the next Ascending run
-        // that is not a blip inside the lowering (see `blip_is_bridged`).
+        // Lowering span: runs after the pull up to the Ascending run that
+        // starts the next one: the bar has come down half of the way, and it
+        // is not a blip inside the lowering (see `blip_is_bridged`).
+        let half_way_down = height[runs[p].end] - NEW_PULL_DROP * pull_travel;
         let mut q = p;
         while let Some(next) = runs.get(q + 1) {
-            if next.phase == Phase::Ascending && !blip_is_bridged(velocity, &runs, p, q, config) {
+            if next.phase == Phase::Ascending
+                && lowest(&height[runs[p].end..=next.start]) <= half_way_down
+                && !blip_is_bridged(velocity, &runs, p, q, config)
+            {
                 break;
             }
             q += 1;
@@ -86,6 +85,10 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
 /// height above where the pull started.
 const FLOOR_TOLERANCE: f64 = 0.10;
 
+/// A new pull can start only once the bar has come down this share of the way
+/// it went up.
+const NEW_PULL_DROP: f64 = 0.5;
+
 /// A rest longer than this after a small rise ends that rise: it belongs to
 /// no pull.
 const START_REST_SECONDS: f64 = 2.0;
@@ -106,6 +109,39 @@ fn seconds(velocity: &[VelocitySample], run: &Run) -> f64 {
     velocity[run.end].t_seconds - velocity[run.start].t_seconds
 }
 
+fn lowest(heights: &[f64]) -> f64 {
+    heights.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+/// Index of the last Ascending run of the pull that starts with `runs[first]`.
+/// A later ascent belongs to it while the bar has not come down half of the
+/// way it went up: after nothing but rest (a sticking point or a pause), or
+/// when it takes the bar clearly higher (a hitch).
+fn last_run_of_pull(
+    velocity: &[VelocitySample],
+    height: &[f64],
+    runs: &[Run],
+    first: usize,
+) -> usize {
+    let mut last = first;
+    for next in first + 1..runs.len() {
+        if runs[next].phase != Phase::Ascending {
+            continue;
+        }
+        let top = height[runs[last].end];
+        let start = pull_start(velocity, height, &runs[first..=last]);
+        let rise = top - height[start];
+        if top - lowest(&height[runs[last].end..=runs[next].start]) >= NEW_PULL_DROP * rise {
+            break;
+        }
+        let only_rest = runs[last + 1..next].iter().all(|r| r.phase == Phase::Idle);
+        if only_rest || height[runs[next].end] - top > FLOOR_TOLERANCE * rise {
+            last = next;
+        }
+    }
+    last
+}
+
 /// First sample of the pull made of `pull` runs: the start of the first run,
 /// or, after a rest of over `START_REST_SECONDS` still on the floor, the start
 /// of the motion that follows it.
@@ -114,7 +150,8 @@ fn pull_start(velocity: &[VelocitySample], height: &[f64], pull: &[Run]) -> usiz
     let mut start = pull[0].start;
     for w in pull.windows(2) {
         let (rest, next) = (&w[0], &w[1]);
-        if rest.phase == Phase::Idle
+        if next.phase == Phase::Ascending
+            && rest.phase == Phase::Idle
             && seconds(velocity, rest) > START_REST_SECONDS
             && height[rest.start] - height[start] <= FLOOR_TOLERANCE * (top - height[start])
         {
@@ -302,5 +339,42 @@ mod tests {
         let r = reps(&v);
         assert_eq!(r.len(), 1, "{r:?}");
         assert_near(r[0].0, 1.0);
+    }
+
+    #[test]
+    fn a_hitch_is_one_rep() {
+        // Up 180 of 300, down 70 (under half), then on to the top.
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (1.0, 320.0),
+                (0.5, 390.0),
+                (1.0, 200.0),
+                (0.5, 200.0),
+                (1.5, 500.0),
+                (1.0, 500.0),
+            ],
+        );
+        let r = reps(&v);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_near(r[0].0, 1.0);
+        assert!(r[0].1 > 4.5, "{r:?}");
+    }
+
+    #[test]
+    fn coming_down_more_than_half_way_starts_a_new_pull() {
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (1.0, 200.0),
+                (1.0, 400.0), // down two thirds of the way
+                (1.0, 200.0),
+                (1.5, 500.0),
+                (1.0, 500.0),
+            ],
+        );
+        assert_eq!(reps(&v).len(), 2);
     }
 }
