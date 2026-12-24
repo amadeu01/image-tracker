@@ -81,7 +81,7 @@ fn read(path: &Path) -> String {
 fn rewriting_writes_the_four_data_files_from_what_is_on_screen() {
     let dir = TempDir::new("rewrite");
     let (mut state, files) = state_with_stale_files(dir.path());
-    assert!(state.exports_predate_calibration());
+    assert!(state.exports_are_stale());
     assert!(state.can_rewrite_data_files());
 
     state.start_data_rewrite();
@@ -106,7 +106,7 @@ fn rewriting_writes_the_four_data_files_from_what_is_on_screen() {
     assert_eq!(read(&files[4]), "old", "the overlay video is left alone");
     assert_eq!(state.exported_files(), files, "no file listed twice");
     assert!(state.export_errors().is_empty());
-    assert!(!state.exports_predate_calibration());
+    assert!(!state.exports_are_stale());
     assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 5);
 }
 
@@ -127,7 +127,7 @@ fn a_rewrite_that_fails_says_so_and_the_files_stay_out_of_date() {
         state.export_errors()
     );
     assert!(state.export_errors()[0].contains("lift.json"));
-    assert!(state.exports_predate_calibration());
+    assert!(state.exports_are_stale());
     assert!(state.can_rewrite_data_files(), "it can be tried again");
 }
 
@@ -140,7 +140,7 @@ fn a_calibration_changed_during_the_rewrite_leaves_the_files_out_of_date() {
     state.set_calibration_length(0.5);
     finish(&mut state);
 
-    assert!(state.exports_predate_calibration());
+    assert!(state.exports_are_stale());
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     let (mut state, files) = state_with_stale_files(dir.path());
     state.start_data_rewrite();
     finish(&mut state);
-    assert!(!state.exports_predate_calibration());
+    assert!(!state.exports_are_stale());
 
     // Written at 1 m; rewrite at 2 m, the JSON failing; back to 1 m.
     state.set_calibration_length(2.0);
@@ -222,17 +222,14 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     finish(&mut state);
     state.set_calibration_length(1.0);
 
-    assert!(
-        state.exports_predate_calibration(),
-        "the CSV holds 2 m values"
-    );
+    assert!(state.exports_are_stale(), "the CSV holds 2 m values");
     assert!(shows(&mut state, MIXED_NOTE));
     assert!(shows(&mut state, "Rewrite CSV/JSON"));
 
     std::fs::remove_dir(&files[1]).expect("remove");
     state.start_data_rewrite();
     finish(&mut state);
-    assert!(!state.exports_predate_calibration());
+    assert!(!state.exports_are_stale());
     assert!(!shows(&mut state, MIXED_NOTE));
 }
 

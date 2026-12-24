@@ -510,8 +510,9 @@ impl AppState {
         let job = self.export_job_for(results);
         self.exported_files.clear();
         self.export_errors.clear();
-        self.exported_calibration = self.calibration;
-        self.overlay_calibration = self.calibration;
+        self.data_basis = self.file_basis(results.lift);
+        self.overlay_basis = self.data_basis;
+        self.clips_basis = None;
         self.data_files_unsettled = false;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
@@ -1286,16 +1287,16 @@ mod tests {
         let mut state = state_in_review();
         let results = state.results.clone().unwrap();
         state.start_export(&results);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
 
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
         state.set_calibration_length(0.5);
-        assert!(state.exports_predate_calibration());
+        assert!(state.exports_are_stale());
         // Back to the exported calibration: nothing is out of date.
         state.set_calibration_length(1.0);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
     }
 
     // -- One job at a time -------------------------------------------------

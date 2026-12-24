@@ -611,31 +611,7 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
             .wrap(),
         );
     }
-    if state.exports_predate_calibration() {
-        let note = if state.data_files_may_be_mixed() {
-            "A rewrite failed, so these files may not match each other."
-        } else {
-            "The calibration changed after these files were written."
-        };
-        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
-        let button = ui
-            .add_enabled(
-                state.can_rewrite_data_files(),
-                egui::Button::new("Rewrite CSV/JSON"),
-            )
-            .on_hover_text(
-                "write the CSV, JSON and reps files again with the current calibration \
-                 (the overlay video stays as it is)",
-            );
-        if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
-            state.start_data_rewrite();
-        }
-    }
-    if state.overlay_predates_calibration() {
-        let note = "The overlay video still uses the earlier calibration, so its rep marks can \
-                    differ. Re-track to update it.";
-        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
-    }
+    super::stale_files::show(ui, state);
     for path in state.exported_files() {
         let name = path
             .file_name()

@@ -282,16 +282,6 @@ impl AppState {
         self.set_results(results);
     }
 
-    /// Whether the files listed may not hold what the results now show:
-    /// written under a different Calibration, or left by a rewrite that did
-    /// not finish whole.
-    pub fn exports_predate_calibration(&self) -> bool {
-        let exported = self.exporting_kind() == Some(super::ExportKind::Auto)
-            || !self.exported_files.is_empty();
-        let stale = self.calibration != self.exported_calibration || self.data_files_may_be_mixed();
-        self.results.is_some() && exported && stale
-    }
-
     pub fn display_mode(&self) -> DisplayMode {
         self.display_mode
     }
@@ -399,6 +389,7 @@ impl AppState {
             return;
         }
         let clip_count = bounds.len();
+        let lift = results.lift;
         let burn_overlay = self.settings.burn_overlay_in_rep_clips;
         // Task 19.3: when the user has the checkbox on, each clip carries
         // its own per-rep bar-path segment burned in — the same
@@ -414,6 +405,7 @@ impl AppState {
             reps: results.reps.clone(),
         });
         self.export_errors.clear();
+        self.clips_basis = Some(self.file_basis(lift));
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
         self.push_event(
             EventLevel::Info,

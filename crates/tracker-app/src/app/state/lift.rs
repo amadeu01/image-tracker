@@ -90,6 +90,8 @@ impl AppState {
             self.rebuild_results();
             let reps = self.results.as_ref().map_or(0, |r| r.reps.len());
             self.push_event(EventLevel::Info, format!("reps counted again: {reps}"));
+        } else {
+            self.update_run_file();
         }
     }
 

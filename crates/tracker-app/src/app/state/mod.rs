@@ -138,15 +138,17 @@ pub struct AppState {
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the data files were last written with, whole.
-    exported_calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the overlay video was made with: the reps it marks
-    /// depend on it, and only a run writes it.
-    overlay_calibration: Option<tracker_core::Calibration>,
-    /// The Calibration a running rewrite of the data files uses.
-    rewriting_calibration: Option<tracker_core::Calibration>,
+    /// What the data files were last written with, whole.
+    data_basis: rewrite::FileBasis,
+    /// What the overlay video was made with: the reps it marks depend on it,
+    /// and only a run writes it.
+    overlay_basis: rewrite::FileBasis,
+    /// What a running rewrite of the data files uses.
+    rewriting_basis: rewrite::FileBasis,
+    /// What the rep clips were last cut with, if any were.
+    clips_basis: Option<rewrite::FileBasis>,
     /// Set from the start of a rewrite until one writes every file: until
-    /// then the data files may be of two Calibrations.
+    /// then the data files may not match each other.
     data_files_unsettled: bool,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
@@ -302,9 +304,10 @@ impl AppState {
             seed: None,
             run_seed: None,
             calibration: None,
-            exported_calibration: None,
-            overlay_calibration: None,
-            rewriting_calibration: None,
+            data_basis: rewrite::FileBasis::NONE,
+            overlay_basis: rewrite::FileBasis::NONE,
+            rewriting_basis: rewrite::FileBasis::NONE,
+            clips_basis: None,
             data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),

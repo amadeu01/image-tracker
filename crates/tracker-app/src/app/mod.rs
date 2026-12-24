@@ -20,6 +20,7 @@ mod proposal_marker;
 mod results;
 mod settings_section;
 mod side_panel;
+mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
