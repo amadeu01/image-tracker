@@ -20,12 +20,13 @@ pub(crate) struct Stroke {
 /// of its travel is left out: nobody saw what happened in between.
 pub(crate) fn strokes(heights: &[f64], slack: f64, max_step_fraction: f64) -> Vec<Stroke> {
     let mut out = Vec::new();
-    for direction in [1.0, -1.0] {
+    let upside_down: Vec<f64> = heights.iter().map(|h| -h).collect();
+    for heights in [heights, &upside_down] {
         let mut start = 0;
-        while start + 1 < heights.len() {
-            let travelled = |i: usize| (heights[i] - heights[start]) * direction;
+        while start < heights.len() {
+            let travelled = |i: usize| heights[i] - heights[start];
             let mut end = start;
-            for i in start + 1..heights.len() {
+            for i in start..heights.len() {
                 if travelled(i) < 0.0 || travelled(i) < travelled(end) - slack {
                     break;
                 }

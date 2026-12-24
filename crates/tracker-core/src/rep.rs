@@ -104,7 +104,7 @@ impl RepSegmentationConfig {
     /// The same config knowing the plate's diameter, in the samples' position
     /// units; a deadlift pull is then also judged against it.
     pub fn with_plate_size(mut self, diameter: f64) -> Self {
-        self.plate_size = (diameter.is_finite() && diameter > 0.0).then_some(diameter);
+        self.plate_size = Some(diameter);
         self
     }
 

@@ -386,7 +386,7 @@ pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
     let edges = edge_points(&small);
     let s = scale as f64;
     let radius = |fraction: f64| (fraction * short as f64 / s).round() as usize;
-    let radii = radius(MIN_RADIUS_FRACTION).max(3)..=radius(MAX_RADIUS_FRACTION);
+    let radii = radius(MIN_RADIUS_FRACTION)..=radius(MAX_RADIUS_FRACTION);
 
     let mut out = Vec::new();
     for p in hough(&edges, small.rect(), radii, MAX_CANDIDATES, |p| p.support) {
