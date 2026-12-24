@@ -26,11 +26,11 @@ mod shutdown;
 #[cfg(test)]
 mod test_support;
 
-// `ResultsQuality`/`clip_loop_next_frame` aren't currently read from outside
-// `state::review` (nothing else needs the un-derived quality struct or the
-// clip-loop stepper directly), but both were public at `state::`'s top
-// level before this split — re-exported here for path stability even though
-// that makes them currently-unused imports from this binary crate's PoV.
+// `ResultsQuality` isn't currently read from outside `state::review`
+// (nothing else needs the un-derived quality struct directly), but it was
+// public at `state::`'s top level before this split — re-exported here for
+// path stability even though that makes it a currently-unused import from
+// this binary crate's PoV.
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
