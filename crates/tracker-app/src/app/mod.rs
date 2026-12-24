@@ -10,6 +10,7 @@ mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
 mod icons;
+mod lift_control;
 mod live_panel;
 mod palette;
 mod proposal_marker;

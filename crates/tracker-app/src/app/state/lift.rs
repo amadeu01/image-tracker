@@ -248,6 +248,29 @@ mod tests {
     }
 
     #[test]
+    fn the_banner_asks_for_an_unknown_lift_until_one_is_chosen() {
+        let mut state = state_with(LiftType::Unknown, Some(LiftHint::SquatOrBench));
+        let asked = state.banner_text();
+        assert!(
+            asked.contains("Squat or bench press: please choose."),
+            "{asked}"
+        );
+        state.choose_lift(LiftType::Bench);
+        let told = state.banner_text();
+        assert!(
+            told.contains("Bench press") && told.contains("chosen by you"),
+            "{told}"
+        );
+        assert!(!told.contains("please choose"), "{told}");
+
+        let open = state_with(LiftType::Unknown, None).banner_text();
+        assert!(
+            open.contains("Which lift is this? Please choose."),
+            "{open}"
+        );
+    }
+
+    #[test]
     fn a_new_choice_counts_the_reps_again_without_tracking() {
         let video = TempVideo::new("lift-recount");
         let mut state = AppState::new(video.path.clone(), meta(Some(30)));

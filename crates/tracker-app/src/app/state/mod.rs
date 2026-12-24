@@ -30,7 +30,7 @@ mod review;
 mod session;
 mod shutdown;
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 
 // `ResultsQuality`/`clip_loop_next_frame` aren't currently read from outside
 // `state::review` (nothing else needs the un-derived quality struct or the

@@ -146,6 +146,8 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                     section_card(ui, empty_guide_section);
                     return;
                 };
+                super::lift_control::card(ui, state);
+                ui.add_space(12.0);
                 match state.display_mode() {
                     DisplayMode::Live => {
                         live_panel::show_side_panel(ui, state);
