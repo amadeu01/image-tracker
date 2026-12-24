@@ -11,6 +11,7 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
         return Vec::new();
     }
     let runs = label_runs(velocity, config);
+    let height = heights(velocity);
     let mut reps = Vec::new();
     // Travel of the last counted rep's lowering: the descent an unfinished
     // pull is measured against.
@@ -28,11 +29,8 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
         {
             p += 2;
         }
-        let pull_travel: f64 = runs[i..=p]
-            .iter()
-            .filter(|r| r.phase == Phase::Ascending)
-            .map(|r| run_displacement(velocity, r))
-            .sum();
+        let start = pull_start(velocity, &height, &runs[i..=p]);
+        let pull_travel = height[runs[p].end] - height[start];
         // Lowering span: runs after the pull up to the next Ascending run
         // that is not a blip inside the lowering (see `blip_is_bridged`).
         let mut q = p;
@@ -72,9 +70,9 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
             last_lowering = Some(lowering_travel);
             reps.push(Rep {
                 order: PhaseOrder::ConcentricFirst,
-                eccentric_start: runs[i].start,
+                eccentric_start: start,
                 bottom: turn,
-                concentric_start: runs[i].start,
+                concentric_start: start,
                 concentric_stop: runs[p].end,
                 concentric_end: end,
             });
@@ -82,6 +80,48 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
         i = q + 1;
     }
     reps
+}
+
+/// The bar counts as on the floor while it is within this share of the pull's
+/// height above where the pull started.
+const FLOOR_TOLERANCE: f64 = 0.10;
+
+/// A rest longer than this after a small rise ends that rise: it belongs to
+/// no pull.
+const START_REST_SECONDS: f64 = 2.0;
+
+/// How far the bar is above the first sample, at every sample, by trapezoidal
+/// integration of `vy` (positive up, in the samples' position units).
+fn heights(velocity: &[VelocitySample]) -> Vec<f64> {
+    let mut height = vec![0.0];
+    for w in velocity.windows(2) {
+        let dt = (w[1].t_seconds - w[0].t_seconds).max(0.0);
+        let last = height[height.len() - 1];
+        height.push(last - 0.5 * (w[0].vy + w[1].vy) * dt);
+    }
+    height
+}
+
+fn seconds(velocity: &[VelocitySample], run: &Run) -> f64 {
+    velocity[run.end].t_seconds - velocity[run.start].t_seconds
+}
+
+/// First sample of the pull made of `pull` runs: the start of the first run,
+/// or, after a rest of over `START_REST_SECONDS` still on the floor, the start
+/// of the motion that follows it.
+fn pull_start(velocity: &[VelocitySample], height: &[f64], pull: &[Run]) -> usize {
+    let top = height[pull[pull.len() - 1].end];
+    let mut start = pull[0].start;
+    for w in pull.windows(2) {
+        let (rest, next) = (&w[0], &w[1]);
+        if rest.phase == Phase::Idle
+            && seconds(velocity, rest) > START_REST_SECONDS
+            && height[rest.start] - height[start] <= FLOOR_TOLERANCE * (top - height[start])
+        {
+            start = next.start;
+        }
+    }
+    start
 }
 
 /// Fraction of a deadlift lowering's total travel after which the rep is
@@ -172,4 +212,95 @@ fn lowering_end(velocity: &[VelocitySample], lowering: &[Run]) -> usize {
         }
     }
     last_descending
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bar_path::PathPoint;
+    use crate::geometry::Point;
+    use crate::session::Source;
+
+    /// A bar path at 30 fps through `knots` of (seconds since the previous
+    /// knot, image y there), in straight lines, starting at the first y.
+    fn path(start_y: f64, knots: &[(f64, f64)]) -> Vec<VelocitySample> {
+        let mut ys = vec![start_y];
+        let mut from = start_y;
+        for &(seconds, to) in knots {
+            let n = (seconds * 30.0).round() as usize;
+            ys.extend((1..=n).map(|k| from + (to - from) * k as f64 / n as f64));
+            from = to;
+        }
+        velocity(&ys)
+    }
+
+    fn velocity(ys: &[f64]) -> Vec<VelocitySample> {
+        let points: Vec<PathPoint> = ys
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| PathPoint {
+                frame_index: i as u64,
+                t_seconds: i as f64 / 30.0,
+                position: Point::new(100.0, y),
+                source: Source::Tracked,
+                confidence: None,
+            })
+            .collect();
+        crate::velocity::velocity_series(&points, 5, None).unwrap()
+    }
+
+    /// (start, end) seconds of each deadlift rep.
+    fn reps(velocity: &[VelocitySample]) -> Vec<(f64, f64)> {
+        segment(velocity, RepSegmentationConfig::default_config())
+            .iter()
+            .map(|r| {
+                (
+                    velocity[r.start_frame_index()].t_seconds,
+                    velocity[r.end_index()].t_seconds,
+                )
+            })
+            .collect()
+    }
+
+    fn assert_near(got: f64, want: f64) {
+        assert!((got - want).abs() <= 0.25, "got {got} s, want {want} s");
+    }
+
+    #[test]
+    fn a_small_rise_long_before_the_pull_belongs_to_no_pull() {
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (0.5, 475.0), // the slack comes out of the bar
+                (3.0, 475.0),
+                (1.5, 200.0), // the pull
+                (0.5, 200.0),
+                (1.5, 500.0),
+                (1.0, 500.0),
+            ],
+        );
+        let r = reps(&v);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_near(r[0].0, 4.5);
+    }
+
+    #[test]
+    fn a_long_pause_well_above_the_floor_stays_inside_the_pull() {
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (0.6, 380.0),
+                (3.0, 380.0), // paused deadlift
+                (0.9, 200.0),
+                (0.5, 200.0),
+                (1.5, 500.0),
+                (1.0, 500.0),
+            ],
+        );
+        let r = reps(&v);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_near(r[0].0, 1.0);
+    }
 }
