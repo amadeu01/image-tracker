@@ -123,10 +123,10 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # Runs scripts/smoke-report.sh: builds the release binary, then the 5
+      # Runs scripts/smoke-report.sh: builds the release binary, then the 6
       # scriptable checks — CLI usage, v3/v4 headless track ACCURACY graded
       # against groundtruth/*.csv (>=80%/90% within 0.1 plate-dia), exports
-      # present, banner/log. The script exits non-zero if any check fails.
+      # present, banner/log, and v3 without a seed saying squat, 8 reps. The script exits non-zero if any check fails.
       # Accuracy (not CSV row count) is the gate: a row count rewarded the
       # confident-drift fabrication that once let a tracking regression pass.
       - name: Run smoke (accuracy checks)

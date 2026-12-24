@@ -16,6 +16,10 @@
 # counts against it, so a run cut short can't pass on the frames it did cover.
 # scripts/test-smoke-gate.sh tests this gate.
 #
+# One run has no seed: the automatic mode has to find the bar on v3 and say
+# squat and 8 reps. Many changes to the bar finder pass every unit test, and
+# this sees the big breakages among them.
+#
 # Per-run history: each run writes its own timestamped report
 # (YYYY-MM-DD-HHMMSS.md), so nothing is overwritten and every run — including
 # the exact commit it ran against — is preserved.
@@ -184,6 +188,32 @@ else
 fi
 echo "$CHECK5_STATUS ($CHECK5_DETAIL)"
 
+# --- check 6: the automatic mode ------------------------------------------
+echo
+echo "== check 6: v3 without a seed says squat, 8 reps =="
+CHECK6_STATUS="FAIL"
+auto_dir="$TMP_OUT/auto"
+mkdir -p "$auto_dir"
+set +e
+"$BIN" track "$V3" --out "$auto_dir" >/dev/null 2>&1
+auto_exit=$?
+set -e
+run_info="$(find "$auto_dir" -maxdepth 1 -name '*.run.json' | head -n1)"
+reps_csv="$(find "$auto_dir" -maxdepth 1 -name '*.reps.csv' | head -n1)"
+if [ "$auto_exit" -ne 0 ]; then
+  CHECK6_DETAIL="track exited $auto_exit"
+elif [ -z "$run_info" ] || [ -z "$reps_csv" ]; then
+  CHECK6_DETAIL="no run info or no reps file written"
+else
+  auto_lift="$(sed -nE 's/^ *"lift": "([a-z_]+)".*/\1/p' "$run_info")"
+  auto_reps=$(($(wc -l <"$reps_csv") - 1))
+  CHECK6_DETAIL="${auto_lift:-no lift}, ${auto_reps} reps"
+  if [ "$auto_lift" = "squat" ] && [ "$auto_reps" -eq 8 ]; then
+    CHECK6_STATUS="PASS"
+  fi
+fi
+echo "$CHECK6_STATUS ($CHECK6_DETAIL)"
+
 VERSION="$(cargo metadata --no-deps --format-version=1 2>/dev/null \
   | grep -o '"version":"[^"]*"' | head -n1 | cut -d'"' -f4)"
 VERSION="${VERSION:-unknown}"
@@ -206,6 +236,7 @@ cat > "$REPORT_FILE" <<EOF
 | 3 | \`track\` on v4 (seed 243,120) grades >= 90% within 0.1 plate-dia vs groundtruth/v4.csv | $CHECK3_STATUS | $CHECK3_DETAIL |
 | 4 | All five export files (csv/json/reps.csv/reps.json/overlay.mp4) written | $CHECK4_STATUS | $CHECK4_DETAIL |
 | 5 | Version banner printed and log file exists on disk | $CHECK5_STATUS | $CHECK5_DETAIL |
+| 6 | \`track\` on v3 without a seed says squat, 8 reps | $CHECK6_STATUS | $CHECK6_DETAIL |
 
 ## GUI checklist (manual — fill in by hand)
 
@@ -229,12 +260,12 @@ echo "== report written to $REPORT_FILE =="
 # Exit non-zero if any scriptable check failed, so CI (and humans) can gate on
 # this script. GUI checklist items are manual and don't affect the exit code.
 RC=0
-for s in "$CHECK1_STATUS" "$CHECK2_STATUS" "$CHECK3_STATUS" "$CHECK4_STATUS" "$CHECK5_STATUS"; do
+for s in "$CHECK1_STATUS" "$CHECK2_STATUS" "$CHECK3_STATUS" "$CHECK4_STATUS" "$CHECK5_STATUS" "$CHECK6_STATUS"; do
   [ "$s" = "PASS" ] || RC=1
 done
 if [ "$RC" -ne 0 ]; then
   echo "== SMOKE FAILED: one or more scriptable checks did not pass =="
 else
-  echo "== SMOKE OK: all 5 scriptable checks passed =="
+  echo "== SMOKE OK: all 6 scriptable checks passed =="
 fi
 exit "$RC"

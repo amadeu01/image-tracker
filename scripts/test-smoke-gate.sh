@@ -31,6 +31,7 @@ if [ "${1:-}" = "metadata" ]; then echo '{"version":"0.0.0"}'; fi
 STUB
 
 # STUB_POINTS: all | one | none (header only) | broken (no frame_index column).
+# STUB_AUTO_LIFT / STUB_AUTO_REPS: what a `track` run without a seed answers.
 # STUB_DRIFT: with `all`, how many of the video's visible labels to report
 # 100 px off, far past 0.10 plate diameters (13.4 px).
 cat > "$FAKE/target/release/tracker-app" <<'STUB'
@@ -44,6 +45,19 @@ for a in "$@"; do
   prev="$a"
 done
 if [ "${1:-}" != "track" ] || [ -z "$out" ]; then exec "$REAL_BIN" "$@"; fi
+
+# A run without a seed: the automatic mode.
+case " $* " in
+  *" --seed "*) ;;
+  *)
+    printf '{\n  "lift": "%s",\n  "seed_frame": 1\n}\n' "$STUB_AUTO_LIFT" > "$out/clip.run.json"
+    {
+      echo "rep_index,start_t"
+      for ((i = 0; i < STUB_AUTO_REPS; i++)); do echo "$i,0"; done
+    } > "$out/clip.reps.csv"
+    exit 0
+    ;;
+esac
 
 case "$2" in
   *22.55.51*) truth="$FAKE_ROOT/groundtruth/v3.csv" drift="$STUB_DRIFT_V3" ;;
@@ -86,6 +100,7 @@ expect() {
     TMPDIR="$WORK/tmp" SMOKE_TESTER="smoke gate test" \
     REAL_BIN="$REAL_BIN" FAKE_ROOT="$FAKE" STUB_POINTS="$points" \
     STUB_DRIFT_V3="$drift3" STUB_DRIFT_V4="$drift4" \
+    STUB_AUTO_LIFT="${AUTO_LIFT:-squat}" STUB_AUTO_REPS="${AUTO_REPS:-8}" \
     bash "$FAKE/scripts/smoke-report.sh" > "$WORK/out.txt" 2>&1 || status=$?
   if [ "$status" -ne "$want_exit" ]; then
     fail "exit $status, expected $want_exit"
@@ -131,6 +146,22 @@ expect all "$N3" "$N4" 1 FAIL "(0/$N3 labels, 0 not covered" FAIL "(0/$N4 labels
 expect all 2 1 0 PASS "(11/13 labels" PASS "(9/10 labels"
 expect all 3 1 1 FAIL "(10/13 labels" PASS "(9/10 labels"
 expect all 2 2 1 PASS "(11/13 labels" FAIL "(8/10 labels"
+
+# The automatic mode on v3: a squat of 8 reps, and nothing else passes.
+# expect_auto <lift> <reps> <exit-code> PASS|FAIL
+expect_auto() {
+  echo "== without a seed: $1, $2 reps =="
+  local status=0 row
+  AUTO_LIFT="$1" AUTO_REPS="$2" expect all 0 0 "$3" PASS "labels" PASS "labels" >/dev/null || status=$?
+  row="$(grep "^| 6 |" "$FAKE"/docs/smoke/*.md || true)"
+  case "$row" in
+    *"| $4 |"*"$1, $2 reps"*) echo "  ok: check 6 $4" ;;
+    *) fail "check 6: expected $4 with \"$1, $2 reps\", got: $row" ;;
+  esac
+}
+expect_auto squat 8 0 PASS
+expect_auto squat 7 1 FAIL
+expect_auto deadlift 8 1 FAIL
 
 if [ "$FAILURES" -ne 0 ]; then
   echo "== smoke gate test FAILED: $FAILURES assertion(s) =="
