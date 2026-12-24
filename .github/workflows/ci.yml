@@ -22,7 +22,9 @@ jobs:
   # (docs/superpowers/specs/2026-12-24-quality-gates-design.md, decision 7). The
   # list is made by the script as it is on main, so that a pull request cannot
   # edit what it is judged by. A pull request with anything on the list waits
-  # for the owner; the job itself passes.
+  # for the owner, and this job is red, so that someone who reads only the
+  # colours stops too. Never make it a required check: the owner merges those
+  # pull requests, and a required red check would stop that.
   exceptions:
     name: ways around the rules
     if: github.event_name == 'pull_request'
@@ -46,7 +48,7 @@ jobs:
             echo "> main has no copy of the script yet: this list is made by the pull request's own copy. Read the script too." >> "$GITHUB_STEP_SUMMARY"
             cp scripts/list-exceptions.py "$script"
           fi
-          python3 -I "$script" "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I "$script" --fail-if-any "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
   test:
     name: fmt / clippy / test / build
@@ -95,6 +97,9 @@ jobs:
 
       - name: Test the list of ways around the rules
         run: ./scripts/test-list-exceptions.sh
+
+      - name: Test that a check which cannot run fails
+        run: ./scripts/test-check.sh
 
   smoke:
     name: smoke — accuracy vs ground truth

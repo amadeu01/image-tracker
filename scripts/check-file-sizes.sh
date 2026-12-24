@@ -77,6 +77,11 @@ body_line_count() {
 
 FAILED=0
 OFFENDERS=""
+# Listed first: a failure inside `< <(...)` would be lost, and nothing checked.
+FILES="$(find crates -path '*/target' -prune -o -type f -name '*.rs' -print | sort)" || {
+  echo "FAIL: cannot list the Rust files" >&2
+  exit 1
+}
 
 while IFS= read -r file; do
   body="$(body_line_count "$file")"
@@ -89,7 +94,7 @@ while IFS= read -r file; do
       OFFENDERS="${OFFENDERS}  ${rel}: ${body} body lines (threshold ${THRESHOLD})\n"
     fi
   fi
-done < <(find crates -path '*/target' -prune -o -type f -name '*.rs' -print | sort)
+done <<<"$FILES"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAIL: file(s) exceed the ${THRESHOLD}-line non-test body threshold and are not on the allow-list:" >&2
