@@ -362,13 +362,14 @@ pub fn gate_reason(tracker: TrackerSelection, suggestion: Option<TrackerKind>) -
 /// no matter how good their raw numbers look (that's precisely Color's
 /// deceptively-smooth-jitter failure mode this task exists to close).
 /// Ties among the remaining viable rows still break the same way `recommend`
-/// does. Returns `None` when every row is gated (nothing viable to
-/// recommend), not the best of the gated rows.
+/// does. A row that processed no frame (its strategy failed) is never picked
+/// either. Returns `None` when no row is left (nothing viable to
+/// recommend), not the best of the excluded rows.
 pub fn recommend_viable(rows: &[BenchmarkRow]) -> Option<usize> {
     let viable_indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.gated_reason.is_none())
+        .filter(|(_, r)| r.gated_reason.is_none() && r.ran())
         .map(|(i, _)| i)
         .collect();
     if viable_indices.is_empty() {
@@ -513,6 +514,13 @@ pub struct BenchmarkRow {
     pub gated_reason: Option<String>,
 }
 
+impl BenchmarkRow {
+    /// Whether the strategy processed any frame at all.
+    pub fn ran(&self) -> bool {
+        self.metrics.frames_total > 0
+    }
+}
+
 /// Runs every strategy in `strategy_matrix()` over the segment and returns
 /// one `BenchmarkRow` per strategy, in matrix order. A single strategy
 /// failing outright (e.g. seed patch out of bounds) is recorded as a
@@ -623,8 +631,10 @@ pub fn format_table(rows: &[BenchmarkRow]) -> String {
              strategies excluded)\n",
             rows[w].strategy.label()
         ));
+    } else if rows.iter().any(BenchmarkRow::ran) {
+        out.push_str("\nrecommendation: none (every strategy that ran is gated)\n");
     } else if !rows.is_empty() {
-        out.push_str("\nrecommendation: none (every strategy is gated)\n");
+        out.push_str("\nrecommendation: none (no strategy ran)\n");
     }
     out
 }
@@ -1092,6 +1102,12 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     );
     print!("{}", format_table(&rows));
 
+    // Nothing was measured, so there is no result: leave any earlier report
+    // alone and exit non-zero.
+    if !rows.iter().any(BenchmarkRow::ran) {
+        return Err("no strategy processed a frame (see the notes above)".to_string());
+    }
+
     if let Some(out_path) = &args.out_path {
         std::fs::write(out_path, to_json(&rows))
             .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
@@ -1104,6 +1120,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     // --- strategy_matrix ---
 
@@ -1358,6 +1375,58 @@ mod tests {
         assert_eq!(recommend_viable(&rows), None);
     }
 
+    // --- nothing ran ---
+
+    /// A `side` x `side`-ish clip of `seconds` seconds at 10 fps.
+    fn clip(path: &Path, seconds: u32) {
+        let source = format!("testsrc=s=64x48:r=10:d={seconds}");
+        ffmpeg(&["-f", "lavfi", "-i", &source, "-c:v", "mpeg2video"], path);
+    }
+
+    fn compare_args(video: &Path, seed_frame: u64, out: &Path) -> CompareArgs {
+        CompareArgs {
+            video_path: video.to_owned(),
+            seed_frame,
+            seed: Point::new(32.0, 24.0),
+            frames: 3,
+            out_path: Some(out.to_owned()),
+            full: false,
+            export_overlays: false,
+            overlay_dir: None,
+        }
+    }
+
+    #[test]
+    fn a_run_where_no_strategy_ran_fails_and_keeps_the_earlier_report() {
+        let dir = TempDir::new("compare-nothing-ran");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+
+        // The clip has 10 frames, so every strategy fails to reach the seed.
+        let result = run_compare(compare_args(&video, 99, &out));
+
+        assert!(result.is_err(), "compare reported success");
+        assert_eq!(
+            std::fs::read_to_string(&out).expect("read"),
+            "earlier report"
+        );
+    }
+
+    #[test]
+    fn a_strategy_that_never_ran_is_not_recommended() {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        let mut failed = row(template, 0.0, None);
+        failed.metrics.frames_total = 0;
+
+        assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
+        assert!(format_table(&[failed]).contains("recommendation: none (no strategy ran)"));
+    }
+
     // --- table/JSON formatting ---
 
     fn row(strategy: Strategy, tracked_pct: f64, jitter: Option<f64>) -> BenchmarkRow {
@@ -1473,7 +1542,7 @@ mod tests {
             "documented negative result",
         )];
         let table = format_table(&rows);
-        assert!(table.contains("recommendation: none (every strategy is gated)"));
+        assert!(table.contains("recommendation: none (every strategy that ran is gated)"));
     }
 
     #[test]
