@@ -60,6 +60,7 @@ pub struct RepSegmentationConfig {
     min_velocity: f64,
     min_phase_duration_seconds: f64,
     min_displacement: f64,
+    plate_size: Option<f64>,
 }
 
 impl RepSegmentationConfig {
@@ -93,7 +94,19 @@ impl RepSegmentationConfig {
             min_velocity: 5.0,
             min_phase_duration_seconds: 0.15,
             min_displacement: 40.0,
+            plate_size: None,
         }
+    }
+
+    /// The same config knowing the plate's diameter, in the samples' position
+    /// units; a deadlift pull is then also judged against it.
+    pub fn with_plate_size(mut self, diameter: f64) -> Self {
+        self.plate_size = (diameter.is_finite() && diameter > 0.0).then_some(diameter);
+        self
+    }
+
+    pub fn plate_size(&self) -> Option<f64> {
+        self.plate_size
     }
 
     /// Dead-band threshold on `|vy|` below which a sample is `Idle`.
