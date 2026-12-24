@@ -13,9 +13,11 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 use tracker_core::{Frame, VideoSink};
 
+use crate::background;
 use crate::partial_file::PartialFile;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
@@ -244,21 +246,10 @@ impl FfmpegVideoSink<ChildStdin> {
     }
 }
 
-impl<W: Write> VideoSink for FfmpegVideoSink<W> {
-    type Error = FfmpegEncodeError;
-
-    fn write_frame(&mut self, frame: &Frame) -> Result<(), Self::Error> {
-        let written = self.write_frame_bytes(frame);
-        match written {
-            Ok(()) => self.frames_written += 1,
-            // A video missing a frame must never be committed: with the
-            // writer gone, `finish` fails.
-            Err(_) => drop(self.writer.take()),
-        }
-        written
-    }
-
-    fn finish(mut self) -> Result<(), Self::Error> {
+impl<W: Write> FfmpegVideoSink<W> {
+    /// `finish`, giving up if `cancel` is raised while ffmpeg is still
+    /// encoding: the child is killed and the destination left as it was.
+    pub(crate) fn finish_unless(mut self, cancel: &AtomicBool) -> Result<(), FfmpegEncodeError> {
         // Drop the writer to close stdin (EOF signal to ffmpeg), then, if
         // this is a real spawned process, wait for it to finish encoding
         // and surface a non-zero exit. No writer means a write already
@@ -267,8 +258,12 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
             return Err(FfmpegEncodeError::Io(io::ErrorKind::BrokenPipe.into()));
         }
 
-        if let Some(mut child) = self.child.take() {
-            let status = child.wait()?;
+        if let Some(child) = self.child.as_mut() {
+            // Returning early leaves the child to `drop`, which kills it.
+            let Some(status) = background::wait_unless(child, cancel)? else {
+                return Err(FfmpegEncodeError::Io(io::ErrorKind::Interrupted.into()));
+            };
+            self.child = None;
             let stderr_buf = self.join_log();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
@@ -283,6 +278,25 @@ impl<W: Write> VideoSink for FfmpegVideoSink<W> {
             output.commit()?;
         }
         Ok(())
+    }
+}
+
+impl<W: Write> VideoSink for FfmpegVideoSink<W> {
+    type Error = FfmpegEncodeError;
+
+    fn write_frame(&mut self, frame: &Frame) -> Result<(), Self::Error> {
+        let written = self.write_frame_bytes(frame);
+        match written {
+            Ok(()) => self.frames_written += 1,
+            // A video missing a frame must never be committed: with the
+            // writer gone, `finish` fails.
+            Err(_) => drop(self.writer.take()),
+        }
+        written
+    }
+
+    fn finish(self) -> Result<(), Self::Error> {
+        self.finish_unless(&AtomicBool::new(false))
     }
 }
 
