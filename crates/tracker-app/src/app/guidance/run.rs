@@ -1,8 +1,7 @@
 //! The cards of a run: under way, paused, lost and broken off.
 
 use super::{reps, Guidance, GuidanceAction, Kind};
-use crate::app::state::{AppState, Phase};
-use crate::clip_time::format_clip_second;
+use crate::app::state::{format_clip_time, AppState, Phase};
 
 pub(super) fn card(state: &AppState) -> Option<Guidance> {
     if state.is_awaiting_reseed() {
@@ -26,7 +25,7 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
     Some(
         Guidance::new(
             Kind::Stopped,
-            format!("Tracking stopped at {}", second_reached(state)),
+            format!("Tracking stopped at {}", time_of(state, reached(state))),
             "The video could not be read any further.",
         )
         .button("Track again", GuidanceAction::Track)
@@ -34,16 +33,21 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
     )
 }
 
-/// The clock on the last picture the run got to.
-fn second_reached(state: &AppState) -> String {
-    let last = state.tracking_run().last_frame_index;
-    let frame = last.or(state.seed().map(|s| s.frame_index)).unwrap_or(0);
+fn time_of(state: &AppState, frame: u64) -> String {
     let meta = state.metadata();
-    format_clip_second(frame, meta.fps_num, meta.fps_den)
+    format_clip_time(frame, meta.fps_num, meta.fps_den)
+}
+
+/// The last picture the run got to.
+fn reached(state: &AppState) -> u64 {
+    let last = state.tracking_run().last_frame_index;
+    last.or(state.seed().map(|s| s.frame_index)).unwrap_or(0)
 }
 
 fn lost(state: &AppState) -> Guidance {
-    let time = second_reached(state);
+    // The moment that the timeline marks. The run looked on for a while.
+    let since = state.lost_moments().last().copied();
+    let time = time_of(state, since.unwrap_or_else(|| reached(state)));
     let mut card = Guidance::new(
         Kind::CheckThis,
         format!("The bar is lost at {time}"),

@@ -529,8 +529,8 @@ fn bar_lost() {
     let card = says(
         &app,
         Kind::CheckThis,
-        "The bar is lost at 0:07",
-        "The app can't see the plate any more. Everything before 0:07 is kept.",
+        "The bar is lost at 0:07.7",
+        "The app can't see the plate any more. Everything before 0:07.7 is kept.",
         &["Search on", "Finish here"],
     );
     assert_eq!(
@@ -540,6 +540,30 @@ fn bar_lost() {
             "Can't see the bar? Let the app search on.",
         ]
     );
+}
+
+#[test]
+fn the_card_and_the_timeline_name_the_same_moment_of_a_loss() {
+    let mut app = with_bar(0);
+    state(&mut app).settings_mut().auto_resume_on_loss = false;
+    let tx = start_run(state(&mut app));
+    // Not seen from frame 200 on; the app gives up looking on frame 230.
+    for frame in 199..=230 {
+        let (source, session) = match frame {
+            199 => (Source::Tracked, SessionState::Tracking),
+            230 => (Source::Interpolated, SessionState::NeedsReseed),
+            _ => (Source::Interpolated, SessionState::Tracking),
+        };
+        tx.send(progress(frame, source, session)).unwrap();
+    }
+    assert!(state(&mut app).poll_tracking());
+    let state = state(&mut app);
+    assert_eq!(state.lost_moments(), [200]);
+    let mark = crate::app::lost_marks::tooltip(state, 200);
+    assert_eq!(mark, "Bar lost at 0:06.7");
+    let card = guidance(&app);
+    assert_eq!(card.title, "The bar is lost at 0:06.7");
+    assert!(card.text.contains("before 0:06.7 is kept"), "{}", card.text);
 }
 
 #[test]
@@ -554,7 +578,7 @@ fn tracking_failed() {
     let card = says(
         &app,
         Kind::Stopped,
-        "Tracking stopped at 0:07",
+        "Tracking stopped at 0:07.7",
         "The video could not be read any further.",
         &["Track again"],
     );
