@@ -26,6 +26,7 @@
 //! exercised by the manual `compare` runs against `test_videos/` instead.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
@@ -418,7 +419,7 @@ pub fn run_strategy(
 
     let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
-    let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index)
+    let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index, &AtomicBool::new(false))
         .map_err(|e| format!("failed to decode up to seed frame: {e}"))?
         .ok_or_else(|| "video ended before reaching the seed frame".to_string())?;
 
@@ -1017,6 +1018,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
                         metadata.fps_den,
                         &bar_path,
                         &[],
+                        &AtomicBool::new(false),
                     ) {
                         Ok(()) => {
                             tracing::info!(

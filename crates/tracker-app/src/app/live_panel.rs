@@ -132,7 +132,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
             );
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new("ecc → bottom → con")
+                    egui::RichText::new("ecc > bottom > con")
                         .size(11.5)
                         .color(weak),
                 )
@@ -346,13 +346,13 @@ fn phase_style(
 ) -> (&'static str, egui::Color32, bool) {
     match phase {
         LivePhase::Concentric => (
-            "Concentric ▲",
+            "Concentric",
             palette::loss_severity_color(dark_mode, LossSeverity::Ok),
             true,
         ),
-        LivePhase::Eccentric => ("Eccentric ▼", accent, true),
+        LivePhase::Eccentric => ("Eccentric", accent, true),
         LivePhase::Bottom => (
-            "Bottom ◆",
+            "Bottom",
             palette::loss_severity_color(dark_mode, LossSeverity::Warn),
             true,
         ),

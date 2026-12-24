@@ -997,6 +997,7 @@ mod tests {
         let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
         let (control_tx, control_rx) = mpsc::channel::<ControlCommand>();
         let handle = TrackingHandle {
+            worker: None,
             messages,
             reseed_tx,
             control_tx,

@@ -251,17 +251,21 @@ job at a time is therefore a rule kept at run time:
   requires `is_idle()`. Nothing cancels a running job to make room; the
   toolbar disables Track, Re-track and New session and says what they are
   waiting for.
-- Dropping a `TrackingHandle` sends Stop, so a run nobody can reach any more
-  (another video was opened) ends with its ffmpeg. The worker looks for Stop
-  between frames of the run, so one still decoding up to the Seed's frame
-  finishes that first. A benchmark whose handle is gone finishes the strategy
-  it is on and starts no other.
-- An export cannot be cancelled. Opening another video drops its handle, and it
-  writes its files to the end, unreported. The new session starts idle, so
-  reopening the same video meanwhile can run a second export to the same
-  paths, and whichever finishes last wins. Each file stays whole, because
-  every export (MP4, CSV, JSON and both reps files) is written to its own
-  temporary file and renamed (`partial_file.rs`).
+- Dropping a `TrackingHandle` sends Stop and cancels its thread, so a run nobody
+  can reach any more (another video was opened, the run was discarded) ends with
+  its ffmpeg, also while it still decodes up to the Seed's frame. A benchmark
+  whose handle is gone finishes the strategy it is on and starts no other.
+- Opening another video drops an export's handle, and it writes its files to
+  the end, unreported. The new session starts idle, so reopening the same video
+  meanwhile can run a second export to the same paths, and whichever finishes
+  last wins. Each file stays whole, because every export (MP4, CSV, JSON and
+  both reps files) is written to its own temporary file and renamed
+  (`partial_file.rs`).
+- Closing the window is the one thing that cancels an export. Tracking and
+  export threads are `background::Worker`s; `TrackerApp` keeps those of videos
+  since replaced, and `on_exit` cancels them all and waits up to a second, so
+  their ffmpegs are reaped and unfinished files removed. A killed or crashed
+  process skips this.
 
 `TrackingRunState` (the tracking reducer's accumulated
 state — last frame, error, gap count) deliberately stays a top-level

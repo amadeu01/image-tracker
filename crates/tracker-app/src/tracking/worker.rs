@@ -2,8 +2,8 @@
 //! resolve the tracker, and drive `run_tracking_loop`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
 
 use tracker_core::{
     BarPath, CircleTracker, ColorTracker, Frame, FrameSource, Point, SessionState,
@@ -11,6 +11,7 @@ use tracker_core::{
     TrackingSession, TrackingSessionConfig,
 };
 
+use crate::background::Worker;
 use crate::ffmpeg_source::FfmpegFrameSource;
 
 use super::config::*;
@@ -41,14 +42,15 @@ pub fn spawn_tracking(job: TrackingJob) -> TrackingHandle {
     let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
     let (control_tx, control_rx) = mpsc::channel::<ControlCommand>();
 
-    thread::spawn(move || {
-        run_tracking_worker(job, &tx, &reseed_rx, &control_rx);
+    let worker = Worker::spawn(move |cancel| {
+        run_tracking_worker(job, &tx, &reseed_rx, &control_rx, cancel);
     });
 
     TrackingHandle {
         messages: rx,
         reseed_tx,
         control_tx,
+        worker: Some(worker),
     }
 }
 
@@ -66,6 +68,7 @@ fn run_tracking_worker(
     tx: &Sender<TrackingMessage>,
     reseed_rx: &Receiver<ReseedCommand>,
     control_rx: &Receiver<ControlCommand>,
+    cancel: &AtomicBool,
 ) {
     let TrackingJob {
         video_path,
@@ -93,8 +96,9 @@ fn run_tracking_worker(
         }
     };
 
-    let seed_frame = match decode_up_to(&mut source, seed_frame_index) {
+    let seed_frame = match decode_up_to(&mut source, seed_frame_index, cancel) {
         Ok(Some(frame)) => frame,
+        Ok(None) if cancel.load(Ordering::Relaxed) => return,
         Ok(None) => {
             tracing::error!("video ended before reaching the seed frame");
             let _ = tx.send(TrackingMessage::Error(
@@ -309,14 +313,19 @@ fn finish_tracking_run(
 
 /// Decodes frames sequentially from `source`, discarding all but the last,
 /// up to and including index `target` (0-based). Returns `Ok(None)` if the
-/// source ends before reaching it. Generic over any `FrameSource` so it's
-/// unit-testable against an in-memory reader, not just a real ffmpeg pipe.
+/// source ends before reaching it, or if `cancel` is raised on the way.
+/// Generic over any `FrameSource` so it's unit-testable against an in-memory
+/// reader, not just a real ffmpeg pipe.
 pub(crate) fn decode_up_to<S: FrameSource>(
     source: &mut S,
     target: u64,
+    cancel: &AtomicBool,
 ) -> Result<Option<Frame>, S::Error> {
     let mut last = None;
     for _ in 0..=target {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         match source.next_frame()? {
             Some(frame) => last = Some(frame),
             None => return Ok(None),
@@ -343,7 +352,9 @@ mod tests {
         data.extend(synthetic_frame_bytes(width, height, 3));
         let mut source = FfmpegFrameSource::from_reader(Cursor::new(data), width, height);
 
-        let frame = decode_up_to(&mut source, 1).unwrap().expect("frame 1");
+        let frame = decode_up_to(&mut source, 1, &AtomicBool::new(false))
+            .unwrap()
+            .expect("frame 1");
         assert_eq!(frame.pixel(0, 0), Some([2, 2, 2]));
 
         // Source is now positioned right after frame 1; the next read is
@@ -358,7 +369,9 @@ mod tests {
         let height = 2;
         let data = synthetic_frame_bytes(width, height, 9);
         let mut source = FfmpegFrameSource::from_reader(Cursor::new(data), width, height);
-        let frame = decode_up_to(&mut source, 0).unwrap().expect("frame 0");
+        let frame = decode_up_to(&mut source, 0, &AtomicBool::new(false))
+            .unwrap()
+            .expect("frame 0");
         assert_eq!(frame.pixel(0, 0), Some([9, 9, 9]));
     }
 
@@ -368,6 +381,8 @@ mod tests {
         let height = 2;
         let data = synthetic_frame_bytes(width, height, 1); // one frame only
         let mut source = FfmpegFrameSource::from_reader(Cursor::new(data), width, height);
-        assert!(decode_up_to(&mut source, 5).unwrap().is_none());
+        assert!(decode_up_to(&mut source, 5, &AtomicBool::new(false))
+            .unwrap()
+            .is_none());
     }
 }
