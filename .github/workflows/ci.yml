@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On main every merge keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,8 +21,9 @@ env:
 jobs:
   # What a pull request does to get around the rules, at the top of its summary
   # (docs/superpowers/specs/2026-12-24-quality-gates-design.md, decision 7). The
-  # list is made by the script as it is on main, so that a pull request cannot
-  # edit what it is judged by. A pull request with anything on the list waits
+  # list is made by the script as it is on main, so that a change to the script
+  # does not hide itself. This file does come from the pull request: read every
+  # change to it. A pull request with anything on the list waits
   # for the owner, and this job is red, so that someone who reads only the
   # colours stops too. Never make it a required check: the owner merges those
   # pull requests, and a required red check would stop that.
@@ -83,7 +85,7 @@ jobs:
         run: ./scripts/check-core-deps.sh
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: cargo test
         run: ./scripts/check-clean.sh cargo test --workspace

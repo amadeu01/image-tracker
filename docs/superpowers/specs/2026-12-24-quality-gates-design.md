@@ -54,7 +54,7 @@ next agent must be able to check it.
    lists at the top of the pull request's CI summary: new exceptions, new skipped
    mutants, `#![allow]` lines, changed rule files, and tests that were removed or
    ignored. The list is made by the script as it is on `main`, not by the copy in the
-   pull request. Owner's decision: a pull request with anything on that list waits
+   pull request, so a change to the script does not hide itself. Owner's decision: a pull request with anything on that list waits
    for the owner. Agents may open it, not merge it. The job that makes the list is
    red when the list is not empty, so that an agent that looks only at colours stops
    too. It must **not** become a required check: the owner merges those pull
@@ -65,7 +65,7 @@ next agent must be able to check it.
    with a skip, and never to weaken a rule or delete a test to get a pass. The
    `CLAUDE.md` lines are a separate pull request that waits for the owner.
 9. **The accuracy check runs on pull requests too**, not only after a merge. It
-   takes about 70 s and is the only check that sees worse tracking on real video.
+   takes 4 to 6 minutes on GitHub and is the only check that sees worse tracking on real video.
 10. **`tracker-core` may not gain a dependency.** CI fails if it does.
 11. `main` is protected (done, agreed by the owner): pull requests with passing
     checks only.
@@ -82,8 +82,12 @@ next agent must be able to check it.
   another of the same kind in the same function still passes.
 - **A weaker test that keeps its number of assertions** is not counted by the
   list: a wider limit (a tolerance from 1 px to 50 px), or a test of the app that
-  compares a value with itself. It shows only under "Existing tests whose code
-  changed", so that part has to be read, not skipped.
+  compares a value with itself. It shows only under "Existing tests and helpers
+  whose code changed", so that part has to be read, not skipped.
+- **A helper inside `src`** that tests compare with, but that is no test itself,
+  can be made to accept everything without showing on the list.
+- **`.github/workflows/ci.yml` can switch the list off**: GitHub runs the copy in
+  the pull request. Any change under `.github/` has to be read.
 - **A pure rename or move of poorly tested code fails `mutants`**: its old misses
   have new names. That stops the owner too, because the branch protection includes
   admins. What to do: add tests for the renamed code in the same pull request,
