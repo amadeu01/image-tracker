@@ -1,9 +1,10 @@
-//! `<stem>.run.json`: provenance sidecar for auto (unseeded) `track` runs.
+//! `<stem>.run.json`: provenance sidecar of a run, from the command line or
+//! the window.
 //!
 //! The export `<stem>.json`/`.csv`/`.reps.json` shapes are deliberately left
-//! alone; what the auto pre-pass decided (lift type, seed, plate size) and
-//! that a human has not confirmed it lives here instead. Manual (seeded) runs
-//! write no sidecar, and a missing sidecar means "verified" (older runs).
+//! alone; what the reps were counted for (the lift and who chose it), the
+//! seed, and whether a person confirmed it live here instead. A missing
+//! sidecar means an older run with a manual seed.
 //! File IO lives in this crate; `tracker-core` stays pure.
 
 use std::path::{Path, PathBuf};
@@ -11,16 +12,36 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tracker_core::LiftType;
 
+/// Who had the last say on the lift. Sidecars from before this was written
+/// down were all the app's own answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChosenBy {
+    Person,
+    #[default]
+    App,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunInfo {
     /// `deadlift` | `squat` | `bench` | `unknown`.
     pub lift: String,
     pub lift_reason: String,
+    #[serde(default)]
+    pub lift_chosen_by: ChosenBy,
     pub verified: bool,
     pub seed_frame: u64,
     pub seed: [f64; 2],
-    pub detected_plate_px: f64,
+    /// `None` when the bar was not looked for: the seed was placed by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_plate_px: Option<f64>,
 }
+
+/// The `lift_reason` of a lift a person chose.
+pub const CHOSEN_BY_HAND: &str = "chosen by hand";
+
+/// The `lift_reason` when nobody chose and the app did not look.
+pub const NOT_LOOKED_FOR: &str = "seed placed by hand, lift not looked for";
 
 /// Stable lowercase name used in the sidecar and the manifest.
 pub fn lift_name(lift: LiftType) -> &'static str {
@@ -44,7 +65,7 @@ pub fn write_run_info(path: &Path, info: &RunInfo) -> Result<(), String> {
         .map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
-/// `Ok(None)` when the sidecar does not exist (old or manual run => verified).
+/// `Ok(None)` when the sidecar does not exist (an older manual run).
 pub fn read_run_info(path: &Path) -> Result<Option<RunInfo>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -69,13 +90,38 @@ mod tests {
         let info = RunInfo {
             lift: lift_name(LiftType::Squat).into(),
             lift_reason: "bar dips below start".into(),
+            lift_chosen_by: ChosenBy::App,
             verified: false,
             seed_frame: 40,
             seed: [123.5, 456.0],
-            detected_plate_px: 88.25,
+            detected_plate_px: Some(88.25),
         };
         write_run_info(&path, &info).unwrap();
         assert_eq!(read_run_info(&path).unwrap(), Some(info));
+    }
+
+    #[test]
+    fn a_sidecar_from_before_the_choice_still_loads_as_the_apps_answer() {
+        let dir = std::env::temp_dir().join(format!("run-info-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.run.json");
+        std::fs::write(
+            &path,
+            r#"{"lift":"squat","lift_reason":"r","verified":false,"seed_frame":1,"seed":[1.0,2.0],"detected_plate_px":80.0}"#,
+        )
+        .unwrap();
+        let info = read_run_info(&path).unwrap().unwrap();
+        assert_eq!(info.lift_chosen_by, ChosenBy::App);
+        assert_eq!(info.detected_plate_px, Some(80.0));
+    }
+
+    #[test]
+    fn who_chose_is_written_as_a_plain_word() {
+        assert_eq!(
+            serde_json::to_string(&ChosenBy::Person).unwrap(),
+            "\"person\""
+        );
+        assert_eq!(serde_json::to_string(&ChosenBy::App).unwrap(), "\"app\"");
     }
 
     #[test]

@@ -1264,7 +1264,9 @@ Two derived constructs matter for us:
   ([Ruf et al., JSCR 2018](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5968962/)).
 - **Velocity loss (VL)** — the drop in mean concentric velocity of a rep
   versus the best (usually first) rep of the set, as a percentage. Used as
-  a live set-termination rule.
+  a live set-termination rule. image-tracker measures it against **rep 1**,
+  not the best rep (`velocity_loss_percent`), so a later rep that is faster
+  than rep 1 reads as a negative loss.
 
 ### 9.2 Which velocity variable
 

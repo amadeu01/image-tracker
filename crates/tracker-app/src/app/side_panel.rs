@@ -111,8 +111,8 @@ const STEP_HOWTO: [(u8, &str); 5] = [
     ),
     (
         4,
-        "Click \"Track\" to run to the end of the video. Pause/Resume/Stop \
-         are available mid-run; Stop keeps whatever was tracked so far.",
+        "Click \"Track\" to run to the end of the video. Pause/Resume/Finish \
+         are available mid-run; Finish keeps whatever was tracked so far.",
     ),
     (
         5,
@@ -146,6 +146,8 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                     section_card(ui, empty_guide_section);
                     return;
                 };
+                super::lift_control::card(ui, state);
+                ui.add_space(12.0);
                 match state.display_mode() {
                     DisplayMode::Live => {
                         live_panel::show_side_panel(ui, state);
@@ -411,12 +413,17 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 /// failed (10.9's GUI seam) — a warning in place of the table rather than a
 /// silent empty one.
 fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
+    if state.results().is_none() {
+        return;
+    }
+    section_label(ui, "Results");
+    // At the top, where a change of lift or calibration is seen at once.
+    super::stale_files::show(ui, state);
     let Some(results) = state.results() else {
         return;
     };
     let velocity_ok = results.velocity.is_ok();
     let mut start_calibrating = false;
-    section_label(ui, "Results");
 
     match &results.velocity {
         Err(e) => {
@@ -579,7 +586,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
 /// shows the filename (full path on hover), a copy-path button, and an
 /// "open folder" button; a folder-open failure surfaces as an event rather
 /// than panicking (`open_containing_folder`'s doc comment).
-fn files_section(ui: &mut egui::Ui, state: &AppState) {
+fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
     if state.exported_files().is_empty()
         && !state.is_exporting()
         && state.export_errors().is_empty()
@@ -593,6 +600,7 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
         let label = match kind {
             super::state::ExportKind::Auto => "Exporting CSV / JSON / overlay video…",
             super::state::ExportKind::RepClips => "Exporting rep clips…",
+            super::state::ExportKind::DataRewrite => "Rewriting CSV / JSON…",
         };
         ui.horizontal(|ui| {
             ui.spinner();
@@ -607,11 +615,6 @@ fn files_section(ui: &mut egui::Ui, state: &AppState) {
             )
             .wrap(),
         );
-    }
-    if state.exports_predate_calibration() {
-        let note =
-            "The calibration changed after these files were written. Re-track to update them.";
-        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
     }
     for path in state.exported_files() {
         let name = path
@@ -758,6 +761,13 @@ fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_names_the_buttons_as_the_toolbar_does() {
+        let howto = STEP_HOWTO.iter().map(|s| s.1).collect::<String>();
+        assert!(howto.contains("Pause/Resume/Finish"), "{howto}");
+        assert!(!howto.contains("Stop"), "{howto}");
+    }
 
     #[test]
     fn path_to_file_uri_percent_encodes_spaces_and_commas() {

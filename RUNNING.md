@@ -89,7 +89,7 @@ painfully.
 
 ```bash
 cargo run --release -p tracker-app -- track <video> \
-  [--seed-frame N --seed X,Y] --out <dir> \
+  [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir> \
   [--tracker auto|template|color|circle] \
   [--filter gaussian:<sigma>|median:<k>]... \
   [--patch-radius N] [--search-radius N] [--min-score F] \
@@ -105,6 +105,7 @@ Flags:
 | `<video>` | yes | Positional path to the input video. |
 | `--seed-frame N` | with `--seed` | Frame index to seed the tracker on. Omit both seed flags for auto mode (below). |
 | `--seed X,Y` | with `--seed-frame` | Pixel coordinates of the seed point on that frame. |
+| `--lift squat\|bench\|deadlift` | no | Say which lift it is: Squat, Bench press or Deadlift. Works with and without a seed, and wins over the automatic answer. Bench press is not tested on real video yet. |
 | `--out <dir>` | yes | Output directory (created if missing). |
 | `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
 | `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |
@@ -125,8 +126,8 @@ Headless runs have no UI to place a new seed if the tracker loses the bar, so
 `track` auto-resumes from the last known tracked position on every `NeedsReseed`
 pause and counts the reseed events, rather than stopping the run.
 
-Output written to `--out/<video-stem>.{csv,json,overlay.mp4}` and
-`--out/<video-stem>.reps.{csv,json}`.
+Output written to `--out/<video-stem>.{csv,json,overlay.mp4}`,
+`--out/<video-stem>.reps.{csv,json}` and `--out/<video-stem>.run.json`.
 
 #### Auto mode: no seed
 
@@ -142,12 +143,18 @@ moving plate, names the lift, and then tracks from there. Progress goes to
 stderr (`pre-pass: 10% (…)`); stdout gets three lines:
 
 ```
-lift: deadlift (starts at its lowest point and rises 1.32 plate diameters)
 seed proposal: frame 0 at (178.3, 664.2), plate 196.2 px, confidence 0.84
 UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
+lift: Deadlift (starts at its lowest point and rises 1.32 plate diameters)
 ```
 
-- `lift:` is `squat`, `deadlift` or `unknown`, with the reason in brackets
+- `lift:` is printed once the bar has been tracked. The plate search cannot
+  see a plate that the top edge cuts off, so the whole tracked path is judged
+  again and may name a squat: `lift: Squat (from the tracked path: …; use
+  --lift to change it)`. It never changes a lift given with `--lift`, and it
+  needs the plate size, so it does not run with a manual seed. The window does
+  the same when tracking ends.
+- `lift:` is `Squat`, `Deadlift` or `Not chosen`, with the reason in brackets
   (bench press is never auto-detected). Deadlift reps are segmented
   pull-first, each pull is one rep, and a rep ends when the bar returns to
   the floor (with or without rest, tiny upward blips during a lowering do not
@@ -162,21 +169,21 @@ UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
   `error: no bar could be found automatically (no moving plate-like circle);
   pass --seed-frame and --seed to track manually`. A seed given on only one of
   the two flags is a usage error (exit 2).
-- A seed you give always wins: no pre-pass runs, no sidecar is written, and a
-  stale `<stem>.run.json` from an earlier auto run of the same stem is
-  removed.
+- A seed you give always wins: no pre-pass runs.
+- An unknown lift asks you to choose one with `--lift`.
 
-Auto runs also write `--out/<stem>.run.json` (and print
+Every run writes `--out/<stem>.run.json` (auto runs print
 `run info (UNVERIFIED) -> <path>`):
 
 | Field | Meaning |
 |-------|---------|
 | `lift` | `deadlift`, `squat`, `bench` or `unknown` |
 | `lift_reason` | why the classifier said so (also the reason for `unknown`) |
+| `lift_chosen_by` | `person` (`--lift`, or chosen in the window) or `app` |
 | `verified` | `false` for CLI auto runs (nobody confirmed the proposal) |
 | `seed_frame` | frame the proposal was made on and tracking started from |
 | `seed` | `[x, y]` Bar Point in pixels |
-| `detected_plate_px` | apparent plate diameter in pixels, from the detections (the detector's estimate; never the grading scale, which is the owner's manifest `plate_px`) |
+| `detected_plate_px` | absent for a seed placed by hand; else the apparent plate diameter in pixels, from the detections (the detector's estimate; never the grading scale, which is the owner's manifest `plate_px`) |
 
 The export `<stem>.json` is unchanged (still a top-level array); `grade` reads
 the lift from this sidecar.
@@ -234,7 +241,7 @@ to the manifest, and two run checks are printed:
 
 | Check | PASS | MISS | UNKNOWN |
 |-------|------|------|---------|
-| `LIFT TYPE` | the run's `<stem>.run.json` lift equals the manifest `lift` | a different lift, or the run said `unknown` | no sidecar (e.g. a manual run) or it is unreadable |
+| `LIFT TYPE` | the run's `<stem>.run.json` lift equals the manifest `lift` | a different lift, or the run said `unknown` | no sidecar, an unreadable one, a lift chosen by hand, or a manual seed with no lift looked for |
 | `REP COUNT` | `<stem>.reps.json` has exactly the manifest `reps` | a different count | manifest `reps` is `null` (owner has not counted yet) or no `.reps.json` |
 
 Every report starts with `plate_px: <value> (source: manifest | --plate-px |
@@ -368,6 +375,45 @@ still works — it opens the empty-state window described above.
 - **From source**: point them at this file's "Run as a developer" or "Install
   on your machine" sections — they'll need Rust and `ffmpeg`/`ffprobe`.
 
+## GUI end-to-end check
+
+```bash
+./scripts/gui-e2e.sh            # or: ./scripts/gui-e2e.sh <output-dir>
+```
+
+Opens the real window five times at once and plays a script in each: track to
+the results, pause and finish, calibrate, play a rep's clip, and close during
+the overlay export. Each runs on its own copy of the first 20 s of a
+`test_videos/` clip with its own `HOME`, so your exports and settings are left
+alone. It takes about 40 s once built, exits non-zero if any script fails, and
+leaves screenshots and logs under `target/gui-e2e/<script>/`. Look at the
+screenshots too: a script checks texts and numbers, not how the window looks.
+
+It needs `ffmpeg` on your `PATH` and a display that is awake and unlocked, so it
+is run by hand and is not part of CI. The output folder is rewritten by every
+run: name a new or empty one, or one an earlier run made. Ctrl-C stops the
+windows and their ffmpegs.
+
+The scripts are in `crates/tracker-app/examples/gui_driver/scripts/`, one
+command per line (`script.rs` lists them). To write one, put `texts` where you
+want a list of everything on screen. A step gives up after 180 s;
+`GUI_STEP_TIMEOUT=<seconds>` changes that.
+
+One script can also be run alone. The app writes its exports beside the video
+and its settings under `HOME`, so give it a copy of both (build first: `cargo`
+itself needs your real `HOME`):
+
+```bash
+cargo build --release -p tracker-app --example gui_driver
+mkdir -p target/gui-one/home
+ffmpeg -y -t 20 -i "test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4" \
+  -c copy -an target/gui-one/clip.mp4
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
+  HOME="$PWD/target/gui-one/home" target/release/examples/gui_driver \
+  target/gui-one/clip.mp4 \
+  crates/tracker-app/examples/gui_driver/scripts/track.txt target/gui-one/shots
+```
+
 ## Manual test script
 
 Use this checklist to validate a build by hand (e.g. before cutting a
@@ -392,15 +438,21 @@ result.
    plate in the frame.
    *Expected*: after the second click, the status section shows a
    pixels-per-meter (or similar) calibration value.
+   The **Lift** card at the top of the side panel chooses Squat, Bench press
+   or Deadlift (mouse, or Tab then Enter), before tracking or afterwards in
+   Results. Changing it afterwards counts the reps again at once and marks the
+   files written before as out of date.
 5. **Track** — click "Track".
    *Expected*: a live crosshair follows the bar frame by frame; the side
    panel's events list appends entries (tracking started, any reseed
    pauses/resumes); the guide advances to step 4 while running, then step 5
    ("Review") once done.
-6. **Occlusion / reseed** — if the bar is lost for long enough (or use a clip
-   known to lose tracking), tracking pauses.
-   *Expected*: status turns to "paused" (yellow), a "click a new seed"
-   prompt appears; clicking a new seed point on the paused frame + "Resume"
+6. **Occlusion / reseed** — use a clip known to lose tracking. By default
+   tracking continues by itself from the last tracked position.
+   *Expected*: the events list logs "auto-resumed" and the run goes on. Then
+   untick "Auto-resume on brief loss" (Tracking settings) and track again.
+   *Expected*: tracking pauses, the status turns to "paused" (yellow) and asks
+   for a new seed; clicking a new seed point on the paused frame + "Resume"
    continues tracking and the events list logs the pause/resume.
 7. **CLI track** — run the headless command from a terminal, e.g.:
 

@@ -10,12 +10,17 @@ mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
 mod icons;
+mod lift_control;
 mod live_panel;
 mod palette;
+mod playback;
+#[cfg(test)]
+mod playback_tests;
 mod proposal_marker;
 mod results;
 mod settings_section;
 mod side_panel;
+mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
@@ -81,6 +86,8 @@ pub struct TrackerApp {
     /// ffmpeg retry loop when `texture_frame` stays stuck behind `current_frame`.
     failed_decode_frame: Option<u64>,
     pub open_error: Option<String>,
+    /// The rep clip being played.
+    playback: Option<playback::Playback>,
     thumbnails: Option<ThumbnailHandle>,
     thumbnail_textures: Vec<Option<egui::TextureHandle>>,
     /// `None` = follow OS appearance, `Some(true)` = dark, `Some(false)` = light.
@@ -130,6 +137,7 @@ impl TrackerApp {
             requested_decode_frame: None,
             failed_decode_frame: None,
             open_error: None,
+            playback: None,
             thumbnails: None,
             thumbnail_textures: Vec::new(),
             theme_override: theme::load_override(),
@@ -239,6 +247,7 @@ impl TrackerApp {
         self.texture_frame = None;
         self.requested_decode_frame = None;
         self.failed_decode_frame = None;
+        self.playback = None;
         self.viewport.reset();
     }
 
@@ -531,6 +540,7 @@ impl eframe::App for TrackerApp {
         if let Some((_, target)) = self.pending_window_save.take() {
             theme::save_window_size(target[0], target[1]);
         }
+        self.playback = None;
         let mut workers = std::mem::take(&mut self.retired);
         workers.extend(self.state.as_mut().and_then(AppState::abandon_job));
         background::stop_all(workers, EXIT_PATIENCE);
@@ -577,24 +587,8 @@ impl eframe::App for TrackerApp {
             if state.is_tracking() || state.is_exporting() || state.is_benchmarking() {
                 ctx.request_repaint();
             }
-            if state.rep_clip().is_some() {
-                if self.failed_decode_frame == Some(state.current_frame()) {
-                    // Stop the clip loop on a failed frame rather than spinning
-                    // `request_repaint()` indefinitely.
-                    state.scrub_frame(state.current_frame() as i64);
-                } else if state.advance_rep_clip(self.texture_frame) {
-                    let (num, den) = (
-                        state.metadata().fps_num.max(1),
-                        state.metadata().fps_den.max(1),
-                    );
-                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-                        den as f64 / num as f64,
-                    ));
-                } else {
-                    ctx.request_repaint_after(Duration::from_millis(16));
-                }
-            }
         }
+        self.drive_rep_clip(ctx);
         if self.poll_thumbnails(ctx) {
             ctx.request_repaint();
         }

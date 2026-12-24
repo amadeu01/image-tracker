@@ -8,6 +8,7 @@
 
 use eframe::egui;
 
+use super::lift_control;
 use super::palette::{self, BannerKind};
 use super::state::{AppState, Mode, Phase};
 
@@ -50,7 +51,7 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
             // than the rest of the chrome — same text/color logic as
             // before this restyle, just a smaller point size so it reads
             // as a hint strip rather than another heading-weight line.
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(state.banner_text())
                         .color(text)
@@ -59,15 +60,22 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
                 if state.is_finding_bar() && ui.button("Cancel").clicked() {
                     state.cancel_prepass();
                 }
-                if state.proposal().is_some() {
+            });
+            if state.proposal().is_some() {
+                // The lift can be corrected here, before confirming.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Lift:");
+                    lift_control::radios(ui, state);
+                    lift_control::bench_note(ui, state);
+                    ui.separator();
                     if ui.button("Confirm").clicked() {
                         action = Some(BannerAction::ConfirmProposal);
                     }
                     if ui.button("Not the bar").clicked() {
                         state.reject_proposal();
                     }
-                }
-            });
+                });
+            }
         });
     action
 }
@@ -88,7 +96,8 @@ fn banner_kind(state: &AppState) -> BannerKind {
         Phase::ComputingMetrics => BannerKind::Working,
         Phase::Review => {
             let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
-            if calibrating || !state.export_errors().is_empty() {
+            let failed = !state.export_errors().is_empty() || state.playback_error().is_some();
+            if calibrating || failed {
                 BannerKind::ActionNeeded
             } else if state.is_exporting() {
                 BannerKind::Working

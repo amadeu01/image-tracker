@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use crate::background::{self, Worker};
 use crate::partial_file::{self, PartialFile};
+use crate::run_info::{self, RunInfo};
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 use tracker_core::{
@@ -52,6 +53,9 @@ pub struct ExportJob {
     pub velocity: Option<Vec<VelocitySample>>,
     pub metrics: Vec<RepMetrics>,
     pub reps: Vec<Rep>,
+    /// `<stem>.run.json`: the lift these reps were counted for and who chose
+    /// it. `None` when no run is behind the results (tests).
+    pub run_info: Option<RunInfo>,
 }
 
 /// A handle to a running export job: the read side of its progress channel,
@@ -103,6 +107,50 @@ pub fn spawn_export(job: ExportJob) -> ExportHandle {
     }
 }
 
+/// Writes the CSV, JSON and reps files of `job` again, and not the overlay
+/// video, which takes far longer. The reps it marks depend on the
+/// Calibration, so the UI says when it is of an earlier one.
+pub fn spawn_data_rewrite(job: ExportJob) -> ExportHandle {
+    let (tx, rx) = mpsc::channel();
+    // Not looking at the cancel flag: these writes are short and each is
+    // all-or-nothing.
+    let worker = Worker::spawn(move |_| {
+        write_data_files(&job, &tx);
+        let _ = tx.send(ExportMessage::Done);
+    });
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
+}
+
+/// The CSV, JSON and both reps files, next to the video.
+fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
+    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.video_path);
+    let calibration = job.calibration.as_ref();
+    let velocity = job.velocity.as_deref();
+    write_file(
+        tx,
+        &csv_path,
+        &export_csv(&job.bar_path, calibration, velocity),
+    );
+    write_file(
+        tx,
+        &json_path,
+        &export_json(&job.bar_path, calibration, velocity),
+    );
+    write_file(tx, &reps_csv_path, &export_reps_csv(&job.metrics));
+    write_file(tx, &reps_json_path, &export_reps_json(&job.metrics));
+    if let Some(info) = &job.run_info {
+        write_run_file(tx, &run_info::sidecar_path(&csv_path), info);
+    }
+}
+
+/// Where a run's overlay video goes.
+pub(crate) fn overlay_path(video_path: &Path) -> PathBuf {
+    output_paths(video_path).4
+}
+
 /// Output paths `run_export` writes to, given the source video path: next
 /// to the video, named after its stem.
 fn output_paths(video_path: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
@@ -139,7 +187,17 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
     }
 }
 
+fn write_run_file(tx: &Sender<ExportMessage>, path: &Path, info: &RunInfo) {
+    let _ = tx.send(match run_info::write_run_info(path, info) {
+        Ok(()) => ExportMessage::Written(path.to_path_buf()),
+        Err(e) => ExportMessage::Error(e),
+    });
+}
+
 fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
+    tracing::info!(video = %job.video_path.display(), "export job started");
+    write_data_files(&job, tx);
+
     let ExportJob {
         video_path,
         width,
@@ -147,29 +205,10 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         fps_num,
         fps_den,
         bar_path,
-        calibration,
-        velocity,
-        metrics,
         reps,
+        ..
     } = job;
-
-    let (csv_path, json_path, reps_csv_path, reps_json_path, overlay_path) =
-        output_paths(&video_path);
-
-    tracing::info!(video = %video_path.display(), "export job started");
-
-    write_file(
-        tx,
-        &csv_path,
-        &export_csv(&bar_path, calibration.as_ref(), velocity.as_deref()),
-    );
-    write_file(
-        tx,
-        &json_path,
-        &export_json(&bar_path, calibration.as_ref(), velocity.as_deref()),
-    );
-    write_file(tx, &reps_csv_path, &export_reps_csv(&metrics));
-    write_file(tx, &reps_json_path, &export_reps_json(&metrics));
+    let (.., overlay_path) = output_paths(&video_path);
 
     match render_overlay_video(
         &video_path,
@@ -536,6 +575,7 @@ mod tests {
             velocity: None,
             metrics: Vec::new(),
             reps: Vec::new(),
+            run_info: None,
         };
 
         let (tx, rx) = mpsc::channel();

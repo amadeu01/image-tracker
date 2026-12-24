@@ -1,0 +1,23 @@
+# Calibrate on 100 px of the plate as 0.45 m: results read in metres. The
+# table prints no unit, so check the scale, and that no px/s is left.
+waitfor Place Seed
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+click Calibrate
+waitfor length (m):
+video 190,120
+wait 0.3
+video 290,120
+waitgone 0 of 2 points
+waitgone 1 of 2 points
+shot 1-calibrated
+click Track
+waitfor Re-track
+waitfor 222.2 px/m
+waitgone px/s
+waitgone Calibration not set
+shot 2-results-in-metres
+waitfor Exports written next

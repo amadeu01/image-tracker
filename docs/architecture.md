@@ -64,6 +64,7 @@ graph TD
         Ffmpeg["ffmpeg_source.rs / ffmpeg_sink.rs / ffprobe.rs"]
         Grade["grade.rs - ground-truth grading CLI"]
         Cache["frame_cache.rs / seek_source.rs"]
+        Player["clip_playback.rs -- rep clip stream and clock"]
         Telemetry[telemetry.rs]
         ScreenMap["screen_map.rs - video<->screen coords"]
     end
@@ -97,6 +98,7 @@ graph TD
     Mod --> Chrome
     Mod --> Decode
     Mod --> ThumbW
+    Mod --> Player
     SidePanel --> State
     VideoPanel --> State
     VideoPanel --> ScreenMap
@@ -357,6 +359,9 @@ size does not need a package hierarchy, and flat means every concept is one
   requests: a burst of stale "want frame N" messages is drained and only the
   newest serviced, so a worker can never fall more than one unit of work behind.
 - `*_job.rs` — one-shot, spawned and joined (`export_job`).
+- `clip_playback.rs` — while a rep clip plays, one ffmpeg streams its frames
+  through a short queue and the UI takes the one the clock has reached; a
+  second is opened ahead for the next pass. Dropping the player kills both.
 - `tracking/` (`config`, `state`, `worker`, `run_loop`) / `bench/` (`strategy`,
   `runner`, `report`, `command`) — the long-running tracking thread and the
   strategy shootout that drives it repeatedly.
@@ -540,12 +545,15 @@ graph LR
   manual seeding when no proposal comes back. The single-job invariant and the
   `place_seed` table are in section 4.
 - **`run_info`** - `<stem>.run.json` sidecar (`RunInfo`: `lift`,
-  `lift_reason`, `verified`, `seed_frame`, `seed`, `detected_plate_px`). Written **only
-  for auto runs**; a manual run removes a stale sidecar of the same stem so
-  `grade` never reads a lift for a seeded run. The existing export shapes
-  (`<stem>.json` is a top-level array) are untouched; this is why the
-  provenance lives in a separate file. No sidecar means "verified" (older
-  runs).
+  `lift_reason`, `lift_chosen_by`, `verified`, `seed_frame`, `seed`,
+  `detected_plate_px`). Written for every run, from the CLI and the window.
+  `lift_chosen_by` is `person` or `app`; `grade` checks only a lift the app
+  named. `detected_plate_px` is absent when the seed was placed by hand. The
+  existing export shapes (`<stem>.json` is a top-level array) are untouched;
+  this is why the provenance lives in a separate file.
+- **`lift_choice`** - the names Squat, Bench press and Deadlift, the question
+  for an unknown lift and the `--lift` words. In the window the person's
+  choice (`state/lift.rs`) is kept apart from the app's answer and wins.
 - **`bench/`** - the strategy shootout, moved from `compare.rs` as a pure
   move (`strategy`, `runner`, `report`, `command`). **`tracking/`** - the old
   `tracking.rs` split into `config`, `state`, `worker`, `run_loop`.

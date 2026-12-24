@@ -33,7 +33,7 @@ Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensiv
 1. **Open your video** — a native window (egui) lets you scrub to the frame where the bar is visible.
 2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one). Or let the app propose it: it searches the clip for the moving plate, names the lift (squat / deadlift / unknown) and shows a ring for you to **Confirm** or reject ("Not the bar").
 3. **Calibrate** — click both edges of a plate; competition plates are 450 mm (or type any known length).
-4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged, long ones ask you to re-seed.
+4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one, tracking resumes by itself from the last position; untick **Auto-resume on brief loss** to be asked to re-seed instead.
 5. **Get results** — overlay video with the traced path + legend, and CSV/JSON of positions & velocities.
 
 Headless: `track <video> --out <dir>` with **no seed** does the same search itself and prints `lift:`, `seed proposal:` and `UNVERIFIED` (nobody confirmed it); it writes `<stem>.run.json` beside the exports, and `grade --manifest groundtruth/clips.json --clip v5` checks the lift type and rep count against hand-entered expectations. Details in [RUNNING.md](RUNNING.md).
@@ -44,7 +44,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — 85% within 0.1 plate-dia on `v3`, 100% / 3.3 px mean error on `v4`), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)) — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are shipped on `main`. Next up: **auto lift detection & unseeded bar finding** ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)) — whole-frame circular plate detection, automatic seed proposals, and squat/deadlift phase classification, graded against hand-labelled ground truth.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
@@ -58,7 +58,7 @@ See [RUNNING.md](RUNNING.md) for full run/install instructions (dev, end user, `
 ```bash
 git clone https://github.com/amadeu01/image-tracker.git
 cd image-tracker
-cargo test        # 897 workspace tests (357 pure domain tests)
+cargo test        # all workspace tests
 cargo run -p tracker-app -- path/to/video.mp4
 ```
 
@@ -107,9 +107,8 @@ crates/
 `[dependencies]` table is empty and stays empty, so the compiler makes it
 impossible for domain code to reach for `egui`, `serde` or the filesystem.
 Everything crosses the boundary through four dependency-free traits —
-`FrameSource`, `VideoSink`, `CorrelationMetric`, `Tracker` — which is why 357
-of the workspace's tests are pure domain tests that run in well under a second with no
-`ffmpeg` on the `PATH`.
+`FrameSource`, `VideoSink`, `CorrelationMetric`, `Tracker` — which is why the
+domain tests are pure: they run quickly, with no `ffmpeg` on the `PATH`.
 
 `BarPath` is the single aggregate root, and it is the seam of the whole system:
 everything left of it is tracking, everything right of it (reps, velocities,

@@ -37,7 +37,7 @@ impl Drop for TempVideo {
     }
 }
 
-pub(super) fn meta(frame_count: Option<u64>) -> VideoMetadata {
+pub(in crate::app) fn meta(frame_count: Option<u64>) -> VideoMetadata {
     VideoMetadata {
         width: 4,
         height: 4,
@@ -246,6 +246,7 @@ pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
         velocity: None,
         metrics: Vec::new(),
         reps: Vec::new(),
+        run_info: None,
     })
 }
 
@@ -282,7 +283,7 @@ pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
 
 /// One frame of whatever `draw` shows: each painted string and where its
 /// middle is.
-pub(super) fn paint(
+pub(in crate::app) fn paint(
     ctx: &egui::Context,
     draw: &mut impl FnMut(&egui::Context),
     events: Vec<egui::Event>,

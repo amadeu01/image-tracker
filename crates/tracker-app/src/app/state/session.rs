@@ -99,6 +99,19 @@ impl AppState {
         self.last_calibration_segment
     }
 
+    /// The probe's frame count is an estimate, and a decoder can yield a
+    /// frame past it: the known length grows to include that frame.
+    pub(in crate::app) fn note_frame_exists(&mut self, index: u64) {
+        if self.metadata.frame_count.is_some_and(|n| n <= index) {
+            self.metadata.frame_count = Some(index + 1);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn metadata_mut(&mut self) -> &mut crate::ffprobe::VideoMetadata {
+        &mut self.metadata
+    }
+
     /// Bottom status bar text (errors surface here).
     pub fn status(&self) -> &str {
         &self.status
@@ -217,15 +230,17 @@ impl AppState {
         // pixel) only when it lands within one plate diameter of it on the
         // proposal's frame; any other click carries no lift type.
         let kept_lift = self.lift_kept_by_correction(position);
+        let kept_answer = self.answer_kept_by_correction(position);
         self.clear_seed_proposal_state();
         self.confirmed_lift = kept_lift;
+        self.app_answer = kept_answer;
         self.set_seed_at_current_frame(position);
         if kept_lift != tracker_core::LiftType::Unknown {
             self.push_event(
                 EventLevel::Info,
                 format!(
                     "seed corrected; keeping proposed lift: {}",
-                    super::proposal::lift_label(kept_lift)
+                    crate::lift_choice::lift_label(kept_lift)
                 ),
             );
         }

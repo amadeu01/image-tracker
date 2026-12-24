@@ -25,6 +25,7 @@
         <span class="version-pill">v0.7 · Rust</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="guide.html">Guide</a>
         <a href="#demo">Interactive UI</a>
         <a href="#features">Capabilities</a>
         <a href="#correctness">Ground Truth</a>
@@ -33,6 +34,7 @@
         <a href="#docs">Docs</a>
       </nav>
       <div class="nav-actions">
+        <a class="btn btn-sm nav-small" href="guide.html">Guide</a>
         <a class="btn btn-sm" href="https://github.com/amadeu01/image-tracker" target="_blank" rel="noopener">GitHub</a>
         <a class="btn btn-sm btn-primary" href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download</a>
       </div>
@@ -72,11 +74,11 @@
             <span class="stat-lbl">in <code>tracker-core</code> — pure Rust pixel &amp; VBT math</span>
           </div>
           <div class="stat-chip">
-            <span class="stat-val">539 tests</span>
-            <span class="stat-lbl">strict TDD · 249 domain tests run in ~0.1s</span>
+            <span class="stat-val">Tested first</span>
+            <span class="stat-lbl">strict TDD · pure domain core</span>
           </div>
           <div class="stat-chip">
-            <span class="stat-val">100% / 3.2 px</span>
+            <span class="stat-val">100% / 3.3 px</span>
             <span class="stat-lbl">graded accuracy vs hand-labelled Bar Point truth (v4)</span>
           </div>
           <div class="stat-chip">
@@ -319,8 +321,8 @@
 
           <article class="feature-card">
             <div class="feature-icon">AI</div>
-            <h3>Auto Lift Detection <span class="badge-next">In Progress</span></h3>
-            <p>Next up (<a href="https://github.com/amadeu01/image-tracker/blob/main/docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md" target="_blank" rel="noopener">design spec</a>): whole-frame circular plate finding proposes a Seed automatically and classifies Squat vs. Deadlift phase order against hand-labelled ground truth.</p>
+            <h3>Auto Lift Detection <span class="badge-next">Planned</span></h3>
+            <p>Not built yet: today you place the Seed yourself. The <a href="https://github.com/amadeu01/image-tracker/blob/main/docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md" target="_blank" rel="noopener">design spec</a> describes whole-frame plate finding that would propose a Seed and tell Squat from Deadlift.</p>
           </article>
         </div>
       </div>
@@ -332,7 +334,7 @@
         <div class="section-header">
           <div class="section-kicker">Workflow</div>
           <h2>From phone clip to VBT breakdown in five steps</h2>
-          <p>Drive interactively in the native <code>egui</code> desktop window, or automate batches headlessly from the CLI.</p>
+          <p>Drive interactively in the native <code>egui</code> desktop window, or automate batches headlessly from the CLI. <a href="guide.html">Read the step-by-step guide</a>.</p>
         </div>
 
         <div class="steps-row">
@@ -392,7 +394,7 @@
             <div class="mc-card good">
               <div class="mc-title" style="color:var(--vbt-green-bright);">ANCHOR-VETO + MOTION GATE</div>
               <div class="mc-big" style="color:var(--vbt-green-bright);">85% / 100%</div>
-              <div style="font-size:12px;color:var(--text-secondary);">on v3 / v4 (3.2 px mean error across the entire set)</div>
+              <div style="font-size:12px;color:var(--text-secondary);">on v3 (11/13 labels) / v4 (10/10); mean error 7.6 px and 3.3 px</div>
             </div>
           </div>
         </div>

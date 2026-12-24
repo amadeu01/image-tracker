@@ -17,7 +17,7 @@ The software's own suggestion for where the bar is, shown on one frame for the u
 A tracking run whose Seed was proposed by the software and never confirmed by a person. Its results are real output, but nobody has checked that the tracked point is the bar.
 
 ### Lift Type
-Which movement a video shows: squat, deadlift or bench press. Inferred from the footage. When the software cannot decide it says "unknown" and asks for a manual Seed instead of guessing.
+Which movement a video shows: squat, deadlift or bench press. Inferred from the footage. When the software cannot decide it says "unknown" and asks the person to choose. Bench press is never inferred. A lift chosen by the person wins over the inferred one.
 
 ### Bar Point
 The one position that stands for "the bar" in every lift: where the sleeve exits the plate face as seen in profile, not the plate-disc centre. Ground-truth labels and tracking accuracy are measured against it.
@@ -35,10 +35,10 @@ An analysis of a video's overall palette that recommends which physical marker c
 The mapping from image pixels to real-world meters, derived from one user-marked segment of known length (e.g., a standard 450mm plate diameter). Required for any metric in meters or m/s.
 
 ### Gap
-A run of frames where the Marker could not be detected (occlusion, blur, out of frame). Short gaps are coasted over and interpolated in the Bar Path but flagged; metrics exclude or flag interpolated samples. A gap longer than the coast limit pauses tracking and asks the user to re-place the Seed.
+A run of frames where the Marker could not be detected (occlusion, blur, out of frame). Short gaps are coasted over and interpolated in the Bar Path but flagged; metrics exclude or flag interpolated samples. A gap longer than the coast limit needs a reseed. By default tracking resumes by itself from the last tracked position; with auto-resume turned off it pauses and asks the user to re-place the Seed.
 
 ### Lost
-A terminal tracking state, distinct from a Gap's pause: the tracker keeps reporting a position (never misses) but its own identity confidence — the anchor score against the never-changing Seed patch — stays low for a sustained run of consecutive frames, meaning it has likely locked onto the wrong thing rather than merely losing sight of the object. Unlike a Gap's `NeedsReseed` pause, which recovers by re-placing the Seed at roughly the same spot, a headless run does not auto-resume out of Lost — doing so would just reseed from the same untrustworthy position. The run ends there with the honest partial Bar Path collected so far; a human can still manually reseed and continue.
+A terminal tracking state, distinct from a Gap's pause: the tracker keeps reporting a position (never misses) but its own identity confidence — the anchor score against the never-changing Seed patch — stays low for a sustained run of consecutive frames, meaning it has likely locked onto the wrong thing rather than merely losing sight of the object. Unlike a Gap's `NeedsReseed` pause, which recovers by re-placing the Seed at roughly the same spot, a headless run does not auto-resume out of Lost — doing so would just reseed from the same untrustworthy position. The run ends there with the honest partial Bar Path collected so far; a human can still manually reseed and continue. Lost detection is off by default: on the project's footage a correct track and a false lock score too alike to tell apart, so a run that has locked onto the wrong thing is not stopped.
 
 ### Preprocessor
 A noise-reduction filter (e.g. Gaussian blur, median) applied to image regions before matching. Must be applied identically to the Seed's reference patch and to every candidate region — reference and candidates must live in the same filtered space for scores to be comparable.

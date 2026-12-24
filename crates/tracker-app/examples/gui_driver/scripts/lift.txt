@@ -1,0 +1,31 @@
+# Choose Bench press, track, see its reps, change to Deadlift: the reps are
+# counted again and the files are marked, then rewritten.
+waitfor Place Seed
+waitpicture
+waitfor Not chosen
+shot 1-not-chosen
+click Bench press
+waitfor Bench press: Not tested on real video yet
+shot 2-bench-chosen
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+click Track
+waitfor Re-track
+waitfor Exports written next
+stat REPS = 3
+waitfor 0:17.0–0:19.8
+shot 3-bench-reps
+click Deadlift
+# Counted again at once: a pull and its lowering are other frames.
+waitgone 0:17.0–0:19.8
+waitfor The lift changed after these files were written.
+waitfor Rewrite CSV/JSON
+shot 4-deadlift-recounted
+click Rewrite CSV/JSON
+waitgone Rewrite CSV/JSON
+waitfor The overlay video still uses the earlier lift
+waitfile clip.run.json
+shot 5-rewritten

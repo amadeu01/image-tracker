@@ -24,6 +24,8 @@ use crate::tracking::{self, TrackingHandle, TrackingRunState};
 pub enum ExportKind {
     Auto,
     RepClips,
+    /// CSV/JSON/reps again, after the Calibration changed.
+    DataRewrite,
 }
 
 /// The one background job `AppState` may be driving at a time (task 20.5).
@@ -222,6 +224,7 @@ impl AppState {
         };
         self.clear_run_outputs();
         self.tracking_run = TrackingRunState::started();
+        self.note_run_start(seed);
         self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
@@ -295,11 +298,10 @@ impl AppState {
                 if let Ok(timebase) =
                     tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
                 {
-                    if let Some(summary) = self.tracking_run.live_summary(
-                        timebase,
-                        self.calibration,
-                        self.confirmed_lift,
-                    ) {
+                    if let Some(summary) =
+                        self.tracking_run
+                            .live_summary(timebase, self.calibration, self.lift())
+                    {
                         self.live_reps = Some(summary.completed_reps);
                         self.live_summary = Some(summary);
                     }
@@ -330,6 +332,7 @@ impl AppState {
                     ),
                 );
                 if let Some(bar_path) = self.bar_path.clone() {
+                    self.name_lift_from_path(bar_path.points());
                     let results = self.build_results(bar_path);
                     match &results.velocity {
                         Ok(v) => {
@@ -366,7 +369,8 @@ impl AppState {
             bar_path,
             self.calibration,
             self.tracking_run.reseed_count,
-            self.confirmed_lift,
+            self.lift(),
+            self.tracking_run.plate_px,
         )
     }
 
@@ -504,8 +508,24 @@ impl AppState {
     /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
     /// the source video. Fire-and-forget from the caller's perspective —
     /// progress/errors surface as events via `poll_export`.
-    fn start_export(&mut self, results: &SessionResults) {
-        let job = export_job::ExportJob {
+    pub(super) fn start_export(&mut self, results: &SessionResults) {
+        let job = self.export_job_for(results);
+        self.exported_files.clear();
+        self.export_errors.clear();
+        self.data_basis = self.file_basis(results.lift);
+        self.overlay_basis = self.data_basis;
+        self.clips_basis = None;
+        self.data_files_unsettled = false;
+        self.push_event(EventLevel::Info, "auto-export started".to_string());
+        self.job = Job::Exporting {
+            handle: export_job::spawn_export(job),
+            kind: ExportKind::Auto,
+        };
+    }
+
+    /// What the exports of `results` are written from.
+    pub(super) fn export_job_for(&self, results: &SessionResults) -> export_job::ExportJob {
+        export_job::ExportJob {
             video_path: self.video_path.clone(),
             width: self.metadata.display_width(),
             height: self.metadata.display_height(),
@@ -516,15 +536,8 @@ impl AppState {
             velocity: results.velocity.as_ref().ok().cloned(),
             metrics: results.metrics.clone(),
             reps: results.reps.clone(),
-        };
-        self.exported_files.clear();
-        self.export_errors.clear();
-        self.exported_calibration = self.calibration;
-        self.push_event(EventLevel::Info, "auto-export started".to_string());
-        self.job = Job::Exporting {
-            handle: export_job::spawn_export(job),
-            kind: ExportKind::Auto,
-        };
+            run_info: self.run_info(results.lift),
+        }
     }
 
     /// Drains any pending messages from the active export job, applying
@@ -547,7 +560,10 @@ impl AppState {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| path.display().to_string());
                     self.push_event(EventLevel::Info, format!("exported: {name}"));
-                    self.exported_files.push(path);
+                    // A rewrite writes files that are listed already.
+                    if !self.exported_files.contains(&path) {
+                        self.exported_files.push(path);
+                    }
                 }
                 ExportMessage::Error(e) => {
                     self.export_errors.push(e.clone());
@@ -563,6 +579,7 @@ impl AppState {
             (any, done) = (true, true);
         }
         if done {
+            self.finish_data_rewrite();
             self.job = Job::Idle;
             if self.export_errors.is_empty() {
                 self.push_event(EventLevel::Info, "exports written".to_string());
@@ -1272,16 +1289,16 @@ mod tests {
         let mut state = state_in_review();
         let results = state.results.clone().unwrap();
         state.start_export(&results);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
 
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
         state.set_calibration_length(0.5);
-        assert!(state.exports_predate_calibration());
+        assert!(state.exports_are_stale());
         // Back to the exported calibration: nothing is out of date.
         state.set_calibration_length(1.0);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
     }
 
     // -- One job at a time -------------------------------------------------

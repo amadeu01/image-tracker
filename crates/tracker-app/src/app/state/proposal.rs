@@ -17,23 +17,15 @@
 //! - Opening another video drops this `AppState`, and with it the job handle,
 //!   which cancels the worker.
 
+use super::lift::AppAnswer;
 use super::{AppState, EventLevel, Job, Mode, Seed};
+use crate::lift_choice::{lift_label, lift_question};
 use crate::prepass_job::{self, PrepassHandle, PrepassMessage};
 use tracker_core::{LiftType, SeedProposal};
 
 /// Banner text when the pre-pass produced nothing usable.
 pub const NO_BAR_FOUND_MESSAGE: &str =
     "Could not find the bar automatically \u{2014} click on the bar end to seed manually";
-
-/// Human label for a lift, as shown next to a proposal.
-pub fn lift_label(lift: LiftType) -> &'static str {
-    match lift {
-        LiftType::Squat => "Squat",
-        LiftType::Deadlift => "Deadlift",
-        LiftType::Bench => "Bench",
-        LiftType::Unknown => "Lift type not recognised",
-    }
-}
 
 impl AppState {
     /// The pending proposal, if the pre-pass found a bar and the user has not
@@ -71,13 +63,13 @@ impl AppState {
         }
     }
 
-    /// "Proposed bar . Squat . confidence 87%" for the pending proposal; an
-    /// unrecognised lift reads "Lift type not recognised".
+    /// "Proposed bar . Squat . confidence 87%" for the pending proposal, with
+    /// the person's lift if they chose one; an unknown lift reads "Not chosen".
     pub fn proposal_headline(&self) -> Option<String> {
         let p = self.proposal.as_ref()?;
         Some(format!(
             "Proposed bar \u{b7} {} \u{b7} confidence {:.0}%",
-            lift_label(p.lift.lift),
+            lift_label(self.shown_lift()),
             p.confidence * 100.0
         ))
     }
@@ -90,10 +82,22 @@ impl AppState {
         }
         if let Some(headline) = self.proposal_headline() {
             let p = self.proposal.as_ref()?;
+            if self.chosen_lift.is_some() {
+                return Some(format!("{headline} \u{2014} chosen by you."));
+            }
             let ask = if p.lift.lift == LiftType::Unknown {
-                " Confirm only if this is the bar."
+                let question = lift_question(p.lift.hint);
+                let stop = if question.ends_with('.') { "" } else { "." };
+                // The reason for "squat or bench press" asks by itself.
+                let asked = p.lift.reason.starts_with(question);
+                let question = if asked {
+                    String::new()
+                } else {
+                    format!(" {question}{stop}")
+                };
+                format!("{question} Confirm only if this is the bar.")
             } else {
-                ""
+                String::new()
             };
             return Some(format!("{headline} \u{2014} {}.{ask}", p.lift.reason));
         }
@@ -140,7 +144,7 @@ impl AppState {
 
     /// Makes `handle` the running job. Split from `start_prepass` so tests can
     /// drive the job with a hand-built channel instead of ffmpeg.
-    fn attach_prepass(&mut self, handle: PrepassHandle) {
+    pub(super) fn attach_prepass(&mut self, handle: PrepassHandle) {
         self.prepass_notice = None;
         self.job = Job::FindingBar {
             handle,
@@ -234,6 +238,7 @@ impl AppState {
     /// Seed so the caller can request the tracker suggestion for its frame.
     pub fn confirm_proposal(&mut self) -> Option<Seed> {
         let p = self.proposal.take()?;
+        self.app_answer = Some(AppAnswer::of(&p));
         let seed = Seed {
             position: p.position,
             frame_index: p.frame_index,
@@ -253,7 +258,7 @@ impl AppState {
             format!(
                 "bar confirmed @ frame {} ({})",
                 p.frame_index,
-                lift_label(p.lift.lift)
+                lift_label(self.lift())
             ),
         );
         Some(seed)
@@ -266,27 +271,34 @@ impl AppState {
             return;
         }
         self.confirmed_lift = LiftType::Unknown;
+        self.app_answer = None;
         self.mode = Mode::PlacingSeed;
         tracing::info!("bar proposal rejected");
         self.push_event(EventLevel::Info, "bar proposal rejected".to_string());
     }
 
-    /// The lift to keep when a manual seed click at `position` replaces the
-    /// pending proposal: the proposal's lift if the click corrects it (same
-    /// frame, within one proposed plate diameter), else `Unknown`.
-    pub(super) fn lift_kept_by_correction(&self, position: tracker_core::Point) -> LiftType {
-        let Some(p) = &self.proposal else {
-            return LiftType::Unknown;
-        };
+    /// The pending proposal, if a seed click at `position` only corrects it:
+    /// on the same frame, within one proposed plate diameter.
+    fn corrected_by(&self, position: tracker_core::Point) -> Option<&SeedProposal> {
+        let p = self.proposal.as_ref()?;
         let (dx, dy) = (position.x - p.position.x, position.y - p.position.y);
-        if p.lift.lift != LiftType::Unknown
-            && self.current_frame == p.frame_index
-            && dx.hypot(dy) <= p.plate_diameter_px
-        {
-            p.lift.lift
-        } else {
-            LiftType::Unknown
-        }
+        (self.current_frame == p.frame_index && dx.hypot(dy) <= p.plate_diameter_px).then_some(p)
+    }
+
+    /// The lift to keep when a manual seed click at `position` replaces the
+    /// pending proposal: the proposal's lift if the click corrects it, else
+    /// `Unknown`.
+    pub(super) fn lift_kept_by_correction(&self, position: tracker_core::Point) -> LiftType {
+        self.corrected_by(position)
+            .map_or(LiftType::Unknown, |p| p.lift.lift)
+    }
+
+    /// The app's answer to keep with it.
+    pub(super) fn answer_kept_by_correction(
+        &self,
+        position: tracker_core::Point,
+    ) -> Option<AppAnswer> {
+        self.corrected_by(position).map(AppAnswer::of)
     }
 
     /// Drops everything automatic: cancels a running pre-pass, forgets any
@@ -298,6 +310,7 @@ impl AppState {
         self.proposal = None;
         self.prepass_notice = None;
         self.confirmed_lift = LiftType::Unknown;
+        self.app_answer = None;
     }
 }
 
@@ -498,7 +511,7 @@ mod tests {
         let mut state = state_with_proposal(LiftType::Unknown);
         assert!(state.seed.is_none());
         let headline = state.proposal_headline().unwrap();
-        assert!(headline.contains("Lift type not recognised"), "{headline}");
+        assert!(headline.contains("Not chosen"), "{headline}");
         assert!(headline.contains("confidence 87%"), "{headline}");
         state.confirm_proposal().unwrap();
         assert_eq!(state.confirmed_lift(), LiftType::Unknown);
