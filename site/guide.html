@@ -83,6 +83,7 @@
 <li><strong>Optional: add a marker.</strong> A bright dot or a ring of tape on the bar end can be followed by colour. The <a href="#cli-advise">advise</a> command suggests a colour that your gym does not already have.</li>
 </ul>
 <h2 id="first-video">Your first video in the app <a class="anchor" href="#first-video" aria-label="Link to section: Your first video in the app">#</a></h2>
+<p>The videos below are the app&rsquo;s own screenshots, played at normal speed. Faces and the gym background are pixelated for privacy; the app still read the untouched pictures. The mouse pointer is drawn in.</p>
 <p>Start the app with no file, or give it a video:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app
 tracker-app path/to/squat.mp4</code></pre></div>
@@ -91,25 +92,31 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p><strong>The screen:</strong> an empty window that says &ldquo;Open a video to begin&rdquo;. The side panel lists the steps.</p>
 <p>Press <strong>Open video&hellip;</strong> (or <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>&#8984;</kbd><kbd>O</kbd> on a Mac). You can also drop a file on the window.</p>
 <p><strong>Now you see:</strong> the first frame. The side panel shows a Guide, a Status card, Tracking settings and Events.</p>
-<p>Find a frame where the bar is clear and the plate is fully in view. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. Pick a frame just before your first rep, after you have walked out of the rack.</p>
+<p>Find a frame where the bar is clear and the plate is fully in view. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>. Pick a frame just before your first rep, after you have walked out of the rack.</p>
 <h3 id="seed">2. Place the Seed <a class="anchor" href="#seed" aria-label="Link to section: 2. Place the Seed">#</a></h3>
 <p>The <strong>Seed</strong> is your click that says &ldquo;follow this&rdquo;.</p>
 <p>Press <strong>Place Seed</strong> or the <kbd>S</kbd> key. Click where the bar sleeve comes out of the plate.</p>
 <p><strong>The screen:</strong> a magnifier follows your mouse so you can aim. A box shows the small patch of picture the app will look for. Scroll to make the box bigger or smaller.</p>
 <p><strong>After the click:</strong> the Status card shows the position and which tracker the app suggests.</p>
-<!-- VIDEO SLOT: seed -->
+<!-- VIDEO: seed -->
 <figure class="video-slot" id="video-seed">
-  <div class="video-poster"><span>Video to come: opening a clip and placing the Seed</span></div>
-  <figcaption>Find a clear frame, press Place Seed, aim with the magnifier and click the bar.</figcaption>
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-seed.jpg" aria-label="Opening a clip and placing the Seed">
+    <source src="assets/video/guide-seed.mp4" type="video/mp4">
+    <a href="assets/video/guide-seed.mp4">Download the video</a>
+  </video>
+  <figcaption>9 seconds. Frame 300 is typed into the frame box. Then Place Seed: the magnifier shows the plate hub, one click places the Seed, and the side panel shows its position and the suggested tracker.</figcaption>
 </figure>
 <h3 id="calibrate">3. Calibrate (recommended) <a class="anchor" href="#calibrate" aria-label="Link to section: 3. Calibrate (recommended)">#</a></h3>
 <p><strong>Calibration</strong> tells the app how big a pixel is in real life. Without it, speeds are in pixels per second and are hard to compare.</p>
 <p>Press <strong>Calibrate</strong> or the <kbd>C</kbd> key. Click the top edge of a plate, then the bottom edge. Use the plate on your bar, so it is the same distance from the camera. Check the <strong>length (m)</strong> box in the toolbar. It starts at 0.450. Change it if your plate is a different size.</p>
-<p><strong>After the second click:</strong> the Status card shows a scale in px/m.</p>
-<!-- VIDEO SLOT: calibrate -->
+<p><strong>After the second click:</strong> the Status card shows a scale in px/m. The app stays in Calibrate mode and the banner goes back to &ldquo;0 of 2 points placed&rdquo;. Two more clicks replace the scale. Press <strong>Track</strong> to move on.</p>
+<!-- VIDEO: calibrate -->
 <figure class="video-slot" id="video-calibrate">
-  <div class="video-poster"><span>Video to come: calibrating on a plate</span></div>
-  <figcaption>Click two opposite edges of the plate and check the length.</figcaption>
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-calibrate.jpg" aria-label="Calibrating on a plate">
+    <source src="assets/video/guide-calibrate.mp4" type="video/mp4">
+    <a href="assets/video/guide-calibrate.mp4">Download the video</a>
+  </video>
+  <figcaption>10 seconds. Calibrate, then one click on the top edge of the plate and one on the bottom edge. With 0.450 in the length box, the Status card shows 297.8 px/m.</figcaption>
 </figure>
 <h3 id="track">4. Track <a class="anchor" href="#track" aria-label="Link to section: 4. Track">#</a></h3>
 <p>Press <strong>Track</strong>. The app follows the bar from your frame to the end of the video.</p>
@@ -120,11 +127,14 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <li>A velocity loss bar, the finished reps, and a line with frames processed and gaps.</li>
 <li>The current speed in the top right corner of the video.</li>
 </ul>
-<p>The toolbar now has <strong>Pause</strong>, <strong>Finish</strong> and <strong>Discard</strong>. Live numbers are updated now and then, so they can lag behind the picture. Trust the final results.</p>
-<!-- VIDEO SLOT: track -->
+<p>The toolbar now has <strong>Pause</strong>, <strong>Finish</strong> and <strong>Discard</strong>. While it tracks, the video picture can fall behind: you may see &ldquo;decoding&hellip;&rdquo; and the marker away from the bar until it catches up. Trust the final results.</p>
+<!-- VIDEO: track -->
 <figure class="video-slot" id="video-track">
-  <div class="video-poster"><span>Video to come: tracking a set</span></div>
-  <figcaption>Press Track and watch the Live panel count the reps.</figcaption>
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-track.jpg" aria-label="Tracking a set">
+    <source src="assets/video/guide-track.mp4" type="video/mp4">
+    <a href="assets/video/guide-track.mp4">Download the video</a>
+  </video>
+  <figcaption>7 seconds, the first four reps. Press Track and the Live panel counts the reps and lists their speeds. The picture sometimes trails the marker while it decodes.</figcaption>
 </figure>
 <h3 id="results-screen">5. Look at the results <a class="anchor" href="#results-screen" aria-label="Link to section: 5. Look at the results">#</a></h3>
 <p><strong>The screen</strong> switches to <strong>Results</strong>. From top to bottom in the side panel: three big numbers, the rep table, a chart, a Quality block and the list of saved files. Under the video, each rep is a block on the timeline.</p>
@@ -136,10 +146,13 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </ul>
 <p>The files are saved by themselves, next to your video. For <code>squat.mp4</code> you get <code>squat.csv</code>, <code>squat.json</code>, <code>squat.reps.csv</code>, <code>squat.reps.json</code> and <code>squat.overlay.mp4</code> (your video with the path drawn on it). Wait until the banner stops saying it is exporting before you close the app.</p>
 <p>To get one short video per rep, press <strong>Export all rep clips</strong>. Tick <strong>Burn bar-path overlay into clips</strong> first if you want the path drawn on them.</p>
-<!-- VIDEO SLOT: results -->
+<!-- VIDEO: results -->
 <figure class="video-slot" id="video-results">
-  <div class="video-poster"><span>Video to come: reading the results</span></div>
-  <figcaption>Jump between reps, loop one, and turn Full Path on and off.</figcaption>
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-results.jpg" aria-label="Looking at the results">
+    <source src="assets/video/guide-results.mp4" type="video/mp4">
+    <a href="assets/video/guide-results.mp4">Download the video</a>
+  </video>
+  <figcaption>11 seconds. A calibrated run of 8 reps, on a copy of the clip cut at 42 seconds. A click on rep 2, Space to loop it, Space again to stop, then Full Path to show every rep.</figcaption>
 </figure>
 <h2 id="results">Reading the results <a class="anchor" href="#results" aria-label="Link to section: Reading the results">#</a></h2>
 <p>The app draws the <strong>Bar Path</strong>: where the bar was in every frame. All the numbers come from that path. A <strong>Rep</strong> is one trip down and back up.</p>
@@ -187,14 +200,14 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </div>
 <p>The numbers give it away. The first seven reps are about 0.86 to 0.92 m deep. &ldquo;Rep 8&rdquo; is 0.23 m deep, much faster than the rest, and 25 seconds after rep 7. These are the figures from that run:</p>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Rep</th><th scope="col">Depth (m)</th><th scope="col">Mean V (m/s)</th><th scope="col">Loss vs rep 1</th></tr></thead><tbody>
-<tr><td>1</td><td>0.86</td><td>0.61</td><td>&mdash;</td></tr>
-<tr><td>2</td><td>0.87</td><td>0.67</td><td>+10.8%</td></tr>
-<tr><td>3</td><td>0.92</td><td>0.65</td><td>+6.6%</td></tr>
-<tr><td>4</td><td>0.87</td><td>0.62</td><td>+1.9%</td></tr>
-<tr><td>5</td><td>0.90</td><td>0.64</td><td>+4.3%</td></tr>
-<tr><td>6</td><td>0.88</td><td>0.58</td><td>&minus;4.8%</td></tr>
-<tr><td>7</td><td>0.88</td><td>0.57</td><td>&minus;6.9%</td></tr>
-<tr><td>8 (camera)</td><td>0.23</td><td>0.99</td><td>+62.0%</td></tr>
+<tr><td>1</td><td>0.86</td><td>0.62</td><td>&mdash;</td></tr>
+<tr><td>2</td><td>0.86</td><td>0.67</td><td>+7.6%</td></tr>
+<tr><td>3</td><td>0.92</td><td>0.66</td><td>+6.0%</td></tr>
+<tr><td>4</td><td>0.87</td><td>0.61</td><td>&minus;1.3%</td></tr>
+<tr><td>5</td><td>0.90</td><td>0.64</td><td>+2.5%</td></tr>
+<tr><td>6</td><td>0.88</td><td>0.58</td><td>&minus;6.8%</td></tr>
+<tr><td>7</td><td>0.88</td><td>0.57</td><td>&minus;8.5%</td></tr>
+<tr><td>8 (camera)</td><td>0.23</td><td>0.99</td><td>+58.6%</td></tr>
 </tbody></table></div>
 <p>Set time is wrong too, because it runs to the end of &ldquo;rep 8&rdquo;. <a href="#t-extra">How to remove a false rep</a>.</p>
 <h2 id="lost">When the bar is lost <a class="anchor" href="#lost" aria-label="Link to section: When the bar is lost">#</a></h2>
@@ -217,10 +230,13 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <li>Press <strong>Resume</strong>. It is grey until your click is on the frame where tracking stopped.</li>
 </ol>
 <p>If the bar is not visible on that frame, press <strong>Continue</strong> to carry on from the last known place, or press <strong>Finish</strong>.</p>
-<!-- VIDEO SLOT: reseed -->
+<!-- VIDEO: reseed -->
 <figure class="video-slot" id="video-reseed">
-  <div class="video-poster"><span>Video to come: placing the Seed again</span></div>
-  <figcaption>With automatic resume off, tracking pauses; click the bar and press Resume.</figcaption>
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-reseed.jpg" aria-label="Placing the Seed again">
+    <source src="assets/video/guide-reseed.mp4" type="video/mp4">
+    <a href="assets/video/guide-reseed.mp4">Download the video</a>
+  </video>
+  <figcaption>12 seconds. We painted a grey box over the plate for a moment to force a loss. With auto-resume unticked, tracking stops. Click where the bar is, press Resume, and the run goes on.</figcaption>
 </figure>
 <h3 id="retrack">Re-track and New session <a class="anchor" href="#retrack" aria-label="Link to section: Re-track and New session">#</a></h3>
 <p><strong>Re-track</strong> runs again from your first Seed with the same Calibration. Use it after you change a setting or calibrate late. It replaces the saved files.</p>
@@ -248,7 +264,7 @@ cd try</code></pre></div>
 <tr><td><code>--tracker</code></td><td>auto</td><td>auto picks color or template from the Seed patch. circle is only used when you ask for it, and tested badly.</td></tr>
 <tr><td><code>--filter</code></td><td>none</td><td>Noise filter. Repeat it to chain filters in the order given.</td></tr>
 <tr><td><code>--patch-radius</code></td><td>12</td><td>Half width of the square copied at the Seed, in pixels.</td></tr>
-<tr><td><code>--search-radius</code></td><td>30</td><td>How far around the predicted position to look, in pixels.</td></tr>
+<tr><td><code>--search-radius</code></td><td>30 Template, 25 Color</td><td>How far around the predicted position to look, in pixels. Circle ignores it.</td></tr>
 <tr><td><code>--min-score</code></td><td>0.4</td><td>Lowest match score that counts as found.</td></tr>
 <tr><td><code>--update-threshold</code></td><td>0.7</td><td>Above this score the adaptive template is refreshed.</td></tr>
 <tr><td><code>--anchor-floor</code></td><td>0.3</td><td>Lowest score against the original Seed patch. Stops slow drift.</td></tr>
@@ -258,20 +274,20 @@ cd try</code></pre></div>
 </tbody></table></div>
 <p><code>track</code> has no window to ask you, so it always resumes by itself from the last tracked position and counts the reseeds.</p>
 <h4>Example with Calibration (m/s)</h4>
-<p>The two points are the top and bottom edge of a 450 mm plate on frame 300.</p>
+<p>The two points are the top and bottom edge of a 450 mm plate on frame 299.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track "WhatsApp Video 2026-07-08 at 22.56.32.mp4" \
-  --seed-frame 300 --seed 243,120 \
+  --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 \
   --out out/v4</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.56.32.mp4: 3441 points (3438 tracked, 3 interpolated), 10 gap(s), 7 reseed event(s) needed -&gt; out/v4/WhatsApp Video 2026-07-08 at 22.56.32.csv / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.json / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.overlay.mp4
-rep 0: depth=0.856m peak=0.926m/s mean=0.609m/s (0 interpolated sample(s) excluded)
-rep 1: depth=0.866m peak=1.006m/s mean=0.674m/s (0 interpolated sample(s) excluded)
-rep 2: depth=0.920m peak=1.006m/s mean=0.649m/s (0 interpolated sample(s) excluded)
-rep 3: depth=0.870m peak=1.006m/s mean=0.621m/s (0 interpolated sample(s) excluded)
-rep 4: depth=0.897m peak=1.006m/s mean=0.635m/s (0 interpolated sample(s) excluded)
+<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.56.32.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/v4/WhatsApp Video 2026-07-08 at 22.56.32.csv / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.json / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.overlay.mp4
+rep 0: depth=0.860m peak=0.966m/s mean=0.622m/s (0 interpolated sample(s) excluded)
+rep 1: depth=0.860m peak=1.006m/s mean=0.669m/s (0 interpolated sample(s) excluded)
+rep 2: depth=0.924m peak=1.006m/s mean=0.659m/s (0 interpolated sample(s) excluded)
+rep 3: depth=0.870m peak=1.006m/s mean=0.613m/s (0 interpolated sample(s) excluded)
+rep 4: depth=0.897m peak=1.006m/s mean=0.637m/s (0 interpolated sample(s) excluded)
 rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
-rep 6: depth=0.883m peak=0.805m/s mean=0.567m/s (0 interpolated sample(s) excluded)
-rep 7: depth=0.225m peak=1.449m/s mean=0.986m/s (0 interpolated sample(s) excluded)
+rep 6: depth=0.883m peak=0.805m/s mean=0.569m/s (0 interpolated sample(s) excluded)
+rep 7: depth=0.228m peak=1.449m/s mean=0.986m/s (0 interpolated sample(s) excluded)
 reps -&gt; out/v4/WhatsApp Video 2026-07-08 at 22.56.32.reps.csv / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.reps.json</code></pre></div>
 <p>Reps are numbered from 0 here and from 1 in the app. <code>rep 7</code> is not a lift: see <a href="#check">check the results</a>.</p>
 <h4>Example without Calibration (pixels)</h4>
@@ -310,11 +326,11 @@ reps -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.csv / out/v3/WhatsA
 <p>Columns of the rep file: <code>rep_index</code> (from 0), <code>start_t</code>, <code>bottom_t</code>, <code>end_t</code> (seconds), <code>depth</code>, <code>peak</code>, <code>mean</code>, <code>unit</code>. <code>depth</code> is in metres when <code>unit</code> is m/s, otherwise in pixels.</p>
 <p>The first lines of the files from the calibrated example:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>frame_index,t_seconds,x_px,y_px,x_m,y_m,gap_flag,vx,vy,speed,velocity_unit,velocity_interpolated,confidence
-300,5.005000,243.000000,120.000000,0.816045,0.402985,false,0.000000,-0.201291,0.201291,m/s,false,
-301,5.021683,243.000000,119.000000,0.816045,0.399627,false,-0.040258,-0.140904,0.146542,m/s,false,0.9089</code></pre></div>
+299,4.988317,243.000000,120.000000,0.816045,0.402985,false,0.000000,-0.067097,0.067097,m/s,false,
+300,5.005000,243.000000,120.000000,0.816045,0.402985,false,-0.040258,-0.100646,0.108399,m/s,false,0.9233</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>rep_index,start_t,bottom_t,end_t,depth,peak,mean,unit
-0,9.843167,11.311300,12.662650,0.856343,0.925940,0.608906,m/s
-1,12.679333,14.097417,15.398717,0.866418,1.006456,0.674456,m/s</code></pre></div>
+0,9.843167,11.311300,12.645967,0.859701,0.966198,0.621710,m/s
+1,12.679333,14.097417,15.398717,0.859701,1.006456,0.669228,m/s</code></pre></div>
 <h3 id="cli-compare">compare <a class="anchor" href="#cli-compare" aria-label="Link to section: compare">#</a></h3>
 <p>Runs seven filter and tracker combinations from the same Seed and recommends one.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app compare &lt;video&gt; --seed-frame N --seed X,Y
@@ -327,22 +343,22 @@ reps -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.csv / out/v3/WhatsA
 strategy             tracked%  misses  gaps  reseeds   mean score jitter(px)
 none/template          100.0%       0     0        0 0.940 (correlation)       0.43
 [GATED] none/color     100.0%       0     0        0 0.663 (fill-fraction)       2.16
-  gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
-  note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
+  gated: the marker's colour does not stand out from the background
+  note: Template is the better choice for this seed; Color was still tested for comparison
 gaussian:1.5/template     100.0%       0     0        0 0.993 (correlation)       0.36 *
 [GATED] gaussian:1.5/color     100.0%       0     0        0 0.750 (fill-fraction)       2.03
-  gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
-  note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
+  gated: the marker's colour does not stand out from the background
+  note: Template is the better choice for this seed; Color was still tested for comparison
 median:3/template      100.0%       0     0        0 0.956 (correlation)       0.42
 [GATED] median:3/color     100.0%       0     0        0 0.687 (fill-fraction)       1.69
-  gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
-  note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
+  gated: the marker's colour does not stand out from the background
+  note: Template is the better choice for this seed; Color was still tested for comparison
 [GATED] none/circle     100.0%       0     0        0 0.002 (edge-support)       3.61
-  gated: Circle is a documented negative result (PLAN 17.5): 17%/0% accuracy vs Template's 85%/100% on the graded test videos. Kept for its research value, not recommended as a default.
-recommendation: gaussian:1.5/template (highest tracked%, tie-break: lowest jitter, gated strategies excluded)
+  gated: not reliable enough to recommend yet
+recommendation: gaussian:1.5/template (highest tracked%, tie-break: lowest jitter; gated strategies and those that tracked under half the frames excluded)
 wrote out/compare.json</code></pre></div>
-<p>The winner has the highest tracked percentage, then the lowest jitter. Gated rows are never recommended. Scores from different trackers use different scales, so do not compare them across trackers. All of these numbers are the tracker&rsquo;s own opinion: use <code>grade</code> or the overlay to see whether it is on the bar.</p>
-<p><code>--out</code> writes one JSON object per strategy. With <code>--export-overlays</code> you also get one video per strategy, named like <code>&lt;name&gt;.gaussian1.5-template.overlay.mp4</code>, in <code>--out-dir</code> or next to the source video.</p>
+<p>The winner has the highest tracked percentage, then the lowest jitter. Gated rows are never recommended. Neither is a strategy that fails or tracks less than half of the frames. If none processed a frame, <code>compare</code> exits with 1, recommends nothing and leaves an earlier <code>--out</code> file as it was. Scores from different trackers use different scales, so do not compare them across trackers. All of these numbers are the tracker&rsquo;s own opinion: use <code>grade</code> or the overlay to see whether it is on the bar.</p>
+<p><code>--out</code> writes one JSON object per strategy; its <code>tracker</code> field is the tracker&rsquo;s name. With <code>--export-overlays</code> you also get one video per strategy, named like <code>&lt;name&gt;.gaussian1.5-template.overlay.mp4</code>, in <code>--out-dir</code> or next to the source video.</p>
 <h3 id="cli-grade">grade <a class="anchor" href="#cli-grade" aria-label="Link to section: grade">#</a></h3>
 <p>Scores a point CSV against positions labelled by hand. This is the only check that does not trust the tracker.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade &lt;points.csv&gt; &lt;truth.csv&gt; [--plate-px N] [--tolerance-dia F]</code></pre></div>
@@ -351,15 +367,15 @@ wrote out/compare.json</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>accuracy vs ground truth (../groundtruth/v4.csv)
   scored frames        10
   unmatched labels     0
-  mean error           3.5 px  (0.026 plate-dia)
-  p95 error            8.5 px  (0.063 plate-dia)
-  max error            8.5 px  (0.063 plate-dia)
+  mean error           3.3 px  (0.025 plate-dia)
+  p95 error            8.6 px  (0.064 plate-dia)
+  max error            8.6 px  (0.064 plate-dia)
   within 0.10 plate-dia  100%
   FALSE CONFIDENCE     0  (bar absent, confident position reported)
   suspect while absent 0  (bar absent, low-confidence position)
   coasted while absent 0
   correctly absent     0</code></pre></div>
-<p>Only the labelled frames are scored: 10 here, not all 3441. The same grade for the uncalibrated v3 run gives 85% within 0.1, with a mean error of 19.8 px and a worst error of 154.7 px. So a run can be good on average and clearly wrong in places.</p>
+<p>Only the labelled frames are scored: 10 here, not all 3453. On the other portrait clip (the uncalibrated v3 run), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
 <p>To grade your own clip, make a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
 <p>Samples 10 frames and lists the marker colours that appear least in the scene.</p>
@@ -409,9 +425,17 @@ wrote out/compare.json</code></pre></div>
 </dl>
 <p>We checked this on the example clip. Cutting it at 38 seconds gives 7 reps, no gaps and no reseeds:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>ffmpeg -i "WhatsApp Video 2026-07-08 at 22.56.32.mp4" -t 38 -an -c:v libx264 -crf 18 v4-trimmed.mp4
-tracker-app track v4-trimmed.mp4 --seed-frame 300 --seed 243,120 \
+tracker-app track v4-trimmed.mp4 --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 --out out/v4-trimmed</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>v4-trimmed.mp4: 1978 points (1978 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/v4-trimmed/v4-trimmed.csv / out/v4-trimmed/v4-trimmed.json / out/v4-trimmed/v4-trimmed.overlay.mp4</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>v4-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/v4-trimmed/v4-trimmed.csv / out/v4-trimmed/v4-trimmed.json / out/v4-trimmed/v4-trimmed.overlay.mp4
+rep 0: depth=0.860m peak=0.926m/s mean=0.614m/s (0 interpolated sample(s) excluded)
+rep 1: depth=0.866m peak=1.006m/s mean=0.666m/s (0 interpolated sample(s) excluded)
+rep 2: depth=0.924m peak=1.006m/s mean=0.644m/s (0 interpolated sample(s) excluded)
+rep 3: depth=0.880m peak=1.006m/s mean=0.628m/s (0 interpolated sample(s) excluded)
+rep 4: depth=0.903m peak=1.006m/s mean=0.640m/s (0 interpolated sample(s) excluded)
+rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
+rep 6: depth=0.887m peak=0.805m/s mean=0.571m/s (0 interpolated sample(s) excluded)
+reps -&gt; out/v4-trimmed/v4-trimmed.reps.csv / out/v4-trimmed/v4-trimmed.reps.json</code></pre></div>
 <h3 id="t-missing">A failed or grinding rep is missing <a class="anchor" href="#t-missing" aria-label="Link to section: A failed or grinding rep is missing">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>You tried one more, and it is not in the table.</dd>

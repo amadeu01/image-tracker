@@ -1351,20 +1351,7 @@ kbd {
   overflow: hidden;
 }
 
-.video-poster {
-  aspect-ratio: 16 / 9;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  text-align: center;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 13px;
-}
-
-.video-slot video,
-.video-slot img {
+.video-slot video {
   display: block;
   width: 100%;
   height: auto;
