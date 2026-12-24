@@ -1,7 +1,8 @@
 # Mutation testing and stricter Clippy
 
 Date: 2026-12-24. Asked for by the owner ("use mutant test and rust clippy"), who
-is asleep: "use other agents to judge your calls". Decisions are the agent's calls.
+is asleep: "use other agents to judge your calls". Decisions are the agent's calls,
+corrected after another agent judged them.
 
 ## Intent
 
@@ -25,31 +26,42 @@ next agent must be able to check it.
 ## Decisions
 
 1. **Clippy rules in `Cargo.toml`** (`[workspace.lints]`), so that an editor, a
-   terminal and CI agree. Denied now: `unwrap_used`, `panic`, `todo`, `dbg_macro`,
-   with tests allowed through `clippy.toml`. Also the small readability rules that
+   terminal and CI agree. Denied now: `unwrap_used`, `expect_used`, `panic`, `todo`,
+   `unimplemented`, `unreachable`, `dbg_macro`, with tests allowed through
+   `clippy.toml`. Also the small readability rules that
    need under 15 fixes each: `redundant_closure_for_method_calls`,
    `manual_let_else`, `match_same_arms`, `wildcard_imports`,
    `semicolon_if_nothing_returned`, `needless_pass_by_value`.
-2. **Long and complex functions**: `too_many_lines` and `cognitive_complexity` are
-   denied, and the functions that break them today get an `#[expect]` with a
+2. **Long functions**: `too_many_lines` is denied, and the functions that break them today get an `#[expect]` with a
    reason. New ones cannot be added, and the compiler says when an exception is no
    longer needed. Splitting the old ones is later work, a few at a time.
 3. **Mutation testing on pull requests**: only on changed lines. A missed mutant in
    `tracker-core` fails the check. In `tracker-app` it is only reported, because
-   those tests depend on ffmpeg and on time. (The option shown to the owner.)
+   those tests depend on ffmpeg and on time. (The recommended option shown to the
+   owner, who explained the purpose but did not name an option.) When a pull request
+   changes tests of the core, the whole matching source file is mutated, because a
+   weakened test shows up only there. There is a time limit, and a timeout fails.
 4. **The whole of `tracker-core`** runs once a week and on demand, and only reports.
-5. A mutant that changes nothing real is skipped in `.cargo/mutants.toml` or with
-   an attribute, always with a reason.
+5. A mutant that changes nothing real is skipped only in `.cargo/mutants.toml`, with
+   a reason. The attribute would need a dependency, which the core may not have.
 6. The tool version is pinned.
 7. **Going around a rule is visible.** `#[allow]` is denied; an exception has to be
    an `#[expect(..., reason = "...")]`, which fails once it is not needed. A check
    lists at the top of the pull request's CI summary: new exceptions, new skipped
-   mutants, changed rule files, and tests that were removed or ignored. It only
-   lists them. It cannot tell a good reason from a bad one; the owner can.
+   mutants, `#![allow]` lines, changed rule files, and tests that were removed or
+   ignored. The list is made by the script as it is on `main`, not by the copy in the
+   pull request. Owner's decision: a pull request with anything on that list waits
+   for the owner. Agents may open it, not merge it.
 8. **One command for agents**, `scripts/check.sh`, runs everything that CI blocks
    on, the changed-lines mutation test included. `CLAUDE.md` says to run it before
    calling work done, to fix a missed mutant with a test of the behaviour and not
-   with a skip, and never to weaken a rule or delete a test to get a pass.
+   with a skip, and never to weaken a rule or delete a test to get a pass. The
+   `CLAUDE.md` lines are a separate pull request that waits for the owner.
+9. **The accuracy check runs on pull requests too**, not only after a merge. It
+   takes about 70 s and is the only check that sees worse tracking on real video.
+10. **`tracker-core` may not gain a dependency.** CI fails if it does.
+11. `main` is protected (done, agreed by the owner): pull requests with passing
+    checks only.
 
 ## Approaches
 
