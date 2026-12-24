@@ -25,7 +25,7 @@ use crate::seek_source::SeekingFrameDecoder;
 use crate::tracking;
 
 mod seed;
-pub use seed::{resolve_seed, write_run_sidecar, AutoSeedInfo, ResolvedSeed};
+pub use seed::{lift_line, resolve_seed, write_run_sidecar, AutoSeedInfo, ResolvedSeed};
 
 /// Parsed `track` subcommand arguments.
 #[derive(Debug)]
@@ -55,6 +55,37 @@ pub struct TrackArgs {
     /// computed in m/s/meters instead of px/s/px.
     pub cal_points: Option<(Point, Point)>,
     pub cal_length_m: Option<f64>,
+    /// `--lift squat|bench|deadlift`: the lift the person says it is. Wins
+    /// over the automatic answer.
+    pub lift: Option<LiftType>,
+}
+
+/// What `track --help` prints.
+pub const TRACK_HELP: &str = "\
+Follow the bar in a video and count the reps.
+
+usage: tracker-app track <video> [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir>
+
+  --out <dir>        where the results are written
+  --seed-frame N     frame on which you mark the bar, together with --seed
+  --seed X,Y         where the bar is on that frame, in pixels
+                     (leave both out to let the app look for the bar)
+  --lift squat|bench|deadlift
+                     say which lift it is: Squat, Bench press or Deadlift.
+                     Reps are counted for that lift, and your choice wins over
+                     the app's own answer. Bench press is not tested on real
+                     video yet.
+  --cal x1,y1,x2,y2  two points a known distance apart, with --cal-length-m,
+  --cal-length-m M   to get meters instead of pixels
+
+more: --tracker auto|template|color|circle, --filter gaussian:S|median:K,
+--patch-radius, --search-radius, --min-score, --update-threshold,
+--anchor-floor, --coast-limit, --reacquire-min-score
+";
+
+/// Whether the person asked for help rather than a run.
+pub fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
 }
 
 /// Everything that can go wrong parsing CLI args, probing, tracking, or
@@ -103,6 +134,7 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
     let mut tracker_selection = tracking::TrackerSelection::default();
     let mut cal_points: Option<(Point, Point)> = None;
     let mut cal_length_m: Option<f64> = None;
+    let mut lift: Option<LiftType> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -120,6 +152,13 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
                 let x: f64 = x.trim().parse().map_err(|_| format!("bad --seed x: {v}"))?;
                 let y: f64 = y.trim().parse().map_err(|_| format!("bad --seed y: {v}"))?;
                 seed = Some(Point::new(x, y));
+                i += 2;
+            }
+            "--lift" => {
+                let v = args
+                    .get(i + 1)
+                    .ok_or("--lift needs a value: squat, bench or deadlift")?;
+                lift = Some(crate::lift_choice::parse_lift(v)?);
                 i += 2;
             }
             "--out" => {
@@ -224,6 +263,7 @@ pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
         tracker_selection,
         cal_points,
         cal_length_m,
+        lift,
     })
 }
 
@@ -277,11 +317,6 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         })?;
         if let Some(auto) = &seed.auto {
             println!(
-                "lift: {} ({})",
-                crate::run_info::lift_name(seed.lift),
-                auto.lift_reason
-            );
-            println!(
                 "seed proposal: frame {} at ({:.1}, {:.1}), plate {:.1} px, confidence {:.2}",
                 seed.frame_index,
                 seed.position.x,
@@ -293,6 +328,10 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         }
         seed
     };
+    let seed = seed.choose(args.lift);
+    if let Some(line) = lift_line(&seed) {
+        println!("{line}");
+    }
 
     let handle = tracking::spawn_tracking(tracking::TrackingJob {
         video_path: args.video_path.clone(),
@@ -1093,6 +1132,73 @@ mod tests {
         );
     }
 
+    fn lift_args(extra: &[&str]) -> Result<TrackArgs, CliError> {
+        let mut args = vec!["v.mp4", "--out", "o"];
+        args.extend_from_slice(extra);
+        parse_track_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_lift_can_be_chosen_with_and_without_a_seed() {
+        assert_eq!(lift_args(&[]).unwrap().lift, None);
+        assert_eq!(
+            lift_args(&["--lift", "bench"]).unwrap().lift,
+            Some(tracker_core::LiftType::Bench)
+        );
+        let seeded = lift_args(&["--seed-frame", "3", "--seed", "1,2", "--lift", "deadlift"]);
+        assert_eq!(seeded.unwrap().lift, Some(tracker_core::LiftType::Deadlift));
+    }
+
+    #[test]
+    fn a_wrong_or_missing_lift_word_is_refused() {
+        let e = lift_args(&["--lift", "press"]).unwrap_err();
+        assert!(e.contains("squat, bench or deadlift"), "{e}");
+        assert!(lift_args(&["--lift"]).unwrap_err().contains("squat"));
+    }
+
+    #[test]
+    fn a_chosen_lift_wins_over_the_automatic_answer() {
+        let auto = auto_seed().choose(Some(tracker_core::LiftType::Bench));
+        assert_eq!(auto.lift, tracker_core::LiftType::Bench);
+        let kept = auto_seed().choose(None);
+        assert_eq!(kept.lift, tracker_core::LiftType::Deadlift);
+        assert_eq!(
+            lift_line(&auto).unwrap(),
+            "lift: Bench press (chosen with --lift). Not tested on real video yet"
+        );
+        assert_eq!(
+            lift_line(&kept).unwrap(),
+            "lift: Deadlift (rises from floor)"
+        );
+    }
+
+    #[test]
+    fn an_unknown_lift_asks_the_person_to_choose() {
+        let mut seed = auto_seed();
+        seed.lift = tracker_core::LiftType::Unknown;
+        assert_eq!(
+            lift_line(&seed).unwrap(),
+            "lift: Not chosen (rises from floor)\nWhich lift is this? Please choose. \
+             (--lift squat|bench|deadlift)"
+        );
+        seed.auto.as_mut().unwrap().hint = Some(tracker_core::LiftHint::SquatOrBench);
+        assert!(lift_line(&seed)
+            .unwrap()
+            .contains("Squat or bench press: please choose"));
+        // A manual seed without --lift says nothing, as before.
+        assert_eq!(lift_line(&manual_seed()), None);
+    }
+
+    #[test]
+    fn the_help_explains_the_lift_option() {
+        for wanted in ["--lift squat|bench|deadlift", "Bench press", "count"] {
+            assert!(TRACK_HELP.contains(wanted), "{wanted}");
+        }
+        assert!(wants_help(&["v.mp4".to_string(), "--help".to_string()]));
+        assert!(wants_help(&["-h".to_string()]));
+        assert!(!wants_help(&["v.mp4".to_string()]));
+    }
+
     #[test]
     fn manual_seed_resolves_without_touching_the_decoder() {
         struct Panics;
@@ -1118,6 +1224,7 @@ mod tests {
             position: Point::new(0.0, 0.0),
             lift: tracker_core::LiftType::Unknown,
             auto: None,
+            lift_chosen: false,
         };
         assert_eq!(write_run_sidecar(&dir, "clip", &r).unwrap(), None);
         assert!(!dir.join("clip.run.json").exists());
@@ -1129,6 +1236,7 @@ mod tests {
             position: Point::new(0.0, 0.0),
             lift: tracker_core::LiftType::Unknown,
             auto: None,
+            lift_chosen: false,
         }
     }
 
@@ -1141,7 +1249,9 @@ mod tests {
                 lift_reason: "rises from floor".into(),
                 detected_plate_px: 88.0,
                 confidence: 0.9,
+                hint: None,
             }),
+            lift_chosen: false,
         }
     }
 
@@ -1204,7 +1314,9 @@ mod tests {
                 lift_reason: "rises from floor".into(),
                 detected_plate_px: 88.0,
                 confidence: 0.9,
+                hint: None,
             }),
+            lift_chosen: false,
         };
         let p = write_run_sidecar(&dir, "clip", &r).unwrap().unwrap();
         let info = crate::run_info::read_run_info(&p).unwrap().unwrap();

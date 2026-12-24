@@ -3,10 +3,11 @@
 
 use std::path::PathBuf;
 
-use tracker_core::{LiftType, Point};
+use tracker_core::{LiftHint, LiftType, Point};
 
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
+use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE};
 
 /// What the auto pre-pass decided, beyond the seed itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +15,8 @@ pub struct AutoSeedInfo {
     pub lift_reason: String,
     pub detected_plate_px: f64,
     pub confidence: f64,
+    /// What an unknown lift can still be narrowed down to.
+    pub hint: Option<LiftHint>,
 }
 
 /// The seed a run tracks from, plus the lift it implies. `auto` is `Some`
@@ -24,6 +27,8 @@ pub struct ResolvedSeed {
     pub position: Point,
     pub lift: LiftType,
     pub auto: Option<AutoSeedInfo>,
+    /// `true` when the lift is the one given with `--lift`.
+    pub lift_chosen: bool,
 }
 
 impl ResolvedSeed {
@@ -34,8 +39,38 @@ impl ResolvedSeed {
             position,
             lift: LiftType::Unknown,
             auto: None,
+            lift_chosen: false,
         }
     }
+
+    /// Takes the person's lift, when they gave one, over the app's answer.
+    pub fn choose(mut self, lift: Option<LiftType>) -> Self {
+        if let Some(lift) = lift {
+            self.lift = lift;
+            self.lift_chosen = true;
+        }
+        self
+    }
+}
+
+/// What a run says about the lift. `None` for a manual seed without
+/// `--lift`, where nothing was chosen or looked for.
+pub fn lift_line(seed: &ResolvedSeed) -> Option<String> {
+    let label = lift_label(seed.lift);
+    if seed.lift_chosen {
+        let note = match seed.lift {
+            LiftType::Bench => format!(". {BENCH_NOTE}"),
+            _ => String::new(),
+        };
+        return Some(format!("lift: {label} (chosen with --lift){note}"));
+    }
+    let auto = seed.auto.as_ref()?;
+    let mut line = format!("lift: {label} ({})", auto.lift_reason);
+    if seed.lift == LiftType::Unknown {
+        let question = lift_question(auto.hint);
+        line.push_str(&format!("\n{question} (--lift squat|bench|deadlift)"));
+    }
+    Some(line)
 }
 
 /// Resolves the seed for a run. `Some(manual)` is used as-is without
@@ -77,7 +112,9 @@ where
             lift_reason: p.lift.reason,
             detected_plate_px: p.plate_diameter_px,
             confidence: p.confidence,
+            hint: p.lift.hint,
         }),
+        lift_chosen: false,
     })
 }
 

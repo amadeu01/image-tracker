@@ -11,6 +11,7 @@ pub mod ffmpeg_source;
 pub mod ffprobe;
 pub mod frame_cache;
 pub mod grade;
+pub mod lift_choice;
 pub mod overlay_export;
 mod partial_file;
 pub mod prepass;

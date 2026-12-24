@@ -49,11 +49,22 @@ fn main() -> ExitCode {
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
 
+    if args.first().is_some_and(|a| a == "--help" || a == "-h") {
+        println!("usage: tracker-app [<video>]        open the window");
+        println!("       tracker-app track|compare|grade|advise ...");
+        println!("       tracker-app track --help      how to track from the command line");
+        return ExitCode::SUCCESS;
+    }
+
     if !args.is_empty() && args[0] == "track" {
+        if cli::wants_help(&args[1..]) {
+            print!("{}", cli::TRACK_HELP);
+            return ExitCode::SUCCESS;
+        }
         let track_args = match cli::parse_track_args(&args[1..]) {
             Ok(a) => a,
             Err(e) => {
-                eprintln!("usage: tracker-app track <video> [--seed-frame N --seed X,Y] --out <dir>   (omit the seed to auto-detect the bar)");
+                eprintln!("usage: tracker-app track <video> [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out <dir>   (omit the seed to auto-detect the bar; --help says more)");
                 eprintln!("error: {e}");
                 return ExitCode::from(2);
             }
