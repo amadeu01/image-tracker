@@ -91,13 +91,7 @@ pub struct Strategy {
 
 impl Strategy {
     pub fn label(&self) -> String {
-        let tracker = match self.tracker {
-            TrackerSelection::Template => "template",
-            TrackerSelection::Color => "color",
-            TrackerSelection::Circle => "circle",
-            TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
-        };
-        format!("{}/{tracker}", self.filter.label())
+        format!("{}/{}", self.filter.label(), tracker_name(self.tracker))
     }
 
     /// Filename-safe slug for this strategy (14.1), used in overlay video
@@ -118,6 +112,15 @@ impl Strategy {
             TrackerSelection::Auto => "auto", // never produced by strategy_matrix
         };
         format!("{filter}-{tracker}")
+    }
+}
+
+fn tracker_name(tracker: TrackerSelection) -> &'static str {
+    match tracker {
+        TrackerSelection::Template => "template",
+        TrackerSelection::Color => "color",
+        TrackerSelection::Circle => "circle",
+        TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
     }
 }
 
@@ -654,7 +657,7 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
                  \"gated\":{},\"gated_reason\":{}}}",
                 row.strategy.label(),
                 row.strategy.filter.label(),
-                score_unit(row.strategy.tracker),
+                tracker_name(row.strategy.tracker),
                 m.frames_total,
                 m.tracked_pct,
                 m.misses,
@@ -1428,6 +1431,24 @@ mod tests {
     }
 
     // --- table/JSON formatting ---
+
+    #[test]
+    fn to_json_names_the_tracker_apart_from_the_score_unit() {
+        let rows: Vec<BenchmarkRow> = strategy_matrix()
+            .into_iter()
+            .map(|strategy| row(strategy, 90.0, Some(1.0)))
+            .collect();
+
+        let json: serde_json::Value = serde_json::from_str(&to_json(&rows)).expect("json");
+
+        let field = |i: usize, name: &str| json["strategies"][i][name].clone();
+        assert_eq!(field(0, "tracker"), "template");
+        assert_eq!(field(0, "score_unit"), "correlation");
+        assert_eq!(field(1, "tracker"), "color");
+        assert_eq!(field(1, "score_unit"), "fill-fraction");
+        assert_eq!(field(6, "tracker"), "circle");
+        assert_eq!(field(6, "score_unit"), "edge-support");
+    }
 
     fn row(strategy: Strategy, tracked_pct: f64, jitter: Option<f64>) -> BenchmarkRow {
         BenchmarkRow {
