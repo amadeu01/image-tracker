@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use tracker_core::{LiftHint, LiftType, Point};
+use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, Point};
 
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
@@ -30,6 +30,9 @@ pub struct ResolvedSeed {
     pub auto: Option<AutoSeedInfo>,
     /// `true` when the lift is the one given with `--lift`.
     pub lift_chosen: bool,
+    /// `true` when the lift was named from the tracked path, over what the
+    /// search before tracking said.
+    pub lift_from_path: bool,
 }
 
 impl ResolvedSeed {
@@ -41,6 +44,7 @@ impl ResolvedSeed {
             lift: LiftType::Unknown,
             auto: None,
             lift_chosen: false,
+            lift_from_path: false,
         }
     }
 
@@ -49,6 +53,31 @@ impl ResolvedSeed {
         if let Some(lift) = lift {
             self.lift = lift;
             self.lift_chosen = true;
+        }
+        self
+    }
+
+    /// Names the lift again from the whole tracked path, which wins over the
+    /// automatic answer and never over `--lift`. A manual seed comes without
+    /// a plate size, which the rule needs, so it is left as it is.
+    pub fn after_tracking(mut self, path: &[PathPoint]) -> Self {
+        let Some(auto) = &mut self.auto else {
+            return self;
+        };
+        if self.lift_chosen {
+            return self;
+        }
+        let before = LiftClassification {
+            lift: self.lift,
+            hint: auto.hint,
+            reason: auto.lift_reason.clone(),
+        };
+        let after = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
+        if after.lift != self.lift {
+            self.lift = after.lift;
+            self.lift_from_path = true;
+            auto.hint = after.hint;
+            auto.lift_reason = after.reason;
         }
         self
     }
@@ -66,10 +95,23 @@ pub fn lift_line(seed: &ResolvedSeed) -> Option<String> {
         return Some(format!("lift: {label} (chosen with --lift){note}"));
     }
     let auto = seed.auto.as_ref()?;
+    if seed.lift_from_path {
+        return Some(format!(
+            "lift: {label} (from the tracked path: {}; use --lift to change it)",
+            auto.lift_reason
+        ));
+    }
     let mut line = format!("lift: {label} ({})", auto.lift_reason);
     if seed.lift == LiftType::Unknown {
         let question = lift_question(auto.hint);
-        line.push_str(&format!("\n{question} (--lift squat|bench|deadlift)"));
+        // The reason for "squat or bench press" asks by itself.
+        let asked = auto.lift_reason.starts_with(question);
+        let ask = if asked {
+            "Choose with".to_string()
+        } else {
+            format!("{question} Use")
+        };
+        line.push_str(&format!("\n{ask} --lift squat|bench|deadlift"));
     }
     Some(line)
 }
@@ -116,6 +158,7 @@ where
             hint: p.lift.hint,
         }),
         lift_chosen: false,
+        lift_from_path: false,
     })
 }
 

@@ -119,7 +119,7 @@ impl Driver {
     /// The window position of a video pixel.
     fn on_picture(&self, x: f32, y: f32) -> Option<egui::Pos2> {
         let picture = self.picture?;
-        let video = self.app.state.as_ref()?.metadata().clone();
+        let video = *self.app.state.as_ref()?.metadata();
         Some(egui::pos2(
             picture.left() + x / video.display_width() as f32 * picture.width(),
             picture.top() + y / video.display_height() as f32 * picture.height(),

@@ -329,9 +329,6 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         seed
     };
     let seed = seed.choose(args.lift);
-    if let Some(line) = lift_line(&seed) {
-        println!("{line}");
-    }
 
     let handle = tracking::spawn_tracking(tracking::TrackingJob {
         video_path: args.video_path.clone(),
@@ -453,6 +450,11 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         },
         _ => None,
     };
+
+    let seed = seed.after_tracking(bar_path.points());
+    if let Some(line) = lift_line(&seed) {
+        println!("{line}");
+    }
 
     // Velocity/rep metrics (task 5.2-5.4): best-effort -- a bar path too
     // short to differentiate (e.g. a single point) just yields no
@@ -1183,14 +1185,57 @@ mod tests {
         assert_eq!(
             lift_line(&seed).unwrap(),
             "lift: Not chosen (rises from floor)\nWhich lift is this? Please choose. \
-             (--lift squat|bench|deadlift)"
+             Use --lift squat|bench|deadlift"
         );
-        seed.auto.as_mut().unwrap().hint = Some(tracker_core::LiftHint::SquatOrBench);
-        assert!(lift_line(&seed)
-            .unwrap()
-            .contains("Squat or bench press: please choose"));
+        let auto = seed.auto.as_mut().unwrap();
+        auto.hint = Some(tracker_core::LiftHint::SquatOrBench);
+        auto.lift_reason = "Squat or bench press: please choose (down and up 1 plates)".into();
+        let line = lift_line(&seed).unwrap();
+        assert_eq!(line.matches("please choose").count(), 1, "{line}");
+        assert!(
+            line.ends_with("Choose with --lift squat|bench|deadlift"),
+            "{line}"
+        );
         // A manual seed without --lift says nothing, as before.
         assert_eq!(lift_line(&manual_seed()), None);
+    }
+
+    #[test]
+    fn the_tracked_path_names_a_cut_off_squat_over_the_search_but_not_over_the_person() {
+        use tracker_core::LiftType;
+        let (plate, path) = crate::recorded_paths::recorded("SQUAT_A");
+        // Unknown, and a wrong automatic answer alike.
+        for searched in [LiftType::Unknown, LiftType::Deadlift] {
+            let mut seed = auto_seed();
+            seed.lift = searched;
+            seed.auto.as_mut().unwrap().detected_plate_px = plate;
+            let named = seed.clone().after_tracking(&path);
+            assert_eq!(named.lift, LiftType::Squat);
+            let line = lift_line(&named).unwrap();
+            assert!(
+                line.starts_with("lift: Squat (from the tracked path"),
+                "{line}"
+            );
+            assert!(line.ends_with("use --lift to change it)"), "{line}");
+            let info = sidecar(&fresh_dir("from-path"), "clip", &named);
+            assert_eq!(info.lift, "squat");
+            assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
+
+            let chosen = seed.choose(Some(LiftType::Bench)).after_tracking(&path);
+            assert_eq!(chosen.lift, LiftType::Bench);
+        }
+        // No plate size with a manual seed: nothing is named.
+        assert_eq!(manual_seed().after_tracking(&path).lift, LiftType::Unknown);
+    }
+
+    #[test]
+    fn a_tracked_path_that_is_no_cut_off_squat_keeps_the_answer() {
+        for name in ["DEADLIFT_PHONE_A", "DEADLIFT_PHONE_B"] {
+            let (plate, path) = crate::recorded_paths::recorded(name);
+            let mut seed = auto_seed();
+            seed.auto.as_mut().unwrap().detected_plate_px = plate;
+            assert_eq!(seed.clone().after_tracking(&path), seed, "{name}");
+        }
     }
 
     #[test]
@@ -1252,6 +1297,7 @@ mod tests {
             lift: tracker_core::LiftType::Unknown,
             auto: None,
             lift_chosen: false,
+            lift_from_path: false,
         }
     }
 
@@ -1267,6 +1313,7 @@ mod tests {
                 hint: None,
             }),
             lift_chosen: false,
+            lift_from_path: false,
         }
     }
 
@@ -1317,6 +1364,7 @@ mod tests {
                 hint: None,
             }),
             lift_chosen: false,
+            lift_from_path: false,
         };
         let p = write_run_sidecar(&dir, "clip", &r).unwrap();
         let info = crate::run_info::read_run_info(&p).unwrap().unwrap();

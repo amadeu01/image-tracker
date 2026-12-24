@@ -332,6 +332,7 @@ impl AppState {
                     ),
                 );
                 if let Some(bar_path) = self.bar_path.clone() {
+                    self.name_lift_from_path(bar_path.points());
                     let results = self.build_results(bar_path);
                     match &results.velocity {
                         Ok(v) => {

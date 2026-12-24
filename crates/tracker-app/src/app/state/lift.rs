@@ -9,7 +9,7 @@
 use super::{AppState, EventLevel, Job, Seed};
 use crate::lift_choice::lift_label;
 use crate::run_info::{self, ChosenBy, RunInfo};
-use tracker_core::{LiftHint, LiftType, SeedProposal};
+use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +95,41 @@ impl AppState {
         }
     }
 
+    /// Names the lift again from the whole tracked path. That wins over what
+    /// the search said before tracking and never over the person's choice. A
+    /// Seed placed by hand comes without a plate size, which the rule needs.
+    pub(super) fn name_lift_from_path(&mut self, path: &[PathPoint]) {
+        if self.chosen_lift.is_some() {
+            return;
+        }
+        let Some(answer) = self.run_start.as_ref().and_then(|s| s.answer.clone()) else {
+            return;
+        };
+        let before = LiftClassification {
+            lift: self.confirmed_lift,
+            hint: answer.hint,
+            reason: answer.reason,
+        };
+        let after = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
+        if after.lift == self.confirmed_lift {
+            return;
+        }
+        self.confirmed_lift = after.lift;
+        let answer = AppAnswer {
+            hint: after.hint,
+            reason: after.reason,
+            plate_px: answer.plate_px,
+        };
+        self.app_answer = Some(answer.clone());
+        if let Some(start) = &mut self.run_start {
+            start.answer = Some(answer);
+        }
+        self.push_event(
+            EventLevel::Info,
+            format!("lift from the tracked path: {}", lift_label(after.lift)),
+        );
+    }
+
     /// Remembers how the run that is starting was seeded.
     pub(super) fn note_run_start(&mut self, seed: Seed) {
         self.run_start = Some(RunStart {
@@ -134,7 +169,7 @@ mod tests {
     use super::*;
     use crate::prepass_job::{PrepassHandle, PrepassMessage};
     use crate::tracking::{self, TrackingRunState};
-    use tracker_core::{LiftClassification, PhaseOrder, Point};
+    use tracker_core::{PhaseOrder, Point};
 
     fn proposal(lift: LiftType, hint: Option<LiftHint>) -> SeedProposal {
         SeedProposal {
@@ -306,6 +341,78 @@ mod tests {
         state.choose_lift(LiftType::Deadlift);
         assert_ne!(state.lift(), LiftType::Deadlift);
         assert!(state.busy_hint().is_some());
+    }
+
+    /// Confirms a proposal saying `lift`, then finishes a run over the
+    /// recorded squat.
+    fn run_over_a_cut_off_squat(state: &mut AppState, lift: LiftType) {
+        let (plate, path) = crate::recorded_paths::recorded("SQUAT_A");
+        let mut found = proposal(lift, None);
+        found.plate_diameter_px = plate;
+        search(state, found);
+        state.confirm_proposal().unwrap();
+        let (handle, tx) = tracking::TrackingHandle::for_test();
+        state.job = Job::Tracking {
+            handle,
+            paused: false,
+        };
+        state.tracking_run = TrackingRunState::started();
+        state.note_run_start(state.seed.expect("seeded"));
+        let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+        let samples: Vec<_> = path
+            .iter()
+            .map(|p| {
+                super::super::test_support::sample(
+                    p.frame_index,
+                    p.position.x,
+                    p.position.y,
+                    p.source,
+                )
+            })
+            .collect();
+        let bar_path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
+        tx.send(tracking::TrackingMessage::Done(bar_path)).unwrap();
+        assert!(state.poll_tracking());
+    }
+
+    #[test]
+    fn the_tracked_path_names_the_lift_before_the_reps_are_counted() {
+        for searched in [LiftType::Unknown, LiftType::Deadlift] {
+            let video = TempVideo::new("lift-from-path");
+            let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+            run_over_a_cut_off_squat(&mut state, searched);
+            let results = state.results().unwrap();
+            assert_eq!(results.lift, LiftType::Squat);
+            assert_eq!(results.reps.len(), 2);
+            assert_eq!(state.shown_lift(), LiftType::Squat);
+            let info = state.run_info(results.lift).unwrap();
+            assert_eq!(info.lift, "squat");
+            assert_eq!(info.lift_chosen_by, ChosenBy::App);
+            assert!(info.lift_reason.contains("cut off"), "{}", info.lift_reason);
+        }
+    }
+
+    #[test]
+    fn the_tracked_path_never_wins_over_the_person() {
+        let video = TempVideo::new("lift-path-person");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        state.choose_lift(LiftType::Bench);
+        run_over_a_cut_off_squat(&mut state, LiftType::Unknown);
+        assert_eq!(state.results().unwrap().lift, LiftType::Bench);
+    }
+
+    #[test]
+    fn a_reason_that_already_asks_is_not_asked_twice() {
+        let mut found = proposal(LiftType::Unknown, Some(LiftHint::SquatOrBench));
+        found.lift.reason = "Squat or bench press: please choose (down and up 1 plates)".into();
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        search(&mut state, found);
+        let banner = state.banner_text();
+        assert_eq!(banner.matches("please choose").count(), 1, "{banner}");
+        assert!(
+            banner.ends_with("Confirm only if this is the bar."),
+            "{banner}"
+        );
     }
 
     #[test]

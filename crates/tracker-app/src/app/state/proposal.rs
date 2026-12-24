@@ -88,7 +88,14 @@ impl AppState {
             let ask = if p.lift.lift == LiftType::Unknown {
                 let question = lift_question(p.lift.hint);
                 let stop = if question.ends_with('.') { "" } else { "." };
-                format!(" {question}{stop} Confirm only if this is the bar.")
+                // The reason for "squat or bench press" asks by itself.
+                let asked = p.lift.reason.starts_with(question);
+                let question = if asked {
+                    String::new()
+                } else {
+                    format!(" {question}{stop}")
+                };
+                format!("{question} Confirm only if this is the bar.")
             } else {
                 String::new()
             };

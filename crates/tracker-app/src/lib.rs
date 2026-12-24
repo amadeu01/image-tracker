@@ -18,6 +18,8 @@ mod partial_file;
 pub mod prepass;
 pub mod prepass_job;
 pub mod probe_worker;
+#[cfg(test)]
+mod recorded_paths;
 pub mod run_info;
 pub mod screen_map;
 pub mod seek_source;
