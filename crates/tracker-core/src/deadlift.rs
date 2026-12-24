@@ -8,9 +8,6 @@ use crate::velocity::VelocitySample;
 use std::ops::RangeInclusive;
 
 pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
-    if velocity.len() < 2 {
-        return Vec::new();
-    }
     let runs = label_lift_runs(velocity, config);
     let height = heights(velocity);
     let mut pulls: Vec<Pull> = Vec::new();
@@ -28,13 +25,13 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
         let pull_travel = height[runs[p].end] - height[start];
         // Lowering span: runs after the pull up to the Ascending run that
         // starts the next one: the bar has come down half of the way, and it
-        // is not a blip inside the lowering (see `blip_is_bridged`).
+        // is not a blip inside the lowering (see `is_blip`).
         let half_way_down = height[runs[p].end] - NEW_PULL_DROP * pull_travel;
         let mut q = p;
         while let Some(next) = runs.get(q + 1) {
             if next.phase == Phase::Ascending
                 && lowest(&height[runs[p].end..=next.start]) <= half_way_down
-                && !blip_is_bridged(velocity, &runs, p, q, config)
+                && !is_blip(velocity, &runs[q + 1..], config)
             {
                 break;
             }
@@ -109,13 +106,12 @@ const PULL_PLATES: RangeInclusive<f64> = 0.8..=3.0;
 /// A pull under this share of the tallest one is not a rep.
 const SHARE_OF_TALLEST: f64 = 0.5;
 
-/// A pull is a rep only when its height is within these shares of the usual
-/// one.
-const USUAL_HEIGHT: RangeInclusive<f64> = 0.5..=1.5;
+/// A pull over this share of the usual height is not a rep.
+const SHARE_OF_USUAL: f64 = 1.5;
 
 /// Drops bounces, then false pulls (setup noise, the phone being moved): those
 /// outside the plate's limits while others are inside, those under half of the tallest
-/// that came back to the floor, and those far from the median of what is left
+/// that came back to the floor, and those far above the median of what is left
 /// of the ones that came back. When none came back, only the plate judges.
 fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>, plate: Option<f64>) -> Vec<Rep> {
     let mut kept: Vec<Pull> = Vec::new();
@@ -154,7 +150,7 @@ fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>, plate: Option<f64>)
     let n = returned.len();
     let usual = (n > 0).then(|| 0.5 * (returned[(n - 1) / 2] + returned[n / 2]));
     kept.iter()
-        .filter(|p| usual.is_none_or(|u| USUAL_HEIGHT.contains(&(p.rise / u))))
+        .filter(|p| usual.is_none_or(|u| p.rise <= SHARE_OF_USUAL * u))
         .map(|p| p.rep)
         .collect()
 }
@@ -274,100 +270,58 @@ fn rep_end(
     let lowering = &lowering[..cut];
     let floor = height[start] + FLOOR_TOLERANCE * rise;
     let until = lowering.last().map_or(top, |r| r.end);
-    match (top + 1..=until).find(|&k| height[k] <= floor) {
+    match (top..=until).find(|&k| height[k] <= floor) {
         Some(back) => (back, true),
-        None => (lowering_end(velocity, lowering), false),
+        None => (lowering_end(velocity, height, lowering), false),
     }
 }
 
-/// Fraction of a deadlift lowering's total travel after which the rep is
-/// over: the rep ends at the first sample where the cumulative lowering
-/// displacement (from the start of the lowering span) has reached this share
-/// of the span's total. The bar is then essentially on the floor; slow tail
-/// samples just above the dead-band (noise, settling) never extend the rep.
+/// A lowering that ends above the floor is over once this share of its way is
+/// done: the bar is then essentially down.
 const LOWERING_END_FRACTION: f64 = 0.95;
 
-/// Descending samples slower than this fraction of the lowering's peak speed
-/// are treated as noise when measuring lowering travel for
-/// `LOWERING_END_FRACTION` (they contribute no displacement), so a long tail
-/// of 6-13 px/s samples cannot shift the 95% point into the noise.
+/// Samples slower than this share of the lowering's fastest one are no part of
+/// its way: a long creep at a few px/s (noise, the picture drifting) must not
+/// move its end.
 const LOWERING_NOISE_FRACTION: f64 = 0.10;
 
-/// True when the `Ascending` run `runs[q + 1]` is a blip inside the lowering
-/// that follows the pull ending at `runs[p]`, i.e. NOT the start of the next
-/// pull. All of: (1) its own travel is below `min_displacement` (it could not
-/// qualify as a pull); (2) the lowering so far (`runs[p+1..=q]`) already
-/// contains a `Descending` run; (3) looking ahead past `Idle` and further
-/// sub-gate `Ascending` runs, the next run is `Descending` (the same descent
-/// resumes). A blip at the start (no lowering yet), or one followed by rest
-/// and then a qualifying pull / the end of the data, is not bridged.
-fn blip_is_bridged(
-    velocity: &[VelocitySample],
-    runs: &[Run],
-    p: usize,
-    q: usize,
-    config: RepSegmentationConfig,
-) -> bool {
-    let sub_gate = |r: &Run| {
+/// Whether the ascent that `runs` starts with is a blip inside a lowering, and
+/// not the next pull: it stays under `min_displacement`, and after it, and
+/// after rest and more such blips, the bar goes on down.
+fn is_blip(velocity: &[VelocitySample], runs: &[Run], config: RepSegmentationConfig) -> bool {
+    let small_ascent = |r: &Run| {
         r.phase == Phase::Ascending && run_displacement(velocity, r) < config.min_displacement()
     };
-    if !sub_gate(&runs[q + 1]) {
-        return false;
-    }
-    if !runs[p + 1..=q].iter().any(|r| r.phase == Phase::Descending) {
-        return false;
-    }
-    runs[q + 2..]
-        .iter()
-        .find(|r| r.phase != Phase::Idle && !sub_gate(r))
+    runs.iter()
+        .find(|r| r.phase != Phase::Idle && !small_ascent(r))
         .is_some_and(|r| r.phase == Phase::Descending)
 }
 
-/// End sample of a lowering span (`runs` after the pull, containing at least
-/// one `Descending` run): the first `Descending` sample at which the
-/// cumulative travel reaches `LOWERING_END_FRACTION` of the total travel.
-/// Only steps between two consecutive `Descending` samples of one run that are
-/// both at least `LOWERING_NOISE_FRACTION` of the peak speed count; `Ascending`
-/// blips and `Idle` runs add nothing.
-fn lowering_end(velocity: &[VelocitySample], lowering: &[Run]) -> usize {
-    let peak = lowering
+/// Where a `lowering` that ends above the floor is done: the first sample with
+/// `LOWERING_END_FRACTION` of its way behind it.
+fn lowering_end(velocity: &[VelocitySample], height: &[f64], lowering: &[Run]) -> usize {
+    let descending: Vec<usize> = lowering
         .iter()
         .filter(|r| r.phase == Phase::Descending)
-        .flat_map(|r| velocity[r.start..=r.end].iter().map(|s| s.vy))
-        .fold(0.0_f64, f64::max);
-    let floor = peak * LOWERING_NOISE_FRACTION;
-    let step = |k: usize| -> f64 {
-        let (a, b) = (velocity[k].vy, velocity[k + 1].vy);
-        if a < floor || b < floor {
-            return 0.0;
-        }
-        let dt = (velocity[k + 1].t_seconds - velocity[k].t_seconds).max(0.0);
-        0.5 * (a + b) * dt
-    };
-    let total: f64 = lowering
+        .flat_map(|r| r.start..=r.end)
+        .collect();
+    let fastest = descending
         .iter()
-        .filter(|r| r.phase == Phase::Descending)
-        .map(|r| (r.start..r.end).map(step).sum::<f64>())
-        .sum();
-    let last_descending = lowering
+        .map(|&k| velocity[k].vy)
+        .fold(0.0, f64::max);
+    let mut done = 0.0;
+    let way: Vec<(usize, f64)> = descending
+        .into_iter()
+        .filter(|&k| velocity[k].vy >= LOWERING_NOISE_FRACTION * fastest)
+        .map(|k| {
+            done += height[k - 1] - height[k];
+            (k, done)
+        })
+        .collect();
+    let end = way
         .iter()
-        .rfind(|r| r.phase == Phase::Descending)
-        .map_or(0, |r| r.end);
-    if total <= 0.0 {
-        return last_descending;
-    }
-    let mut cumulative = 0.0;
-    for run in lowering.iter().filter(|r| r.phase == Phase::Descending) {
-        for k in run.start..=run.end {
-            if k > run.start {
-                cumulative += step(k - 1);
-            }
-            if cumulative >= LOWERING_END_FRACTION * total {
-                return k;
-            }
-        }
-    }
-    last_descending
+        .find(|(_, so_far)| *so_far >= LOWERING_END_FRACTION * done);
+    end.map_or(lowering[0].start, |&(k, _)| k)
 }
 
 #[cfg(test)]
@@ -686,6 +640,17 @@ mod tests {
     }
 
     #[test]
+    fn a_swing_far_above_pulls_of_two_heights_is_no_pull() {
+        // It does not come back, and no plate size tells.
+        let mut knots = vec![(1.0, 500.0)];
+        for top in [300.0, 200.0] {
+            knots.extend([(1.0, top), (1.0, 500.0), (1.5, 500.0)]);
+        }
+        knots.extend([(1.0, 80.0), (1.0, 80.0)]);
+        assert_eq!(phases(500.0, &knots).len(), 2);
+    }
+
+    #[test]
     fn a_pull_under_half_of_the_tallest_is_no_rep() {
         assert_heights(hops(&[300.0, 140.0], None), &[300.0]);
         assert_heights(hops(&[300.0, 160.0], None), &[300.0, 160.0]);
@@ -729,8 +694,11 @@ mod tests {
         }
     }
 
-    /// Movements from a second of rest at 500, each with the one rep it is.
-    fn single_reps() -> Vec<(&'static str, Vec<(f64, f64)>, [f64; 3])> {
+    /// What happens, its knots, and the start, lockout and end of its one rep.
+    type SingleRep = (&'static str, Vec<(f64, f64)>, [f64; 3]);
+
+    /// Movements from a second of rest at 500.
+    fn single_reps() -> Vec<SingleRep> {
         let rest = (1.0, 500.0);
         let down = [(0.5, 200.0), (1.5, 500.0), rest];
         vec![
