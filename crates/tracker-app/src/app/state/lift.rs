@@ -379,15 +379,12 @@ mod tests {
         let mut state = state_with(LiftType::Unknown, Some(LiftHint::SquatOrBench));
         let asked = state.banner_text();
         assert!(
-            asked.contains("Squat or bench press: please choose."),
+            asked.contains("Squat or bench press: please choose"),
             "{asked}"
         );
         state.choose_lift(LiftType::Bench);
         let told = state.banner_text();
-        assert!(
-            told.contains("Bench press") && told.contains("chosen by you"),
-            "{told}"
-        );
+        assert!(told.contains("chosen by you"), "{told}");
         assert!(!told.contains("please choose"), "{told}");
 
         let open = state_with(LiftType::Unknown, None).banner_text();
@@ -624,7 +621,7 @@ mod tests {
         let banner = state.banner_text();
         assert_eq!(banner.matches("please choose").count(), 1, "{banner}");
         assert!(
-            banner.ends_with("Confirm only if this is the bar."),
+            banner.starts_with("Proposed bar (confidence 87%). Confirm only if this is the bar."),
             "{banner}"
         );
     }

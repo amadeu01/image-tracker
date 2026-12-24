@@ -199,6 +199,8 @@ pub struct AppState {
     /// Set when the person moves the picture, arms a click or chooses a lift;
     /// cleared when a bar search starts.
     acted_since_search: bool,
+    /// The pending proposal is on a frame the person was not taken to.
+    proposal_unseen: bool,
     search_started_on: u64,
     proposal: Option<tracker_core::SeedProposal>,
     /// The lift the user confirmed along with a proposal; `Unknown` for a
@@ -323,6 +325,7 @@ impl AppState {
             results: None,
             suggested_tracker: None,
             acted_since_search: false,
+            proposal_unseen: false,
             search_started_on: 0,
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
@@ -458,8 +461,8 @@ impl AppState {
             Phase::Review | Phase::Idle => {}
         }
         if let Some(text) = self.prepass_banner_text() {
-            if self.proposal.is_some() && self.mode != Mode::ViewOnly {
-                return format!("{text} {}", self.mode_banner_text());
+            if self.proposal_unseen() && self.mode != Mode::ViewOnly {
+                return format!("{text}\n{}", self.mode_banner_text());
             }
             return text;
         }

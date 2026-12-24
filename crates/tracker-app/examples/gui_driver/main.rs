@@ -42,6 +42,8 @@ struct Driver {
     step_timeout: Duration,
     /// What the current `still` or `advances` step saw last.
     seen: Option<(u64, u64)>,
+    /// When `seen` last changed, for `settle`.
+    changed_at: Instant,
     /// Frame changes the current `advances` step has counted.
     changes: u32,
     /// Injected one per frame.
@@ -161,6 +163,14 @@ impl Driver {
         Ok(self.since.elapsed().as_secs_f32() >= seconds)
     }
 
+    fn settle(&mut self, seconds: f32) -> Result<bool, String> {
+        let now = self.progress().ok_or("no video is open")?;
+        if self.seen.replace(now) != Some(now) {
+            self.changed_at = Instant::now();
+        }
+        Ok(self.changed_at.elapsed().as_secs_f32() >= seconds)
+    }
+
     fn advances(&mut self, count: u32, first: u64, last: u64) -> Result<bool, String> {
         let now = self.progress().ok_or("no video is open")?;
         if !(first..=last).contains(&now.0) {
@@ -194,6 +204,7 @@ impl Driver {
             Command::WaitPicture => self.picture.is_some() && self.picture_is_current(),
             Command::Stat(label, value) => self.stat_reads(label, value),
             Command::Still(seconds) => self.still(*seconds)?,
+            Command::Settle(seconds) => self.settle(*seconds)?,
             Command::Advances(count, first, last) => self.advances(*count, *first, *last)?,
             Command::Click(label) => match self.find(label).first() {
                 Some(r) => {
@@ -491,6 +502,7 @@ fn main() -> ExitCode {
         since: Instant::now(),
         step_timeout: Duration::from_secs(step_timeout),
         seen: None,
+        changed_at: Instant::now(),
         changes: 0,
         queued: Vec::new(),
         texts: Vec::new(),
