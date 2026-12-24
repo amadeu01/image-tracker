@@ -61,13 +61,12 @@ fn search(app: &mut TrackerApp) -> Sender<PrepassMessage> {
     tx
 }
 
-/// Two clicks on the plate `px` pixels apart, and out of the scale mode.
+/// Two clicks on the plate `px` pixels apart.
 fn set_scale(app: &mut TrackerApp, px: f64) {
     let state = state(app);
     state.toggle_calibrating();
     state.place_calibration_point(Point::new(0.0, 0.0));
     state.place_calibration_point(Point::new(0.0, px));
-    state.set_mode(Mode::ViewOnly);
 }
 
 fn progress(frame: u64, source: Source, state: SessionState) -> TrackingMessage {
@@ -391,13 +390,19 @@ fn clicks_too_close() {
 fn scale_set() {
     let mut app = with_bar(0);
     set_scale(&mut app, 134.2);
-    says(
+    let card = says(
         &app,
         Kind::Done,
         "Scale set: 0.450 m is 134 px",
         "The line should touch both edges of the plate.",
         &["Track the set", "Measure again"],
     );
+    assert_eq!(card.plate.map(|p| p.edges_clicked), Some(2));
+
+    state(&mut app).toggle_calibrating();
+    assert_eq!(labels(&guidance(&app)), ["Keep the scale"]);
+    state(&mut app).skip_scale();
+    assert_eq!(guidance(&app), card);
 }
 
 #[test]

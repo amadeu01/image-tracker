@@ -928,8 +928,8 @@ mod tests {
         assert_eq!(clicked(&mut state), Some(1));
 
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
-        // Third click restarts the pair (see `third_click_restarts_the_pair`).
-        assert_eq!(clicked(&mut state), Some(0));
+        assert_eq!(clicked(&mut state), None, "done: the bar is next");
+        assert_eq!(card(&mut state).title, "Click the end of your bar");
     }
 
     #[test]

@@ -14,7 +14,6 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
     if let Mode::Calibrating {
         first_point,
         known_length_meters,
-        ..
     } = state.mode()
     {
         let mut card = scale_click(state, first_point.is_some());
@@ -134,13 +133,18 @@ fn next_before_tracking(state: &AppState) -> Guidance {
         return which_lift();
     }
     if let Some((meters, px)) = state.scale() {
-        return Guidance::new(
+        let mut card = Guidance::new(
             Kind::Done,
             format!("Scale set: {meters:.3} m is {px:.0} px"),
             "The line should touch both edges of the plate.",
         )
         .button("Track the set", GuidanceAction::Track)
         .button("Measure again", GuidanceAction::SetScale);
+        card.plate = Some(Plate {
+            meters,
+            edges_clicked: 2,
+        });
+        return card;
     }
     Guidance::new(
         Kind::YourTurn,
@@ -184,7 +188,14 @@ fn scale_click(state: &AppState, one_edge_is_set: bool) -> Guidance {
         "Click the top edge of the plate",
         "Two clicks on the plate turn pixels into metres.",
     )
-    .button("Skip, use px/s", GuidanceAction::SkipScale)
+    .button(
+        if state.calibration().is_some() {
+            "Keep the scale"
+        } else {
+            "Skip, use px/s"
+        },
+        GuidanceAction::SkipScale,
+    )
 }
 
 /// The strategy test keeps the app from tracking until it ends.

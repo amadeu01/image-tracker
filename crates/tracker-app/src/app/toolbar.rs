@@ -158,13 +158,18 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     state.toggle_calibrating();
                 }
 
-                if let Mode::Calibrating {
-                    known_length_meters,
-                    ..
-                } = state.mode()
-                {
+                // It also corrects the length once both points are placed.
+                let length = match state.mode() {
+                    Mode::Calibrating {
+                        known_length_meters,
+                        ..
+                    } => Some(known_length_meters),
+                    _ if can_edit_cal => state.scale().map(|(meters, _)| meters),
+                    _ => None,
+                };
+                if let Some(length) = length {
                     ui.label("length (m):");
-                    let mut meters = known_length_meters;
+                    let mut meters = length;
                     if ui
                         .add(
                             egui::DragValue::new(&mut meters)

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::test_support::{one_rep_bar_path, rendered_text, state_in_review};
-use super::{AppState, Mode, SessionResults};
+use super::{AppState, SessionResults};
 use crate::test_clips::TempDir;
 
 fn calibrate(state: &mut AppState, meters: f64) {
@@ -222,7 +222,6 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     state.start_data_rewrite();
     finish(&mut state);
     state.set_calibration_length(1.0);
-    state.set_mode(Mode::ViewOnly);
 
     assert!(state.exports_are_stale(), "the CSV holds 2 m values");
     assert!(shows(&mut state, "The files were not saved"));

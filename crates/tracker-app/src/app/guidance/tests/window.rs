@@ -341,6 +341,31 @@ fn the_buttons_about_the_scale() {
     let mut app = press(app, "Skip, use px/s");
     assert_eq!(mode(&mut app), Mode::ViewOnly);
     assert!(state(&mut app).scale_skipped());
+
+    let mut app = with_bar(3);
+    set_scale(&mut app, 134.0);
+    let mut app = press(app, "Measure again");
+    assert!(matches!(mode(&mut app), Mode::Calibrating { .. }));
+}
+
+#[test]
+fn the_plates_size_is_typed_on_the_card() {
+    let mut app = with_bar(3);
+    set_scale(&mut app, 134.0);
+    let mut window = Window::on(app, USUAL);
+    let shown = window.settle();
+    let mut fields = shown.texts.iter().filter(|(t, _)| t == "0.450");
+    let field = fields.find(|(_, r)| shown.side_panel.contains_rect(*r));
+    window.click(field.expect("a field").1.center());
+    window.frame(vec![egui::Event::Text("0.4".to_string())]);
+    window.frame(vec![egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert!(window.settle().shows("Scale set: 0.400 m is 134 px"));
 }
 
 #[test]

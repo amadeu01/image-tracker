@@ -1371,7 +1371,7 @@ mod tests {
         run_editor_frame(ctx, app, vec![]);
     }
 
-    /// Calibrate open with a 100 px pair placed at the default 0.450 m.
+    /// A 100 px pair placed at the default 0.450 m.
     fn calibrating_app(ctx: &egui::Context) -> TrackerApp {
         let mut app = make_app_with_video(ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
         let state = app.state.as_mut().unwrap();
@@ -1462,7 +1462,7 @@ mod tests {
 
     #[test]
     fn a_typed_length_survives_leaving_the_field_for_a_mode_button() {
-        for button in ["Calibrating", "Place Seed"] {
+        for button in ["Calibrate", "Place Seed"] {
             for one_frame in [false, true] {
                 let ctx = egui::Context::default();
                 let mut app = calibrating_review_app(&ctx);
@@ -1471,10 +1471,8 @@ mod tests {
                 click_at(&ctx, &mut app, position_of(&painted, button), one_frame);
 
                 let how = format!("{button}, one_frame={one_frame}");
-                assert!(!matches!(
-                    app.state.as_ref().unwrap().mode(),
-                    Mode::Calibrating { .. }
-                ));
+                let mode = app.state.as_ref().unwrap().mode();
+                assert_ne!(mode, Mode::ViewOnly, "{how}");
                 assert_typed_length_applied(&app, &how);
             }
         }

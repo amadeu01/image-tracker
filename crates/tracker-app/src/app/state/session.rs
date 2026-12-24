@@ -20,19 +20,20 @@ pub enum Mode {
     PlacingSeed,
     /// Clicking the frame places calibration points (task 2.5). Holds the
     /// first click (if any) and the known real-world length in meters used
-    /// to derive px/m once both points are placed. `completed_pair` is the
-    /// pair finished since Calibrate was opened, so a length typed after the
-    /// two clicks still applies to it.
+    /// to derive px/m once both points are placed, which ends the mode.
     Calibrating {
         first_point: Option<tracker_core::Point>,
         known_length_meters: f64,
-        completed_pair: Option<(tracker_core::Point, tracker_core::Point)>,
     },
 }
 
 /// Default known length for the calibration reference object: a standard
 /// 450mm bumper plate diameter.
 pub const DEFAULT_CALIBRATION_LENGTH_METERS: f64 = 0.450;
+
+/// Two clicks nearer to each other than this many pixels are a slip of the
+/// hand: no plate that can be tracked is so small.
+const MIN_SCALE_PX: f64 = 10.0;
 
 /// A user-placed Seed: image-pixel position plus the frame it was placed on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -178,16 +179,18 @@ impl AppState {
     }
 
     /// Toggle between `ViewOnly` and `Calibrating`. Entering `Calibrating`
-    /// starts a fresh pair (no first point yet) and defaults the known
-    /// length to `DEFAULT_CALIBRATION_LENGTH_METERS` (450mm plate).
+    /// starts a fresh pair (no first point yet) of the length measured last,
+    /// at first `DEFAULT_CALIBRATION_LENGTH_METERS` (450mm plate).
     pub fn toggle_calibrating(&mut self) {
         self.acted_since_search = true;
+        self.scale_error = None;
         self.mode = match self.mode {
             Mode::Calibrating { .. } => Mode::ViewOnly,
             _ => Mode::Calibrating {
                 first_point: None,
-                known_length_meters: DEFAULT_CALIBRATION_LENGTH_METERS,
-                completed_pair: None,
+                known_length_meters: self
+                    .scale()
+                    .map_or(DEFAULT_CALIBRATION_LENGTH_METERS, |(meters, _)| meters),
             },
         };
         tracing::info!(mode = ?self.mode, "mode changed");
@@ -200,9 +203,10 @@ impl AppState {
         }
     }
 
-    /// Goes on without a Calibration: speeds stay in pixels.
+    /// Goes on without clicking the plate: speeds stay in pixels, or in the
+    /// scale there is.
     pub fn skip_scale(&mut self) {
-        self.scale_skipped = true;
+        self.scale_skipped = self.calibration.is_none();
         if matches!(self.mode, Mode::Calibrating { .. }) {
             self.mode = Mode::ViewOnly;
         }
@@ -225,20 +229,19 @@ impl AppState {
         Some((self.calibration?.px_to_meters(px), px))
     }
 
-    /// Update the known real-world length (in meters). A pair completed since
-    /// Calibrate was opened is rescaled to it; a half-placed pair just uses it
-    /// on the second click. No-op outside `Mode::Calibrating`.
+    /// Update the known real-world length (in meters). While two points are
+    /// being clicked it is theirs, and an earlier Calibration stays as it is;
+    /// afterwards the finished pair is rescaled to it.
     pub fn set_calibration_length(&mut self, meters: f64) {
-        let Mode::Calibrating {
+        if let Mode::Calibrating {
             known_length_meters,
-            completed_pair,
             ..
         } = &mut self.mode
-        else {
+        {
+            *known_length_meters = meters;
             return;
-        };
-        *known_length_meters = meters;
-        let Some((a, b)) = *completed_pair else {
+        }
+        let Some((a, b)) = self.last_calibration_segment else {
             return;
         };
         // No event: this runs on every step of the length field.
@@ -343,13 +346,12 @@ impl AppState {
     ///
     /// The first click of a pair is just remembered. The second click
     /// attempts to build a `Calibration` from the two points and the
-    /// currently configured known length; success or failure, the pair then
-    /// resets so a third click starts a brand-new pair.
+    /// currently configured known length. That ends the mode; a pair that
+    /// gives none is clicked again, and an earlier Calibration stays.
     pub fn place_calibration_point(&mut self, position: tracker_core::Point) {
         let Mode::Calibrating {
             first_point,
             known_length_meters,
-            ..
         } = self.mode
         else {
             return;
@@ -361,33 +363,29 @@ impl AppState {
                 self.mode = Mode::Calibrating {
                     first_point: Some(position),
                     known_length_meters,
-                    completed_pair: None,
                 };
             }
-            Some(first) => {
-                self.last_calibration_segment = Some((first, position));
-                match tracker_core::Calibration::new(first, position, known_length_meters) {
-                    Ok(cal) => {
-                        tracing::info!(px_per_meter = cal.px_per_meter(), "calibration set");
-                        self.push_event(
-                            EventLevel::Info,
-                            format!("calibration set: {:.1} px/m", cal.px_per_meter()),
-                        );
-                        self.set_calibration(cal);
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "calibration failed");
-                        self.push_event(EventLevel::Error, format!("calibration failed: {e}"));
-                        self.scale_error = Some(e.to_string());
-                    }
+            Some(first) => match scale_between(first, position, known_length_meters) {
+                Ok(cal) => {
+                    tracing::info!(px_per_meter = cal.px_per_meter(), "calibration set");
+                    self.push_event(
+                        EventLevel::Info,
+                        format!("calibration set: {:.1} px/m", cal.px_per_meter()),
+                    );
+                    self.last_calibration_segment = Some((first, position));
+                    self.mode = Mode::ViewOnly;
+                    self.set_calibration(cal);
                 }
-                // Third click restarts the pair, regardless of outcome.
-                self.mode = Mode::Calibrating {
-                    first_point: None,
-                    known_length_meters,
-                    completed_pair: Some((first, position)),
-                };
-            }
+                Err(e) => {
+                    tracing::warn!(error = %e, "calibration failed");
+                    self.push_event(EventLevel::Error, format!("calibration failed: {e}"));
+                    self.scale_error = Some(e);
+                    self.mode = Mode::Calibrating {
+                        first_point: None,
+                        known_length_meters,
+                    };
+                }
+            },
         }
     }
 
@@ -416,6 +414,19 @@ impl AppState {
     pub fn prev_frame(&mut self) {
         self.scrub_frame(self.current_frame as i64 - 1);
     }
+}
+
+/// The Calibration of two clicks `meters` apart, or why there is none.
+fn scale_between(
+    a: tracker_core::Point,
+    b: tracker_core::Point,
+    meters: f64,
+) -> Result<tracker_core::Calibration, String> {
+    let px = (a.x - b.x).hypot(a.y - b.y);
+    if px < MIN_SCALE_PX {
+        return Err(format!("the two clicks are {px:.1} px apart"));
+    }
+    tracker_core::Calibration::new(a, b, meters).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -570,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn third_click_restarts_the_pair() {
+    fn the_second_click_ends_the_mode_and_a_third_changes_nothing() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
@@ -578,15 +589,54 @@ mod tests {
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(200.0, 0.0));
-        // Third click: starts a fresh pair rather than being treated as a
-        // second point of the old one.
+        assert_eq!(state.mode, Mode::ViewOnly);
+        let set = state.calibration;
+        assert!(set.is_some());
+        // As the second half of a double click does.
         state.place_calibration_point(tracker_core::Point::new(50.0, 50.0));
-        match state.mode {
-            Mode::Calibrating { first_point, .. } => {
-                assert_eq!(first_point, Some(tracker_core::Point::new(50.0, 50.0)));
-            }
-            _ => panic!("expected Calibrating mode"),
-        }
+        assert_eq!(state.mode, Mode::ViewOnly);
+        assert_eq!(state.calibration, set);
+    }
+
+    #[test]
+    fn a_new_pair_starts_with_the_length_measured_last() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        state.set_calibration_length(0.35);
+        state.toggle_calibrating();
+        let Mode::Calibrating {
+            first_point,
+            known_length_meters,
+        } = state.mode
+        else {
+            panic!("expected Calibrating mode")
+        };
+        assert_eq!(first_point, None);
+        assert!((known_length_meters - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn two_clicks_almost_on_one_spot_leave_an_earlier_calibration_as_it_was() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        let (set, line) = (state.calibration, state.last_calibration_segment);
+
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(40.0, 40.0));
+        state.place_calibration_point(tracker_core::Point::new(40.0, 49.0));
+        assert!(state.scale_error().is_some());
+        assert!(matches!(state.mode, Mode::Calibrating { .. }));
+        assert_eq!(state.calibration, set);
+        assert_eq!(state.last_calibration_segment, line);
+
+        state.place_calibration_point(tracker_core::Point::new(40.0, 40.0));
+        state.place_calibration_point(tracker_core::Point::new(40.0, 50.0));
+        assert!(state.scale_error().is_none());
+        assert_ne!(state.calibration, set);
     }
 
     #[test]
@@ -663,7 +713,6 @@ mod tests {
         let before = state.calibration;
         // Calibrate reopened: nothing placed yet.
         state.toggle_calibrating();
-        state.toggle_calibrating();
         state.set_calibration_length(0.2);
         assert_eq!(state.calibration, before);
         // A new pair with only its first point placed.
@@ -682,6 +731,7 @@ mod tests {
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
         let before = state.calibration;
+        state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.set_calibration_length(0.3);
         assert_eq!(state.calibration, before);
