@@ -131,6 +131,9 @@ pub fn tracker_config(tuning: TrackerTuning) -> TemplateTrackerConfig {
 /// its own default (`DEFAULT_REACQUIRE_MIN_SCORE`, tuned to 0.5) and its
 /// own `--reacquire-min-score` CLI override, independent of
 /// `--update-threshold`.
+/// The floor is a ZNCC score, so the tracking run drops it
+/// (`TrackingSessionConfig::without_reacquire_min_score`) unless the resolved
+/// tracker is Template.
 /// `max_reacquire_distance` (10.2b) is always set to `2 * search_radius`: a
 /// genuine reacquisition should land within the tracker's own search window
 /// plus some slack for drift during the gap, whereas a false lock onto

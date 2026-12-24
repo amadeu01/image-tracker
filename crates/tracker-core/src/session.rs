@@ -47,6 +47,13 @@ impl TrackingSessionConfig {
         self.reacquire_min_score
     }
 
+    /// The same configuration with no mid-gap score floor, for a tracker
+    /// whose `StepOutcome` score is not on the scale the floor was tuned on.
+    pub fn without_reacquire_min_score(mut self) -> Self {
+        self.reacquire_min_score = None;
+        self
+    }
+
     /// Maximum distance (pixels) a mid-gap `Found` may be from the last
     /// tracked position and still count as reacquisition (10.2b). `None`
     /// (the default) disables this guard. Set from the app to roughly
