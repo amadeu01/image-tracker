@@ -7,6 +7,7 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 use tracker_core::{LiftClassification, LiftType, Point, SeedProposal};
 
+use super::state::test_support::state_with_failed_export;
 use super::state::AppState;
 use super::*;
 use crate::ffprobe::VideoMetadata;
@@ -226,6 +227,48 @@ fn a_run_gives_the_picture_the_room_that_a_proposal_needed() {
         let text = window.state().banner_text();
         assert!(shown.texts.iter().any(|(t, _)| *t == text), "{size:?}");
     }
+}
+
+#[test]
+fn an_error_of_two_lines_is_readable_after_a_run() {
+    let mut window = Window::open(MIN_WINDOW_SIZE);
+    let file = "/Volumes/Training/Videos/2026/heavy singles and back-off sets/squat, third set.csv";
+    let error = format!("could not write {file}: Permission denied (os error 13)");
+    *window.state() = state_with_failed_export(&error);
+
+    let shown = window.settle();
+
+    let text = window.state().banner_text();
+    let place = shown.texts.iter().find(|(t, _)| *t == text);
+    let (_, place) = place.expect("wholly in sight");
+    assert!(place.height() > 20.0, "one line proves nothing: {place:?}");
+}
+
+#[test]
+fn no_bar_found_while_calibrating_asks_for_no_seed() {
+    let mut window = Window::open(LARGE);
+    window.state().toggle_calibrating();
+
+    window.send(PrepassMessage::Done(Ok(None)));
+
+    let text = window.state().banner_text();
+    assert!(text.starts_with("Could not find the bar automatically.\nClick one edge"));
+}
+
+#[test]
+fn the_rings_label_is_never_wider_than_the_picture() {
+    let mut window = Window::open(MIN_WINDOW_SIZE);
+    window.state().choose_lift(LiftType::Bench);
+
+    let shown = window.send(found());
+    let shown = window.click(shown.button("Show the bar").expect("not seen yet"));
+
+    let label = shown
+        .texts
+        .iter()
+        .filter(|(t, _)| t.contains("chosen by you") && t.contains("Proposed bar"))
+        .find(|(_, r)| shown.picture.expand(0.5).contains_rect(*r));
+    assert!(label.is_some(), "{:?}", shown.texts);
 }
 
 #[test]

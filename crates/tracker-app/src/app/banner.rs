@@ -16,7 +16,7 @@ use super::state::{AppState, Mode, Phase};
 /// nothing it says moves the picture under the person's pointer. Until the
 /// first run it has room for a proposed bar, afterwards for two lines.
 const HEIGHT_BEFORE_A_RUN: f32 = 96.0;
-const HEIGHT_SINCE_A_RUN: f32 = 32.0;
+const HEIGHT_SINCE_A_RUN: f32 = 44.0;
 
 /// What the user asked for through the banner's buttons. `Confirm` is handled
 /// by `TrackerApp` (it also needs the frame cache for the tracker suggestion);
