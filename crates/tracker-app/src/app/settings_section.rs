@@ -420,8 +420,8 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
             }
         });
 
-    for (reason, labels) in excluded_by_reason(&rows) {
-        ui.weak(format!("{}: {reason}", labels.join(", ")));
+    for (reason, names) in excluded_by_reason(&rows) {
+        ui.weak(format!("{}: {reason}", names.join(", ")));
     }
 
     if winner.is_none() {
@@ -439,16 +439,23 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
     }
 }
 
-/// The rows that cannot be recommended, grouped by why, in row order.
+/// The rows that cannot be recommended, grouped by why, in row order. A
+/// verdict on a whole tracker is listed under its name, not once per filter.
 fn excluded_by_reason(rows: &[crate::compare::BenchmarkRow]) -> Vec<(&str, Vec<String>)> {
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
     for row in rows {
         let Some(reason) = row.excluded_reason() else {
             continue;
         };
+        let name = match row.strategy.tracker {
+            TrackerSelection::Color if row.ran() && row.gated_reason.is_some() => "Color".into(),
+            TrackerSelection::Circle if row.ran() && row.gated_reason.is_some() => "Circle".into(),
+            _ => row.strategy.label(),
+        };
         match groups.iter_mut().find(|(seen, _)| *seen == reason) {
-            Some((_, labels)) => labels.push(row.strategy.label()),
-            None => groups.push((reason, vec![row.strategy.label()])),
+            Some((_, names)) if !names.contains(&name) => names.push(name),
+            Some(_) => {}
+            None => groups.push((reason, vec![name])),
         }
     }
     groups

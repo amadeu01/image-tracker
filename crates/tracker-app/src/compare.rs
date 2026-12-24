@@ -347,17 +347,10 @@ pub fn recommend(results: &[StrategyMetrics]) -> Option<usize> {
 /// - `Template`/`Auto` are never gated.
 pub fn gate_reason(tracker: TrackerSelection, suggestion: Option<TrackerKind>) -> Option<String> {
     match tracker {
-        TrackerSelection::Circle => Some(
-            "Circle is a documented negative result (PLAN 17.5): 17%/0% accuracy vs Template's \
-             85%/100% on the graded test videos. Kept for its research value, not recommended as \
-             a default."
-                .to_string(),
-        ),
-        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => Some(
-            "seed color is not distinct from the background per suggest_tracker (would \
-             recommend Template instead); Color is not recommended for this seed."
-                .to_string(),
-        ),
+        TrackerSelection::Circle => Some("not reliable enough to recommend yet".to_string()),
+        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => {
+            Some("the marker's colour does not stand out from the background".to_string())
+        }
         _ => None,
     }
 }
@@ -426,7 +419,7 @@ pub fn run_strategy(
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index, &AtomicBool::new(false))
         .map_err(|e| format!("failed to decode up to seed frame: {e}"))?
-        .ok_or_else(|| "video ended before reaching the seed frame".to_string())?;
+        .ok_or_else(|| "the video ends before the seed frame".to_string())?;
 
     let mut note = None;
     let mut suggestion = None;
@@ -439,8 +432,8 @@ pub fn run_strategy(
         suggestion = Some(suggested);
         if suggested == TrackerKind::Template {
             note = Some(
-                "seed color is not distinct from the background per suggest_tracker \
-                 (would recommend Template); running Color anyway for comparison"
+                "Template is the better choice for this seed; Color was still tested for \
+                 comparison"
                     .to_string(),
             );
         }
@@ -450,14 +443,15 @@ pub fn run_strategy(
     let tracker_config = tracking::tracker_config(tuning.clone());
     let color_tracker_config = tracking::color_tracker_config(tuning);
 
+    const AT_THE_EDGE: &str = "the seed is too close to the edge of the picture";
     let mut tracker = match strategy.tracker {
         TrackerSelection::Template => AnyTracker::Template(
             TemplateTracker::new(&seed_frame, seed_position, tracker_config)
-                .map_err(|e| format!("seed patch out of bounds: {e:?}"))?,
+                .map_err(|_| AT_THE_EDGE)?,
         ),
         TrackerSelection::Color => AnyTracker::Color(
             ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config)
-                .map_err(|e| format!("seed patch out of bounds for color model: {e:?}"))?,
+                .map_err(|_| AT_THE_EDGE)?,
         ),
         TrackerSelection::Circle => AnyTracker::Circle(
             CircleTracker::new(
@@ -465,7 +459,7 @@ pub fn run_strategy(
                 seed_position,
                 tracking::default_circle_tracker_config(),
             )
-            .map_err(|e| format!("no circle found at seed: {e:?}"))?,
+            .map_err(|_| "no plate rim found at the seed")?,
         ),
         TrackerSelection::Auto => unreachable!("strategy_matrix never produces Auto"),
     };
@@ -501,6 +495,14 @@ pub fn run_strategy(
         }
     }
 
+    if outcomes.is_empty() {
+        return Err(if frames == 0 {
+            "no frames were asked for".to_string()
+        } else {
+            "the video ends at the seed frame".to_string()
+        });
+    }
+
     Ok(StrategyRun {
         strategy,
         outcomes,
@@ -532,6 +534,18 @@ impl BenchmarkRow {
         } else {
             Some(self.note.as_deref().unwrap_or("processed no frame"))
         }
+    }
+}
+
+/// The row of a strategy that could not run. Only Circle's verdict holds
+/// without having looked at the seed.
+fn failed_row(strategy: Strategy, error: &str, coast_limit: u32) -> BenchmarkRow {
+    BenchmarkRow {
+        strategy,
+        metrics: compute_metrics(&[], coast_limit),
+        note: Some(format!("could not run: {error}")),
+        gated_reason: gate_reason(strategy.tracker, None)
+            .filter(|_| strategy.tracker == TrackerSelection::Circle),
     }
 }
 
@@ -576,12 +590,7 @@ pub fn run_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
+                Err(e) => failed_row(strategy, &e, coast_limit),
             }
         })
         .collect()
@@ -801,12 +810,7 @@ pub fn spawn_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
+                Err(e) => failed_row(strategy, &e, coast_limit),
             }
         });
     });
@@ -1091,12 +1095,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
                     gated_reason: run.gated_reason,
                 }
             }
-            Err(e) => BenchmarkRow {
-                strategy,
-                metrics: compute_metrics(&[], coast_limit),
-                note: Some(format!("strategy failed: {e}")),
-                gated_reason: gate_reason(strategy.tracker, None),
-            },
+            Err(e) => failed_row(strategy, &e, coast_limit),
         };
         rows.push(row);
     }
@@ -1446,6 +1445,54 @@ mod tests {
 
         assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
         assert!(format_table(&[failed]).contains("recommendation: none (no strategy ran)"));
+    }
+
+    // --- what a lifter reads ---
+
+    #[test]
+    fn reasons_for_ruling_a_strategy_out_are_in_plain_words() {
+        for (tracker, expected) in [
+            (
+                TrackerSelection::Circle,
+                "not reliable enough to recommend yet",
+            ),
+            (
+                TrackerSelection::Color,
+                "the marker's colour does not stand out from the background",
+            ),
+        ] {
+            assert_eq!(gate_reason(tracker, None).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_color_strategy_with_no_frame_to_test_shows_that_as_its_failure() {
+        let dir = TempDir::new("compare-no-frame");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+
+        // The seed is on the last of the 10 frames.
+        let rows = run_benchmark(
+            &video,
+            64,
+            48,
+            9,
+            Point::new(32.0, 24.0),
+            3,
+            10,
+            1,
+            0.1,
+            5,
+            &TrackerTuning::default(),
+        );
+
+        let color = &rows[1];
+        assert_eq!(color.strategy.tracker, TrackerSelection::Color);
+        assert_eq!(
+            color.excluded_reason(),
+            Some("could not run: the video ends at the seed frame")
+        );
+        assert_eq!(color.gated_reason, None);
     }
 
     // --- --out ---
