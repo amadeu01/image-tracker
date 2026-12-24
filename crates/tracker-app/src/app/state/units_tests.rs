@@ -235,3 +235,14 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     assert!(!state.exports_predate_calibration());
     assert!(!shows(&mut state, MIXED_NOTE));
 }
+
+#[test]
+fn a_rewrite_that_is_still_running_is_not_said_to_have_failed() {
+    let dir = TempDir::new("rewrite-running");
+    let (mut state, _) = state_with_stale_files(dir.path());
+    state.start_data_rewrite();
+    assert!(state.is_exporting());
+    assert!(!shows(&mut state, MIXED_NOTE));
+    finish(&mut state);
+    assert!(!shows(&mut state, MIXED_NOTE));
+}

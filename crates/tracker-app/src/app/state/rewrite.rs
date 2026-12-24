@@ -30,10 +30,10 @@ impl AppState {
         };
     }
 
-    /// Whether the data files may be of two Calibrations, a rewrite of them
-    /// not having finished whole.
+    /// Whether the data files may be of two Calibrations, because the last
+    /// rewrite of them ended without writing every file.
     pub fn data_files_may_be_mixed(&self) -> bool {
-        self.data_files_unsettled
+        self.data_files_unsettled && self.exporting_kind() != Some(ExportKind::DataRewrite)
     }
 
     /// Whether the overlay video listed was made under another Calibration
