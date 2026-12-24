@@ -82,7 +82,9 @@ where
     }
     Ok(propose_seed(
         &detections,
-        &SeedProposalConfig::default_config(),
+        &SeedProposalConfig::builder()
+            .frames_per_second(decoder.frames_per_second())
+            .build(),
     ))
 }
 
@@ -98,6 +100,7 @@ pub fn lift_after_tracking(
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
+            t_seconds: p.t_seconds,
             position: p.position,
             plate_diameter_px,
         })

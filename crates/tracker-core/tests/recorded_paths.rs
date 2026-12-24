@@ -39,6 +39,7 @@ impl Recording {
             .iter()
             .map(|p| TrackPoint {
                 frame_index: p.frame_index,
+                t_seconds: p.t_seconds,
                 position: p.position,
                 plate_diameter_px: self.plate_px,
             })

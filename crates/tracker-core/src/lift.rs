@@ -28,6 +28,8 @@ pub enum LiftType {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackPoint {
     pub frame_index: u64,
+    /// When the frame shows, in seconds from the start of the clip.
+    pub t_seconds: f64,
     pub position: Point,
     pub plate_diameter_px: f64,
 }
@@ -167,21 +169,27 @@ fn squat_or_bench(depth: f64) -> LiftClassification {
     }
 }
 
-/// Frames of stillness that show the bar was resting when first seen (a
-/// second at 30 fps).
-const REST_FRAMES: u64 = 30;
+/// Stillness that shows the bar was resting when first seen.
+const REST_SECONDS: f64 = 1.0;
 
-/// Whether the track starts with the bar resting for `REST_FRAMES`: every
-/// point of them within `tolerance` pixels of the first.
+/// Whether the track starts with the bar resting for `REST_SECONDS`: every
+/// point up to the first one that far in within `tolerance` pixels of the
+/// first.
 fn rests_at_start(track: &[TrackPoint], tolerance: f64) -> bool {
-    let (Some(first), Some(last)) = (track.first(), track.last()) else {
+    let Some(first) = track.first() else {
         return false;
     };
-    last.frame_index >= first.frame_index + REST_FRAMES
-        && track
-            .iter()
-            .take_while(|p| p.frame_index <= first.frame_index + REST_FRAMES)
-            .all(|p| (p.position.y - first.position.y).abs() <= tolerance)
+    // Times are quotients of frame numbers: a whole second may come out a
+    // hair short.
+    let rested = first.t_seconds + REST_SECONDS - 1e-6;
+    track
+        .iter()
+        .position(|p| p.t_seconds >= rested)
+        .is_some_and(|end| {
+            track[..=end]
+                .iter()
+                .all(|p| (p.position.y - first.position.y).abs() <= tolerance)
+        })
 }
 
 /// What a path says whose plate the top edge cuts off, or `None`: a squat, or
@@ -299,6 +307,7 @@ mod tests {
             .enumerate()
             .map(|(i, &y)| TrackPoint {
                 frame_index: i as u64,
+                t_seconds: i as f64 / 30.0,
                 position: Point::new(100.0, y),
                 plate_diameter_px: 100.0,
             })
@@ -441,5 +450,61 @@ mod tests {
     fn a_squat_first_seen_at_the_bottom_is_not_a_deadlift() {
         let c = classify_lift(&moves(0, &[600.0, 400.0, 600.0, 400.0]), &cfg());
         assert_ne!(c.lift, LiftType::Deadlift, "{}", c.reason);
+    }
+
+    /// The path through `knots` of (seconds since the knot before, y), seen
+    /// at `fps` frames per second, keeping every `every`th frame.
+    fn filmed(fps: f64, every: usize, start_y: f64, knots: &[(f64, f64)]) -> Vec<TrackPoint> {
+        let at = |t: f64| {
+            let (mut from, mut y) = (0.0, start_y);
+            for &(seconds, to) in knots {
+                if t <= from + seconds {
+                    return y + (to - y) * (t - from) / seconds;
+                }
+                (from, y) = (from + seconds, to);
+            }
+            y
+        };
+        let seconds: f64 = knots.iter().map(|k| k.0).sum();
+        (0..=(seconds * fps) as usize)
+            .step_by(every)
+            .map(|i| TrackPoint {
+                frame_index: i as u64,
+                t_seconds: i as f64 / fps,
+                position: Point::new(100.0, at(i as f64 / fps)),
+                plate_diameter_px: 100.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_answer_does_not_depend_on_the_frame_rate_or_on_thinning() {
+        // (what happens, start y, knots, the lift). A pause of 0.7 s is not a
+        // rest; one of 1.3 s is.
+        let pull = [(1.0, 200.0), (1.0, 500.0)];
+        let after = |rest: f64| [&[(rest, 500.0)], &pull[..]].concat();
+        let cut_off = [(1.0, 20.0), (1.0, 400.0), (1.0, 20.0)];
+        let cases = [
+            (
+                "a pull after a 1.3 s rest",
+                500.0,
+                after(1.3),
+                LiftType::Deadlift,
+            ),
+            ("a pull after 0.7 s", 500.0, after(0.7), LiftType::Unknown),
+            ("a cut-off squat", 400.0, cut_off.to_vec(), LiftType::Squat),
+        ];
+        for (what, start_y, knots, lift) in &cases {
+            for fps in [24.0, 30.0, 60.0] {
+                for every in [1, 4, 8] {
+                    let c = classify_lift(&filmed(fps, every, *start_y, knots), &cfg());
+                    assert_eq!(
+                        c.lift, *lift,
+                        "{what} at {fps} fps, every {every}: {}",
+                        c.reason
+                    );
+                }
+            }
+        }
     }
 }
