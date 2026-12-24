@@ -12,11 +12,12 @@
 # file, because a weakened test shows up only there.
 #
 # For `core`, a mutant fails the run only if the change made it a miss. When
-# anything is missed, the files with a miss are mutated whole, both as they are
-# now and as they are on the base, and what was missed on the base is taken off,
-# matching by file, function and replacement (not by line number) and counting
-# duplicates. A renamed function or a moved file therefore makes its old misses
-# look new: the run fails and says so. The base results are kept in target/mutants-base/<commit>,
+# anything is missed, the functions with a miss are mutated whole, both as they
+# are now and as they are on the base, and what was missed on the base is taken
+# off, matching by file, function and replacement (not by line number) and
+# counting duplicates (scripts/mutants-select.py). A renamed function or a moved
+# file therefore makes its old misses look new: the run fails and says so. The
+# base results are kept in target/mutants-base/<commit>,
 # so they are worked out once per base. There is no committed list of known
 # misses: it would be a list of exceptions.
 #
@@ -96,17 +97,13 @@ whole_file() {
 }
 
 : >"$DIFF"
-# The files that are mutated whole already.
-: >"$OUT/whole.txt"
 while IFS= read -r file; do
   old="$(git show "$BASE:$file" 2>/dev/null || true)"
   if [ -z "$old" ]; then
-    echo "$file" >>"$OUT/whole.txt"
     whole_file "$file" >>"$DIFF"
   elif [ "$1" = core ] &&
     [ "$(printf '%s\n' "$old" | test_part)" != "$(test_part <"$file")" ]; then
     echo "Tests changed in $file: mutating the whole file."
-    echo "$file" >>"$OUT/whole.txt"
     whole_file "$file" >>"$DIFF"
   else
     git -c core.quotePath=false diff --no-ext-diff --no-renames \
@@ -147,68 +144,84 @@ if [ ! -s "$MISSED" ]; then
   finish 0
 fi
 
-files="$(cut -d: -f1 "$MISSED" | sort -u)"
+# Function is compared with function: a new miss on a changed line must not be
+# hidden by an old one of the same kind on a line that did not change.
+select_() { python3 -I "$PWD/scripts/mutants-select.py" "$@"; }
 
-# Whole is compared with whole: a new miss on a changed line must not be hidden
-# by an old one of the same kind on a line that did not change.
+# Fills `args` with the `--file` of each unit and `--re` of each of its mutants
+# in the list $1. False when there is no mutant to run.
+args_for() {
+  local file pattern
+  args=()
+  while IFS= read -r file; do
+    args+=(--file "$file")
+  done < <(cut -f1 "$2" | sort -u)
+  select_ patterns "$1" "$2" >"$OUT/patterns.txt"
+  [ -s "$OUT/patterns.txt" ] || return 1
+  while IFS= read -r pattern; do
+    args+=(--re "$pattern")
+  done <"$OUT/patterns.txt"
+}
+
+files="$(cut -d: -f1 "$MISSED" | sort -u)"
 args=()
-partly=false
 while IFS= read -r file; do
   args+=(--file "$file")
-  grep -qxF -- "$file" "$OUT/whole.txt" || partly=true
 done <<<"$files"
-if [ "$partly" = true ]; then
-  echo "Mutating the whole of the files with a miss."
+cargo mutants --list --json --package "$PACKAGE" "${args[@]}" >"$OUT/list.json"
+select_ units "$OUT/list.json" "$MISSED" >"$OUT/units.txt"
+echo "With a miss:"
+sed 's/\t/: /' "$OUT/units.txt"
+
+# The run on the changed lines may have tested all of these functions already.
+if ! select_ covered "$OUT/list.json" "$OUT/units.txt" "$OUT/mutants.out/mutants.json"; then
+  echo "Mutating the whole of these functions."
+  args_for "$OUT/list.json" "$OUT/units.txt"
   whole_status=0
   cargo mutants --package "$PACKAGE" "${args[@]}" \
     --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/whole-run" || whole_status=$?
   if ! finished "$whole_status"; then
-    echo "cargo mutants failed on the whole files (exit $whole_status)."
+    echo "cargo mutants failed on the whole functions (exit $whole_status)."
     exit "$whole_status"
   fi
   MISSED="$OUT/whole-run/mutants.out/missed.txt"
 fi
 
-# What the base already misses in those files.
+# What the base already misses in those functions. One that is new or renamed has
+# no mutants there, so all its misses are new.
 CACHE="$PWD/target/mutants-base/$BASE"
 mkdir -p "$CACHE"
-todo=()
-while IFS= read -r file; do
-  if git cat-file -e "$BASE:$file" 2>/dev/null &&
-    [ ! -f "$CACHE/${file//\//__}.missed" ]; then
-    todo+=("$file")
+select_ todo "$OUT/units.txt" "$CACHE" >"$OUT/todo.txt"
+on_base=()
+while IFS=$'\t' read -r file function; do
+  [ -n "$file" ] || continue
+  if git cat-file -e "$BASE:$file" 2>/dev/null; then
+    printf '%s\t%s\n' "$file" "$function" >>"$OUT/todo-base.txt"
+    on_base+=(--file "$file")
   fi
-done <<<"$files"
+done <"$OUT/todo.txt"
 
-if [ "${#todo[@]}" -ne 0 ]; then
-  echo "Mutating the same files on the base, to see what was missed already."
+if [ "${#on_base[@]}" -ne 0 ]; then
   mkdir -p "$OUT/base-tree"
   git archive "$BASE" -- Cargo.toml Cargo.lock crates | tar -x -C "$OUT/base-tree"
-  args=()
-  for file in "${todo[@]}"; do
-    args+=(--file "$file")
-  done
-  base_status=0
-  cargo mutants --dir "$OUT/base-tree" --package "$PACKAGE" "${args[@]}" \
-    --config "$PWD/.cargo/mutants.toml" \
-    --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/base-run" || base_status=$?
-  if ! finished "$base_status"; then
-    echo "cargo mutants failed on the base (exit $base_status)."
-    exit "$base_status"
+  cargo mutants --list --json --dir "$OUT/base-tree" --package "$PACKAGE" "${on_base[@]}" \
+    --config "$PWD/.cargo/mutants.toml" >"$OUT/base-list.json"
+  : >"$OUT/base-run-missed.txt"
+  if args_for "$OUT/base-list.json" "$OUT/todo-base.txt"; then
+    echo "Mutating the same functions on the base, to see what was missed already."
+    base_status=0
+    cargo mutants --dir "$OUT/base-tree" --package "$PACKAGE" "${args[@]}" \
+      --config "$PWD/.cargo/mutants.toml" \
+      --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/base-run" || base_status=$?
+    if ! finished "$base_status"; then
+      echo "cargo mutants failed on the base (exit $base_status)."
+      exit "$base_status"
+    fi
+    cp "$OUT/base-run/mutants.out/missed.txt" "$OUT/base-run-missed.txt"
   fi
-  for file in "${todo[@]}"; do
-    awk -v prefix="$file:" 'index($0, prefix) == 1' \
-      "$OUT/base-run/mutants.out/missed.txt" >"$CACHE/${file//\//__}.missed"
-  done
+  select_ split "$OUT/base-list.json" "$OUT/base-run-missed.txt" "$OUT/todo-base.txt" "$CACHE"
 fi
-
-: >"$OUT/base-missed.txt"
-while IFS= read -r file; do
-  cached="$CACHE/${file//\//__}.missed"
-  if [ -f "$cached" ]; then
-    cat "$cached" >>"$OUT/base-missed.txt"
-  fi
-done <<<"$files"
+select_ cached "$OUT/units.txt" "$CACHE" >"$OUT/base-missed.txt"
 
 # `comm` pairs lines one to one, so a second miss of the same kind is new. The
 # sorted lists go to files: a failure inside `<(...)` would be lost.
