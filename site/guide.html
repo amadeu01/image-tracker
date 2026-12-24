@@ -38,7 +38,7 @@
 <div class="toc-title">On this page</div>
 <ul>
 <li><a href="#before">Before you start</a>
-<ul><li><a href="#need">What you need</a></li><li><a href="#filming">How to film</a></li></ul>
+<ul><li><a href="#need">What you need</a></li><li><a href="#install">Install the app</a></li><li><a href="#filming">How to film</a></li></ul>
 </li>
 <li><a href="#first-video">Your first video (app)</a>
 <ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
@@ -63,15 +63,35 @@
 <p class="section-kicker">Usage guide</p>
 <h1>How to use image-tracker</h1>
 <p class="guide-lead">You film a set. You click the bar once. The app follows it and tells you how many reps you did, how deep they were and how fast the bar moved.</p>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. Some screens and numbers differ. To match the guide, <a href="index.html#cli">build from source</a>.</div>
+<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. Some screens and numbers differ. To match the guide, <a href="#install">build from source</a>.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
 <li>A recorded video of your set. The app works on files, not on a live camera.</li>
 <li><code>ffmpeg</code> and <code>ffprobe</code> installed. On macOS: <code>brew install ffmpeg</code>. On Ubuntu or Debian: <code>sudo apt install ffmpeg</code>.</li>
-<li>The app itself. See <a href="index.html#cli">Install</a>. The open dialog accepts mp4, mov, mkv, avi and webm files.</li>
+<li>The app itself. See <a href="#install">Install the app</a>. The open dialog accepts mp4, mov, mkv, avi and webm files.</li>
 <li>Write access to the folder that holds the video. The app saves its results there.</li>
 </ul>
+<h3 id="install">Install the app <a class="anchor" href="#install" aria-label="Link to section: Install the app">#</a></h3>
+<p>There are ready-made downloads for two kinds of computer only: <strong>Linux x86_64</strong> and <strong>macOS on Apple Silicon</strong>. On anything else, build from source. We have not tested Windows.</p>
+<p><strong>Download.</strong> Get the <code>.tar.gz</code> for your computer from the <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">latest release</a>. In a terminal, unpack it and go into the folder. On a Mac:</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.7.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.7.0-aarch64-apple-darwin
+xattr -d com.apple.quarantine ./tracker-app
+./tracker-app</code></pre></div>
+<p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
+<p><strong>Build from source.</strong> You need:</p>
+<ul>
+<li>Rust, installed with <a href="https://rustup.rs" target="_blank" rel="noopener">rustup</a>.</li>
+<li><code>git</code> and a C linker. On macOS, <code>xcode-select --install</code> gives you both. On Ubuntu or Debian: <code>sudo apt install git build-essential</code>.</li>
+<li><code>ffmpeg</code>, as above.</li>
+</ul>
+<p>Open a new terminal after installing Rust, then:</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>git clone https://github.com/amadeu01/image-tracker.git
+cd image-tracker
+cargo build --release
+./target/release/tracker-app</code></pre></div>
+<p>The program ends up at <code>target/release/tracker-app</code>. The first build takes a few minutes. To be able to type just <code>tracker-app</code> from any folder, run <code>cargo install --path crates/tracker-app</code>.</p>
 <h3 id="filming">How to film so tracking works <a class="anchor" href="#filming" aria-label="Link to section: How to film so tracking works">#</a></h3>
 <ul>
 <li><strong>Keep the camera still.</strong> Use a tripod or lean the phone on something solid. The app cannot tell camera movement from bar movement.</li>
@@ -84,7 +104,7 @@
 </ul>
 <h2 id="first-video">Your first video in the app <a class="anchor" href="#first-video" aria-label="Link to section: Your first video in the app">#</a></h2>
 <p>The videos below are the app&rsquo;s own screenshots, played at normal speed. Faces and the gym background are pixelated for privacy; the app still read the untouched pictures. The mouse pointer is drawn in.</p>
-<p>Start the app with no file, or give it a video:</p>
+<p>Start the app with no file, or give it a video. The commands below assume <code>tracker-app</code> is on your <code>PATH</code>. From a download, type <code>./tracker-app</code> in the unpacked folder. From a build, type <code>./target/release/tracker-app</code> in the repository folder.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app
 tracker-app path/to/squat.mp4</code></pre></div>
 <p>The window has the same parts all the way through. A <strong>toolbar</strong> at the top has the buttons. A <strong>banner</strong> under it says what a click will do now. The <strong>video</strong> is in the middle. A <strong>side panel</strong> is on the right. At the bottom are the frame slider and a one-line status bar.</p>
@@ -190,7 +210,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </ul>
 <p>No gaps does not prove the path is right. The app can follow the wrong thing and be sure of it.</p>
 <h3 id="check">Check the results against the video <a class="anchor" href="#check" aria-label="Link to section: Check the results against the video">#</a></h3>
-<p>Always watch the overlay, or loop each rep. Here is a real example from one of our test clips.</p>
+<p>Always watch the overlay, or loop each rep. Here is a real example. It comes from the test clip <code>test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4</code>, the whole clip. It is not the clip in the results video above, where all 8 reps are real.</p>
 <div class="callout-box">
 <p>The app reports <strong>8 reps</strong>. The set was really <strong>7 full reps and a try at an 8th</strong>.</p>
 <ul>
@@ -236,7 +256,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
     <source src="assets/video/guide-reseed.mp4" type="video/mp4">
     <a href="assets/video/guide-reseed.mp4">Download the video</a>
   </video>
-  <figcaption>12 seconds. We painted a grey box over the plate for a moment to force a loss. With auto-resume unticked, tracking stops. Click where the bar is, press Resume, and the run goes on.</figcaption>
+  <figcaption>12 seconds. We painted a grey box over the plate to force a loss. With auto-resume unticked, tracking stops. The plate is still behind the box here, so we click where we know it is, then press Resume. With your own video, if you cannot see the bar on that frame, press Continue instead.</figcaption>
 </figure>
 <h3 id="retrack">Re-track and New session <a class="anchor" href="#retrack" aria-label="Link to section: Re-track and New session">#</a></h3>
 <p><strong>Re-track</strong> runs again from your first Seed with the same Calibration. Use it after you change a setting or calibrate late. It replaces the saved files.</p>
@@ -245,7 +265,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h2 id="cli">Command line <a class="anchor" href="#cli" aria-label="Link to section: Command line">#</a></h2>
 <p>The same engine runs without a window. There are four subcommands: <code>track</code>, <code>compare</code>, <code>grade</code> and <code>advise</code>.</p>
 <h3 id="cli-setup">Setup <a class="anchor" href="#cli-setup" aria-label="Link to section: Setup">#</a></h3>
-<p>The examples run in a folder that holds copies of the repository&rsquo;s test clips, so the repository stays clean. Run them from the repository root:</p>
+<p>The examples run in a folder that holds copies of the repository&rsquo;s test clips. Run them from the repository root:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>cargo install --path crates/tracker-app
 mkdir try
 cp test_videos/*.mp4 try/
@@ -458,7 +478,7 @@ reps -&gt; out/v4-trimmed/v4-trimmed.reps.csv / out/v4-trimmed/v4-trimmed.reps.j
 <dl class="trouble">
 <dt>What you see</dt><dd>Track, Re-track, New session or Export does not react.</dd>
 <dt>Why</dt><dd>One job runs at a time: tracking, exporting or testing strategies. Track also needs a Seed. Resume needs a click on the paused frame.</dd>
-<dt>What to do</dt><dd>Rest the mouse on the button: it says what it is waiting for. A Seed click made while the frame is still loading is ignored; click again when the picture shows.</dd>
+<dt>What to do</dt><dd><strong>Track</strong> needs a Seed. <strong>Resume</strong> needs a click on the paused frame. Neither shows a message about this. Track, Re-track, New session, Export, Test strategies and Apply winner also wait for a running job, and only then does resting the mouse on them say so. Place Seed and Calibrate are also grey while tracking runs, without a message. A Seed click made while the frame is still loading is ignored; click again when the picture shows.</dd>
 </dl>
 <h3 id="t-files">Saved files are old, replaced or missing <a class="anchor" href="#t-files" aria-label="Link to section: Saved files are old, replaced or missing">#</a></h3>
 <dl class="trouble">
