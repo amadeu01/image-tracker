@@ -203,8 +203,14 @@ impl AppState {
         counting_start_note(frame, self.metadata.fps_num, self.metadata.fps_den)
     }
 
+    /// Whether Track was pressed on this video. The app proposes no bar after
+    /// that.
+    pub fn a_run_has_started(&self) -> bool {
+        self.run_start.is_some()
+    }
+
     /// Remembers how the run that is starting was seeded.
-    pub(super) fn note_run_start(&mut self, seed: Seed) {
+    pub(in crate::app) fn note_run_start(&mut self, seed: Seed) {
         self.run_start = Some(RunStart {
             seed,
             answer: self.app_answer.clone(),

@@ -12,9 +12,11 @@ use super::lift_control;
 use super::palette::{self, BannerKind};
 use super::state::{AppState, Mode, Phase};
 
-/// The banner keeps this height whatever it says, so that nothing it says
-/// moves the picture under the person's pointer.
-const HEIGHT: f32 = 96.0;
+/// The banner's height depends on the step and never on what it says, so that
+/// nothing it says moves the picture under the person's pointer. Until the
+/// first run it has room for a proposed bar, afterwards for two lines.
+const HEIGHT_BEFORE_A_RUN: f32 = 96.0;
+const HEIGHT_SINCE_A_RUN: f32 = 32.0;
 
 /// What the user asked for through the banner's buttons. `Confirm` is handled
 /// by `TrackerApp` (it also needs the frame cache for the tracker suggestion);
@@ -44,6 +46,11 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
         }
     };
     let border = chrome.border;
+    let height = if state.a_run_has_started() {
+        HEIGHT_SINCE_A_RUN
+    } else {
+        HEIGHT_BEFORE_A_RUN
+    };
     egui::TopBottomPanel::top("mode_banner")
         .frame(
             egui::Frame::default()
@@ -52,10 +59,11 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
                 .stroke(egui::Stroke::new(1.0f32, border)),
         )
         .show_separator_line(false)
-        .exact_height(HEIGHT)
+        .exact_height(height)
         .show(ctx, |ui| {
             let scroll = egui::ScrollArea::vertical()
                 .drag_to_scroll(false)
+                .min_scrolled_height(0.0)
                 .auto_shrink(false);
             scroll.show(ui, |ui| {
                 // Design's hint bar is a single contextual sentence, terser

@@ -203,6 +203,32 @@ fn nothing_the_search_says_moves_the_picture() {
 }
 
 #[test]
+fn a_run_gives_the_picture_the_room_that_a_proposal_needed() {
+    for size in [MIN_WINDOW_SIZE, LARGE] {
+        let mut window = Window::open(size);
+        // Without a bar the app waits for a click on it.
+        let before = window.send(PrepassMessage::Done(Ok(None))).picture;
+        window.click(before.center());
+        let seed = window.state().seed().expect("clicked");
+
+        // Away from the picture, or its magnifier is what gets measured.
+        window.frame(vec![egui::Event::PointerGone]);
+
+        window.state().note_run_start(seed);
+
+        let during = window.settle().picture;
+        let won = during.height() - before.height();
+        assert!(won >= 40.0, "{size:?}: {won} points");
+        // The longest instruction is in sight and moves nothing.
+        window.state().toggle_calibrating();
+        let shown = window.settle();
+        assert_eq!(shown.picture, during, "{size:?}");
+        let text = window.state().banner_text();
+        assert!(shown.texts.iter().any(|(t, _)| *t == text), "{size:?}");
+    }
+}
+
+#[test]
 fn the_banners_buttons_fit_in_the_smallest_window() {
     for (what, doing) in DOING {
         let mut window = Window::open(MIN_WINDOW_SIZE);
