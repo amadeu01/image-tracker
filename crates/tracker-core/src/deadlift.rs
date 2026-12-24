@@ -2,7 +2,7 @@
 //! `rep.rs` for the shared phase labelling).
 
 use crate::rep::{
-    label_runs, run_displacement, Phase, PhaseOrder, Rep, RepSegmentationConfig, Run,
+    label_lift_runs, run_displacement, Phase, PhaseOrder, Rep, RepSegmentationConfig, Run,
 };
 use crate::velocity::VelocitySample;
 use std::ops::RangeInclusive;
@@ -11,7 +11,7 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
     if velocity.len() < 2 {
         return Vec::new();
     }
-    let runs = label_runs(velocity, config);
+    let runs = label_lift_runs(velocity, config);
     let height = heights(velocity);
     let mut pulls: Vec<Pull> = Vec::new();
     // Travel of the last counted rep's lowering: the descent an unfinished

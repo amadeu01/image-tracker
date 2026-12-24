@@ -611,9 +611,26 @@ fn a_path_on_which_the_bar_was_lost_names_no_wrong_lift() {
     }
 }
 
+/// When the reps before 60 s start. What is counted later is the phone being
+/// picked up, a known limit.
+fn rep_starts(recording: &Recording, lift: LiftType) -> Vec<f64> {
+    let velocity = recording.velocity();
+    segment_reps_for_lift(lift, &velocity, RepSegmentationConfig::default_config())
+        .iter()
+        .map(|rep| velocity[rep.start_frame_index()].t_seconds)
+        .filter(|&t| t < 60.0)
+        .collect()
+}
+
+fn assert_starts(name: &str, counted: &[f64], starts: &[f64]) {
+    assert_eq!(counted.len(), starts.len(), "{name}: {counted:?}");
+    for (t, start) in counted.iter().zip(starts) {
+        assert!((t - start).abs() < 0.5, "{name}: {counted:?}");
+    }
+}
+
 /// In v4 the tracked point slips for a few frames in the second rep, which
-/// must not lose the rep. What is counted after 60 s is the phone being picked
-/// up, a known limit.
+/// must not lose the rep.
 #[test]
 fn every_rep_of_the_whole_squats_is_counted() {
     for (name, recording, starts) in [
@@ -624,15 +641,16 @@ fn every_rep_of_the_whole_squats_is_counted() {
         ),
         ("v4", V4, &[9.8, 12.7, 17.0, 20.9, 25.1, 29.2, 33.4][..]),
     ] {
-        let velocity = recording.velocity();
-        let counted: Vec<f64> = segment_reps(&velocity, RepSegmentationConfig::default_config())
-            .iter()
-            .map(|rep| velocity[rep.start_frame_index()].t_seconds)
-            .filter(|&t| t < 60.0)
-            .collect();
-        assert_eq!(counted.len(), starts.len(), "{name}: {counted:?}");
-        for (t, start) in counted.iter().zip(starts) {
-            assert!((t - start).abs() < 0.5, "{name}: {counted:?}");
-        }
+        assert_starts(name, &rep_starts(&recording, LiftType::Squat), starts);
     }
+}
+
+/// Without a lift the count is the one from before there were lifts: v4 has
+/// lost its second rep to the slip.
+#[test]
+fn without_a_lift_the_older_clips_are_counted_as_before() {
+    let v3 = rep_starts(&V3, LiftType::Unknown);
+    assert_starts("v3", &v3, &[9.5, 12.7, 15.8, 19.4, 22.6, 27.1, 32.0, 37.5]);
+    let v4 = rep_starts(&V4, LiftType::Unknown);
+    assert_starts("v4", &v4, &[9.8, 17.0, 20.9, 25.1, 29.2, 33.4]);
 }

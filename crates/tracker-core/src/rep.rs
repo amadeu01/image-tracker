@@ -20,9 +20,10 @@
 //!    reps).
 //! 2. **Minimum phase duration** — a run of consecutive `Descending` (or
 //!    `Ascending`) samples shorter than `min_phase_duration_seconds` is
-//!    jitter, not a real phase, and gets folded back into `Idle`. A
-//!    slip that short does not end a phase that goes on afterwards for at
-//!    least `min_displacement`.
+//!    jitter, not a real phase, and gets folded back into `Idle`. When the
+//!    lift is known, a slip that short does not end a phase that goes on
+//!    afterwards for at least `min_displacement`; without a lift it does, so
+//!    that those results stay as they were.
 //! 3. **Idle is free-form** — `Idle` runs of any length/position are
 //!    allowed between and inside reps (rest between reps, or a pause at
 //!    the bottom of a squat); they never need to meet a minimum duration.
@@ -285,9 +286,14 @@ pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) 
     if velocity.len() < 2 {
         return Vec::new();
     }
+    down_first_reps(velocity, &label_runs(velocity, config), config)
+}
 
-    let runs = label_runs(velocity, config);
-
+fn down_first_reps(
+    velocity: &[VelocitySample],
+    runs: &[Run],
+    config: RepSegmentationConfig,
+) -> Vec<Rep> {
     let mut reps = Vec::new();
     let mut i = 0;
     while i < runs.len() {
@@ -345,50 +351,53 @@ pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) 
     reps
 }
 
+fn phase_of(sample: &VelocitySample, config: RepSegmentationConfig) -> Phase {
+    if sample.vy > config.min_velocity {
+        Phase::Descending
+    } else if sample.vy < -config.min_velocity {
+        Phase::Ascending
+    } else {
+        Phase::Idle
+    }
+}
+
 /// Labels each sample Idle/Descending/Ascending (dead-band), folds
 /// too-short runs into Idle, and returns the regrouped runs.
-pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Run> {
-    let raw_labels: Vec<Phase> = velocity
-        .iter()
-        .map(|s| {
-            if s.vy > config.min_velocity {
-                Phase::Descending
-            } else if s.vy < -config.min_velocity {
-                Phase::Ascending
-            } else {
-                Phase::Idle
-            }
-        })
-        .collect();
-
-    let runs = group_runs(&raw_labels);
+fn label_runs(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Run> {
+    let mut labels: Vec<Phase> = velocity.iter().map(|s| phase_of(s, config)).collect();
 
     // Fold Descending/Ascending runs shorter than min_phase_duration back
     // into Idle (jitter, not a real phase).
-    let mut filtered_labels = raw_labels.clone();
-    for run in &runs {
-        if run.phase == Phase::Idle {
-            continue;
-        }
+    for run in group_runs(&labels) {
         let duration = velocity[run.end].t_seconds - velocity[run.start].t_seconds;
         if duration < config.min_phase_duration_seconds {
-            for label in filtered_labels.iter_mut().take(run.end + 1).skip(run.start) {
-                *label = Phase::Idle;
-            }
+            labels[run.start..=run.end].fill(Phase::Idle);
         }
     }
 
     // Regroup now that short runs have been folded into Idle, so adjacent
     // Idle runs merge into one.
-    let runs = group_runs(&filtered_labels);
+    group_runs(&labels)
+}
 
-    // A slip the other way, that short, does not end a phase that then goes on
-    // for a real distance. Bobbing at the top after the way up does end it.
+/// `label_runs` for a known lift: a slip the other way, too short for a phase,
+/// does not end a phase that then goes on for a real distance. Bobbing at the
+/// top after the way up does end it.
+pub(crate) fn label_lift_runs(
+    velocity: &[VelocitySample],
+    config: RepSegmentationConfig,
+) -> Vec<Run> {
+    let runs = label_runs(velocity, config);
+    let mut labels = vec![Phase::Idle; velocity.len()];
+    for run in &runs {
+        labels[run.start..=run.end].fill(run.phase);
+    }
     for w in runs.windows(3) {
         let (phase, pause) = (w[0].phase, &w[1]);
-        let slipped = raw_labels[pause.start..=pause.end]
+        let slipped = velocity[pause.start..=pause.end]
             .iter()
-            .any(|&label| label != Phase::Idle && label != phase);
+            .map(|sample| phase_of(sample, config))
+            .any(|label| label != Phase::Idle && label != phase);
         let duration = velocity[pause.end].t_seconds - velocity[pause.start].t_seconds;
         if pause.phase == Phase::Idle
             && w[2].phase == phase
@@ -396,18 +405,20 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
             && duration < config.min_phase_duration_seconds
             && run_displacement(velocity, &w[2]) >= config.min_displacement
         {
-            filtered_labels[pause.start..=pause.end].fill(phase);
+            labels[pause.start..=pause.end].fill(phase);
         }
     }
-    group_runs(&filtered_labels)
+    group_runs(&labels)
 }
 
 /// Like `segment_reps`, but honours the lift's phase order. `Deadlift` is
 /// concentric-then-eccentric and every pull is its own rep (owner ruling
 /// 2026-10-28): a rep ends when the bar returns to the floor, whether or not
 /// it rests there, so a touch-and-go set counts one rep per pull and each
-/// rep's `concentric_span()` is that pull alone. Every other lift segments
-/// exactly like `segment_reps` (EccentricFirst).
+/// rep's `concentric_span()` is that pull alone. Squat and bench press are
+/// segmented like `segment_reps` (EccentricFirst), but a short slip of the
+/// tracked point does not end a phase (module docs, rule 2). `Unknown` is
+/// exactly `segment_reps`.
 ///
 /// Definitions for the deadlift (heights are measured from where the pull
 /// started, by integrating `vy`):
@@ -446,10 +457,13 @@ pub fn segment_reps_for_lift(
     velocity: &[VelocitySample],
     config: RepSegmentationConfig,
 ) -> Vec<Rep> {
-    if lift != LiftType::Deadlift {
-        return segment_reps(velocity, config);
+    match lift {
+        LiftType::Unknown => segment_reps(velocity, config),
+        LiftType::Squat | LiftType::Bench => {
+            down_first_reps(velocity, &label_lift_runs(velocity, config), config)
+        }
+        LiftType::Deadlift => crate::deadlift::segment(velocity, config),
     }
-    crate::deadlift::segment(velocity, config)
 }
 
 /// Absolute vertical travel over a run, by trapezoidal integration of `vy`
@@ -555,18 +569,36 @@ mod tests {
         crate::velocity::velocity_series(&points, 5, None).unwrap()
     }
 
-    #[test]
-    fn a_slip_of_a_few_samples_does_not_end_the_way_up() {
-        // Down 240, 25 up, the tracked point slips back 20 and goes on up.
+    /// Down 240, 25 up, the tracked point slips back 20 and goes on up.
+    fn rep_with_a_slip() -> Vec<f64> {
         let mut ys: Vec<f64> = (0..=40).map(|i| 100.0 + 6.0 * f64::from(i)).collect();
         ys.extend((1..=10).map(|i| 340.0 - 2.5 * f64::from(i)));
         ys.extend((0..=43).map(|i| 335.0 - 5.5 * f64::from(i)));
         ys.extend([98.0; 30]);
-        let velocity = at_heights(&ys);
-        let reps = segment_reps(&velocity, RepSegmentationConfig::default_config());
-        assert_eq!(reps.len(), 1, "{reps:?}");
-        let top = reps[0].end_index();
-        assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
+        ys
+    }
+
+    #[test]
+    fn a_slip_of_a_few_samples_does_not_end_the_way_up_of_a_lift() {
+        let ys = rep_with_a_slip();
+        for lift in [LiftType::Squat, LiftType::Bench] {
+            let config = RepSegmentationConfig::default_config();
+            let reps = segment_reps_for_lift(lift, &at_heights(&ys), config);
+            assert_eq!(reps.len(), 1, "{reps:?}");
+            let top = reps[0].end_index();
+            assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
+        }
+    }
+
+    /// While no lift is chosen or named the results stay as they were before
+    /// there were lifts, lost reps included.
+    #[test]
+    fn a_slip_still_loses_the_rep_while_no_lift_is_known() {
+        let velocity = at_heights(&rep_with_a_slip());
+        let config = RepSegmentationConfig::default_config();
+        assert_eq!(segment_reps(&velocity, config), []);
+        let unknown = segment_reps_for_lift(LiftType::Unknown, &velocity, config);
+        assert_eq!(unknown, []);
     }
 
     #[test]
@@ -579,7 +611,8 @@ mod tests {
         ys.extend((1..=12).map(|i| 106.0 - f64::from(i)));
         ys.extend([94.0; 30]);
         let velocity = at_heights(&ys);
-        let reps = segment_reps(&velocity, RepSegmentationConfig::default_config());
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &velocity, config);
         assert_eq!(reps.len(), 1, "{reps:?}");
         assert!(reps[0].end_index() <= top + 2, "{reps:?}, top at {top}");
     }

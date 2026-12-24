@@ -10,7 +10,7 @@ use crate::lift::{
     cut_off_squat, rests_at_start, squat_or_bench, LiftClassification, LiftClassifierConfig,
     LiftType, TrackPoint,
 };
-use crate::rep::{segment_reps, RepSegmentationConfig};
+use crate::rep::{segment_reps_for_lift, RepSegmentationConfig};
 use crate::velocity::velocity_series;
 
 /// Smoothing window of the velocities, in samples, as for the counted reps.
@@ -85,11 +85,13 @@ fn first_pull_top(track: &[TrackPoint], slack: f64) -> f64 {
     top
 }
 
-/// Median way up of the reps that travel at least `min_travel`, in pixels. The
-/// way up is whole even when the bar is first seen on its way down.
+/// Median way up of the reps that travel at least `min_travel`, in pixels, as
+/// they are counted if the answer is a squat. The way up is whole even when the
+/// bar is first seen on its way down.
 fn usual_rep_travel(path: &[PathPoint], min_travel: f64) -> Option<f64> {
     let velocity = velocity_series(path, VELOCITY_WINDOW, None).ok()?;
-    let reps = segment_reps(
+    let reps = segment_reps_for_lift(
+        LiftType::Squat,
         &velocity,
         RepSegmentationConfig::builder()
             .min_displacement(min_travel)
