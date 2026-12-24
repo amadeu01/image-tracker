@@ -78,6 +78,8 @@ pub enum GuidanceAction {
     SearchOn,
     Finish,
     ChooseFolder,
+    /// Leave the files where they are.
+    LeaveFolder,
     /// Write every file again.
     SaveAgain,
     /// Write the data files again.
@@ -221,6 +223,7 @@ fn in_order_of_importance(app: &TrackerApp) -> Vec<Guidance> {
     found.extend(picture(app, state));
     found.extend(setup::card(state));
     found.extend(run::card(state));
+    found.extend(review::unused_folder(state));
     found.extend(review::cards(state));
     found
 }

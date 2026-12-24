@@ -7,6 +7,13 @@ use super::{AppState, EventLevel, ExportKind, Job, SessionResults};
 use crate::export_job::{self, ExportMessage};
 use crate::save_error::SaveError;
 
+/// Why the files do not go to the folder that was chosen last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusedFolder {
+    /// A job was running when it was chosen.
+    Busy,
+}
+
 impl AppState {
     /// Kicks off the background auto-export job for a just-finished run
     /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
@@ -33,7 +40,13 @@ impl AppState {
     /// once: they belong together. What was left elsewhere stays there and is
     /// no longer listed.
     pub fn set_export_folder(&mut self, folder: PathBuf) {
+        if !self.is_idle() {
+            tracing::info!(folder = %folder.display(), "export folder not used: a job is running");
+            self.unused_folder = Some(UnusedFolder::Busy);
+            return;
+        }
         tracing::info!(folder = %folder.display(), "export folder chosen");
+        self.unused_folder = None;
         self.export_folder = Some(folder);
         self.exported_files.clear();
         if self.can_export_rep_clips() && !self.clip_errors.is_empty() {
@@ -41,6 +54,16 @@ impl AppState {
             self.clips_follow = true;
         }
         self.save_again();
+    }
+
+    /// The folder chosen last, if the files do not go there.
+    pub fn unused_folder(&self) -> Option<&UnusedFolder> {
+        self.unused_folder.as_ref()
+    }
+
+    /// The person leaves the files where they are.
+    pub fn leave_folder(&mut self) {
+        self.unused_folder = None;
     }
 
     /// Where the person wants the files, `None` for next to the video.
@@ -425,6 +448,35 @@ mod tests {
         state.save_again();
         finish(&mut state);
         assert_eq!(std::fs::read(&clip).expect("read"), b"old");
+    }
+
+    #[test]
+    fn a_folder_chosen_while_a_job_runs_changes_nothing_and_the_card_says_so() {
+        let (dir, other) = (TempDir::new("busy"), TempDir::new("busy-chosen"));
+        let (mut state, csv) = blocked_by(dir.path(), "lift.csv");
+        export(&mut state);
+        std::fs::remove_dir(&csv).expect("remove");
+        press(&mut state, "Try again");
+        state.set_export_folder(other.path().to_path_buf());
+        assert_eq!(state.export_folder(), None);
+        assert_eq!(card(&mut state).title, "Your folder was not used");
+        finish(&mut state);
+
+        assert_eq!(missing(dir.path()), [""; 0]);
+        assert_eq!(missing(other.path()), EVERY_FILE);
+        assert!(state
+            .exported_files
+            .iter()
+            .all(|f| f.starts_with(dir.path())));
+        assert_eq!(card(&mut state).title, "Your folder was not used");
+        press(&mut state, "Leave it");
+        assert!(card(&mut state).title.starts_with("1 rep in"));
+
+        state.unused_folder = Some(UnusedFolder::Busy);
+        state.set_export_folder(other.path().to_path_buf());
+        assert_eq!(card(&mut state).title, "Saving your files", "used now");
+        finish(&mut state);
+        assert_eq!(missing(other.path()), [""; 0]);
     }
 
     #[test]

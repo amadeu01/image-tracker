@@ -42,6 +42,7 @@ pub use crate::clip_time::format_clip_time;
 pub use jobs::{ExportKind, Job};
 pub use review::{DisplayMode, ResultsQuality, SessionResults};
 pub(in crate::app) use rewrite::Changed;
+pub(in crate::app) use saving::UnusedFolder;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};
 
@@ -264,6 +265,8 @@ pub struct AppState {
     clips_follow: bool,
     /// Where the files go, once chosen: they could not be saved by the video.
     export_folder: Option<PathBuf>,
+    /// Another folder that was chosen and is not used.
+    unused_folder: Option<UnusedFolder>,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and
@@ -353,6 +356,7 @@ impl AppState {
             clip_errors: Vec::new(),
             clips_follow: false,
             export_folder: None,
+            unused_folder: None,
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
@@ -382,6 +386,7 @@ impl AppState {
         self.results = None;
         self.export_errors.clear();
         self.clip_errors.clear();
+        self.unused_folder = None;
         self.live_reps = None;
         self.live_summary = None;
         self.selected_rep = None;

@@ -89,6 +89,7 @@ fn carry_out_on(state: &mut AppState, action: GuidanceAction) {
         GuidanceAction::GoOn => state.unpause_tracking(),
         GuidanceAction::SearchOn => state.continue_tracking_from_last_position(),
         GuidanceAction::Finish => state.stop_tracking(),
+        GuidanceAction::LeaveFolder => state.leave_folder(),
         GuidanceAction::SaveAgain => state.save_again(),
         GuidanceAction::UpdateFiles => state.start_data_rewrite(),
         GuidanceAction::KeepLift => state.keep_lift(),

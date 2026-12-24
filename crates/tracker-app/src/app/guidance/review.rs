@@ -6,7 +6,7 @@ use tracker_core::LiftType;
 
 use super::{lift_words, reps, setup, Guidance, GuidanceAction, Kind};
 use crate::app::palette::format_threshold;
-use crate::app::state::{AppState, Changed, SessionResults};
+use crate::app::state::{AppState, Changed, SessionResults, UnusedFolder};
 use crate::lift_choice::lift_label;
 use crate::save_error::{SaveError, SaveProblem};
 
@@ -58,6 +58,19 @@ fn not_saved(title: &str, errors: &[SaveError], again: GuidanceAction) -> Option
         .button("Try again", again)
         .technical(raw.join("\n")),
     )
+}
+
+/// About the folder that was chosen last, if the files do not go there.
+pub(super) fn unused_folder(state: &AppState) -> Option<Guidance> {
+    Some(match state.unused_folder()? {
+        UnusedFolder::Busy => Guidance::new(
+            Kind::CheckThis,
+            "Your folder was not used",
+            "The app was still busy when you chose it.",
+        )
+        .button("Choose another folder…", GuidanceAction::ChooseFolder)
+        .button("Leave it", GuidanceAction::LeaveFolder),
+    })
 }
 
 fn saving(state: &AppState) -> Option<Guidance> {

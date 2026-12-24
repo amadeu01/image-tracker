@@ -106,6 +106,35 @@ fn files_cannot_be_written() {
 }
 
 #[test]
+fn a_folder_chosen_while_a_job_ran() {
+    let choose = |app: &mut TrackerApp| {
+        state(app).set_export_folder(PathBuf::from("/nonexistent-tracker-test/y"));
+    };
+    let mut app = squats();
+    let tx = start_export(state(&mut app), ExportKind::RepClips);
+    choose(&mut app);
+    tx.send(ExportMessage::Done).unwrap();
+    assert!(state(&mut app).poll_export());
+    says(
+        &app,
+        Kind::CheckThis,
+        "Your folder was not used",
+        "The app was still busy when you chose it.",
+        &["Choose another folder…", "Leave it"],
+    );
+
+    // There is a word about it during a run too.
+    let mut app = squats();
+    let _tx = start_run(state(&mut app));
+    choose(&mut app);
+    let card = guidance(&app);
+    assert_eq!(card.title, "0 reps so far");
+    assert_eq!(card.also[0].title, "Your folder was not used");
+    let choose_again = card.also[0].button.as_ref().unwrap().1;
+    assert!(app.why_it_waits(choose_again).is_some());
+}
+
+#[test]
 fn no_reps_other_lift_fits() {
     let mut app = finished(0, LiftType::Deadlift, one_rep_bar_path());
     state(&mut app).choose_lift(LiftType::Squat);
