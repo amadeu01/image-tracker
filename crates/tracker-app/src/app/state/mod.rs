@@ -48,10 +48,7 @@ pub use jobs::{ExportKind, Job};
 pub use review::{DisplayMode, ResultsQuality, SessionResults};
 pub(in crate::app) use rewrite::Changed;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
-#[allow(unused_imports)]
-pub use settings::{
-    effective_patch_radius, TrackingSettings, DEFAULT_STOP_THRESHOLD_PCT, PATCH_RADIUS_RANGE,
-};
+pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

@@ -970,9 +970,17 @@ mod tests {
                 f.set_pixel(x, y, [200, 200, 200]);
             }
         }
-        let t = std::time::Instant::now();
-        let found = find_plates(&f, &PlateFinderConfig::default_config());
-        let el = t.elapsed();
+        // The fastest of a few runs: other programs can only make a run slower,
+        // so slow code fails every run, and a busy computer fails some.
+        let mut found = Vec::new();
+        let el = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                found = find_plates(&f, &PlateFinderConfig::default_config());
+                t.elapsed()
+            })
+            .min()
+            .expect("five runs");
         let bound = if cfg!(debug_assertions) { 1500 } else { 50 };
         eprintln!("1080x1920: {el:?}");
         assert!(el.as_millis() < bound, "{el:?}");
