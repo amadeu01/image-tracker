@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lists what a change does to get around the quality rules.
 
-    scripts/list-exceptions.py [BASE]        BASE defaults to origin/main
+    scripts/list-exceptions.py [--fail-if-any] [BASE]    BASE: origin/main
 
 It compares the working tree with the commit where it left BASE and reports, in
 Markdown:
@@ -15,7 +15,10 @@ Markdown:
 
 Anything in the first three groups means that the pull request waits for the
 owner. That is said on the marker line, which starts with `EXCEPTIONS:`. The
-exit code is 0 either way; it is not 0 only when the list could not be made.
+exit code is 0 either way, unless `--fail-if-any` is given: then it is 3 when
+the list is not empty. CI uses that, so that the job is red and someone who
+reads only the colours stops too. Any other exit code means that the list could
+not be made.
 
 CI runs the copy of this file that is on `main`, so that a pull request cannot
 edit the list it is judged by. It uses the standard library only.
@@ -340,9 +343,10 @@ def compare(base):
 
 
 def main(argv):
-    if len(argv) > 2:
+    args = [a for a in argv[1:] if a != "--fail-if-any"]
+    if len(args) > 1:
         sys.exit(__doc__)
-    base_ref = argv[1] if len(argv) == 2 else "origin/main"
+    base_ref = args[0] if args else "origin/main"
     top = git("rev-parse", "--show-toplevel").strip()
     os.chdir(top)
     base = git("merge-base", base_ref, "HEAD").strip()
@@ -361,7 +365,10 @@ def main(argv):
     if changed_tests:
         print("\n### Existing tests whose code changed (for review, not counted)\n")
         print("\n".join(f"- {item}" for item in changed_tests))
+    return total
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    fail_if_any = "--fail-if-any" in sys.argv[1:]
+    found = main(sys.argv)
+    sys.exit(3 if fail_if_any and found else 0)

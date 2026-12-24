@@ -55,7 +55,10 @@ next agent must be able to check it.
    mutants, `#![allow]` lines, changed rule files, and tests that were removed or
    ignored. The list is made by the script as it is on `main`, not by the copy in the
    pull request. Owner's decision: a pull request with anything on that list waits
-   for the owner. Agents may open it, not merge it.
+   for the owner. Agents may open it, not merge it. The job that makes the list is
+   red when the list is not empty, so that an agent that looks only at colours stops
+   too. It must **not** become a required check: the owner merges those pull
+   requests, and a required red check would stop that.
 8. **One command for agents**, `scripts/check.sh`, runs everything that CI blocks
    on, the changed-lines mutation test included. `CLAUDE.md` says to run it before
    calling work done, to fix a missed mutant with a test of the behaviour and not

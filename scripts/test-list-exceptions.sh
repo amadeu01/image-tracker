@@ -69,6 +69,10 @@ const QUOTE: char = '"';
 RS
 run
 want "EXCEPTIONS: none."
+if ! python3 -I "$SCRIPT" --fail-if-any base > /dev/null; then
+  echo "FAIL: --fail-if-any failed on an empty list"
+  FAILURES=$((FAILURES + 1))
+fi
 
 # `expect` loosened to `allow` is news.
 sed -i.bak 's/#\[expect(clippy::panic/#[allow(clippy::panic/' crates/core/src/other.rs
@@ -104,6 +108,13 @@ mkdir -p .cargo
 echo 'exclude_re = ["x"]' > .cargo/mutants.toml
 run
 want "EXCEPTIONS: 9 found. This change waits for the owner."
+status=0
+python3 -I "$SCRIPT" --fail-if-any base > out.md || status=$?
+want "EXCEPTIONS: 9 found. This change waits for the owner."
+if [ "$status" -ne 3 ]; then
+  echo "FAIL: --fail-if-any: exit $status on a list that is not empty, expected 3"
+  FAILURES=$((FAILURES + 1))
+fi
 want 'test `stays` has fewer assertions'
 want '`#![allow(dead_code, reason = "no")]`'
 want 'clippy::expect_used, reason = "new" )]` on `fn fresh`'
