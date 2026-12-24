@@ -21,10 +21,13 @@
 mod benchmark;
 mod jobs;
 mod review;
+mod rewrite;
 mod session;
 mod shutdown;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod units_tests;
 
 // `ResultsQuality` isn't currently read from outside `state::review`
 // (nothing else needs the un-derived quality struct directly), but it was
@@ -277,8 +280,16 @@ pub struct AppState {
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     pub calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the last auto-export wrote its files with.
+    /// The Calibration the data files were last written with, whole.
     exported_calibration: Option<tracker_core::Calibration>,
+    /// The Calibration the overlay video was made with: the reps it marks
+    /// depend on it, and only a run writes it.
+    overlay_calibration: Option<tracker_core::Calibration>,
+    /// The Calibration a running rewrite of the data files uses.
+    rewriting_calibration: Option<tracker_core::Calibration>,
+    /// Set from the start of a rewrite until one writes every file: until
+    /// then the data files may be of two Calibrations.
+    data_files_unsettled: bool,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
@@ -411,6 +422,9 @@ impl AppState {
             run_seed: None,
             calibration: None,
             exported_calibration: None,
+            overlay_calibration: None,
+            rewriting_calibration: None,
+            data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,
@@ -530,6 +544,7 @@ impl AppState {
                     let what = match kind {
                         ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
                         ExportKind::RepClips => "Exporting rep clips…",
+                        ExportKind::DataRewrite => "Rewriting CSV/JSON…",
                     };
                     if let Some(first_err) = self.export_errors.first() {
                         return format!("Done — {what} (error: {first_err})");

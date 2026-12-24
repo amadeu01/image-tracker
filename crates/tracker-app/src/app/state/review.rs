@@ -243,12 +243,14 @@ impl AppState {
         self.set_results(results);
     }
 
-    /// Whether the files listed were written under a different Calibration
-    /// from the one the results now use.
+    /// Whether the files listed may not hold what the results now show:
+    /// written under a different Calibration, or left by a rewrite that did
+    /// not finish whole.
     pub fn exports_predate_calibration(&self) -> bool {
         let exported = self.exporting_kind() == Some(super::ExportKind::Auto)
             || !self.exported_files.is_empty();
-        self.results.is_some() && exported && self.calibration != self.exported_calibration
+        let stale = self.calibration != self.exported_calibration || self.data_files_may_be_mixed();
+        self.results.is_some() && exported && stale
     }
 
     pub fn display_mode(&self) -> DisplayMode {
@@ -758,8 +760,7 @@ mod tests {
 
     #[test]
     fn files_say_when_they_predate_the_calibration() {
-        const NOTE: &str = "The calibration changed after these files were written. \
-                            Re-track to update them.";
+        const NOTE: &str = "The calibration changed after these files were written.";
         let mut state = uncalibrated_two_rep_review();
         // What the auto-export of this px/s run leaves behind.
         state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];

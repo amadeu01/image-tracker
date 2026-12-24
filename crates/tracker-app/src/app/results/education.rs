@@ -10,8 +10,8 @@
 //! used to…"), never a verdict.
 
 // -- Rep-table column header tooltips -------------------------------
-pub const TIP_DEPTH: &str = "Vertical travel of the eccentric (descent) phase — how deep the \
-     rep went, in px (or m once calibrated).";
+pub const TIP_DEPTH: &str = "Vertical travel of the bar over the whole rep, from its highest \
+     point to its lowest, in px (or m once calibrated).";
 pub const TIP_PEAK_V: &str = "The fastest instantaneous bar speed during the concentric (lift) \
      phase, in px/s (or m/s once calibrated). Noisier than Mean V — a \
      single fast sample can spike it.";
@@ -108,6 +108,12 @@ mod tests {
     fn tip_mean_v_names_it_as_the_recommended_default() {
         assert!(TIP_MEAN_V.contains("Mean V") || TIP_MEAN_V.contains("MV"));
         assert!(TIP_MEAN_V.contains("§9.2"));
+    }
+
+    #[test]
+    fn tip_depth_says_the_whole_rep_counts() {
+        assert!(TIP_DEPTH.contains("whole rep"), "{TIP_DEPTH}");
+        assert!(!TIP_DEPTH.contains("eccentric"), "{TIP_DEPTH}");
     }
 
     #[test]

@@ -23,6 +23,8 @@ use crate::tracking::{self, TrackingHandle, TrackingRunState};
 pub enum ExportKind {
     Auto,
     RepClips,
+    /// CSV/JSON/reps again, after the Calibration changed.
+    DataRewrite,
 }
 
 /// The one background job `AppState` may be driving at a time (task 20.5).
@@ -481,8 +483,23 @@ impl AppState {
     /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
     /// the source video. Fire-and-forget from the caller's perspective —
     /// progress/errors surface as events via `poll_export`.
-    fn start_export(&mut self, results: &SessionResults) {
-        let job = export_job::ExportJob {
+    pub(super) fn start_export(&mut self, results: &SessionResults) {
+        let job = self.export_job_for(results);
+        self.exported_files.clear();
+        self.export_errors.clear();
+        self.exported_calibration = self.calibration;
+        self.overlay_calibration = self.calibration;
+        self.data_files_unsettled = false;
+        self.push_event(EventLevel::Info, "auto-export started".to_string());
+        self.job = Job::Exporting {
+            handle: export_job::spawn_export(job),
+            kind: ExportKind::Auto,
+        };
+    }
+
+    /// What the exports of `results` are written from.
+    pub(super) fn export_job_for(&self, results: &SessionResults) -> export_job::ExportJob {
+        export_job::ExportJob {
             video_path: self.video_path.clone(),
             width: self.metadata.display_width(),
             height: self.metadata.display_height(),
@@ -493,15 +510,7 @@ impl AppState {
             velocity: results.velocity.as_ref().ok().cloned(),
             metrics: results.metrics.clone(),
             reps: results.reps.clone(),
-        };
-        self.exported_files.clear();
-        self.export_errors.clear();
-        self.exported_calibration = self.calibration;
-        self.push_event(EventLevel::Info, "auto-export started".to_string());
-        self.job = Job::Exporting {
-            handle: export_job::spawn_export(job),
-            kind: ExportKind::Auto,
-        };
+        }
     }
 
     /// Drains any pending messages from the active export job, applying
@@ -524,7 +533,10 @@ impl AppState {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| path.display().to_string());
                     self.push_event(EventLevel::Info, format!("exported: {name}"));
-                    self.exported_files.push(path);
+                    // A rewrite writes files that are listed already.
+                    if !self.exported_files.contains(&path) {
+                        self.exported_files.push(path);
+                    }
                 }
                 ExportMessage::Error(e) => {
                     self.export_errors.push(e.clone());
@@ -540,6 +552,7 @@ impl AppState {
             (any, done) = (true, true);
         }
         if done {
+            self.finish_data_rewrite();
             self.job = Job::Idle;
             if self.export_errors.is_empty() {
                 self.push_event(EventLevel::Info, "exports written".to_string());
