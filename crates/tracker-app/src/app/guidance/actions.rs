@@ -75,6 +75,7 @@ fn carry_out_on(state: &mut AppState, action: GuidanceAction) {
         GuidanceAction::CancelSearch => state.cancel_prepass(),
         GuidanceAction::RejectBar => state.reject_proposal(),
         GuidanceAction::MoveBar => state.move_bar(),
+        GuidanceAction::KeepBar => state.set_mode(Mode::ViewOnly),
         GuidanceAction::SearchAgain => state.search_again(),
         GuidanceAction::ChooseLift(lift) => state.choose_lift(lift),
         GuidanceAction::SkipScale => state.skip_scale(),

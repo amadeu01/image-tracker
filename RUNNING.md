@@ -62,7 +62,8 @@ the background; the window stays responsive.
    a progress bar and a **Cancel** button. Cancelling (or placing a seed by
    hand) stops the search and returns to manual seeding. **Place Seed** in the
    toolbar, or **Move the bar** while you set the scale, asks for the bar once
-   more; **Search again** there removes the bar and starts the search.
+   more; there **Keep the bar** leaves it where it is and **Search again** removes
+   it and starts the search.
 2. If it finds a moving plate, the card asks **"Is this your bar?"** and a ring
    is drawn on the frame at the proposed spot, with a label that says how sure
    the app is and which lift it sees. Nothing is a Seed yet. If you were

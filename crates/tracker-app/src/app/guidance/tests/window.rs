@@ -355,6 +355,11 @@ fn a_bar_clicked_during_the_search_can_be_moved_or_searched_for_again() {
     window.state().choose_lift(LiftType::Squat);
     let app = click(window.app, "Set the scale");
     let app = click(app, "Move the bar");
+    let mut app = click(app, "Keep the bar");
+    assert_eq!(mode(&mut app), Mode::ViewOnly);
+    assert_eq!(state(&mut app).seed(), Some(seed));
+    let app = click(app, "Set the scale");
+    let app = click(app, "Move the bar");
     let mut window = Window::on(app, USUAL);
     window.click(bar + egui::vec2(30.0, 30.0));
     assert_ne!(window.state().seed(), Some(seed));

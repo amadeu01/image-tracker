@@ -42,7 +42,7 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | Bar found | Your turn | Is this your bar? | Look at the marker in the video. | Yes, that's my bar; Not the bar |
 | Bar found, not in view | Your turn | The app found a bar | Look at it before you confirm. | Show the bar; Not the bar |
 | No bar found | Your turn | Click the end of your bar | The app looked for a moving plate and found none. | Search again |
-| The bar is to be moved | Your turn | Click the end of your bar | Go to a picture that shows it. The app follows it from there. | Search again |
+| The bar is to be moved | Your turn | Click the end of your bar | Go to a picture that shows it. The app follows it from there. | Keep the bar; Search again |
 | Lift not clear | Your turn | Which lift is this? | Squat and bench press go down first, a deadlift goes up first. | Squat; Bench press; Deadlift |
 | Scale, first click | Your turn | Click the top edge of the plate | Two clicks on the plate turn pixels into metres. | Skip, use px/s; Move the bar |
 | Scale, second click | Your turn | Now click the bottom edge | The top edge is set. Click straight below it. | Undo first click; Move the bar |
@@ -85,9 +85,10 @@ What is listed under a card stays listed when another card comes first.
 - "Move the bar" asks for it again, as Place Seed in the toolbar does. The two
   cards for the clicks on the plate offer it, before a run. Cards that have two
   buttons already leave it to the toolbar. The bar stays until the click. A
-  click on the plate the app found, on the same picture, keeps the lift and the
-  plate's size.
-- "Search again" removes the bar and searches for one. The scale stays.
+  click within a plate of where the bar was found or is now, on the same picture,
+  keeps the lift and the plate's size.
+- "Keep the bar" ends the placing mode and changes nothing. "Search again"
+  removes the bar and searches for one. The scale stays.
 - A click on the bar while it is lost continues tracking at once.
 - The card and the timeline name the same moment of a loss, the first picture
   without the bar, and in the same way. Losses are said for every run, also
@@ -102,7 +103,8 @@ What is listed under a card stays listed when another card comes first.
   video are written without asking.
 - A folder that is chosen while a job runs is not used.
 - The data files with the overlay, and the rep clips, fail apart from each
-  other. A failure is said until those files are written.
+  other. A failure is said until those files are written, one of the rep clips
+  only while there are reps to cut.
 - "Try again" for opening repeats the last file; for files it writes all files
   of the run again, for rep clips it cuts them again. "Make it again" writes all
   files of the run too.

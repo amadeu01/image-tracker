@@ -39,7 +39,9 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
         return Some(if state.results().is_some() {
             click_the_bar_again()
         } else {
-            click_the_bar(HOW_TO_CLICK).button("Search again", GuidanceAction::SearchAgain)
+            click_the_bar(HOW_TO_CLICK)
+                .button("Keep the bar", GuidanceAction::KeepBar)
+                .button("Search again", GuidanceAction::SearchAgain)
         });
     }
     if state.results().is_some() {

@@ -64,6 +64,8 @@ pub enum GuidanceAction {
     ShowBar,
     /// Ask for a click on the bar once more.
     MoveBar,
+    /// Leave the bar where it is.
+    KeepBar,
     /// Forget the bar and search for one.
     SearchAgain,
     ChooseLift(LiftType),
@@ -107,6 +109,7 @@ impl GuidanceAction {
         match self {
             Self::ChooseLift(_) => kind == Kind::CheckThis,
             Self::CancelSearch
+            | Self::KeepBar
             | Self::SearchAgain
             | Self::SkipScale
             | Self::UndoFirstClick

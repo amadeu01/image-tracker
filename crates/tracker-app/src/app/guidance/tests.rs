@@ -427,17 +427,35 @@ fn moving_the_bar() {
     let mut by_toolbar = with_bar(0);
     state(&mut by_toolbar).toggle_placing_seed();
     for mut app in [by_button, by_toolbar] {
-        says(
+        let card = says(
             &app,
             Kind::YourTurn,
             "Click the end of your bar",
             "Go to a picture that shows it. The app follows it from there.",
-            &["Search again"],
+            &["Keep the bar", "Search again"],
         );
+        let keep = card.buttons[0].1;
+        assert!(!keep.is_the_way_on(card.kind), "a click on the bar is");
         assert!(state(&mut app).seed().is_some(), "until the click");
         assert!(state(&mut app).place_seed(Point::new(3.0, 3.0)));
         assert_ne!(guidance(&app).title, "Click the end of your bar");
     }
+}
+
+#[test]
+fn keeping_the_bar_changes_nothing() {
+    let mut app = with_video();
+    deliver_proposal(state(&mut app), proposal(7, LiftType::Squat));
+    state(&mut app).confirm_proposal().unwrap();
+    set_scale(&mut app, 134.0);
+    let (seed, before) = (state(&mut app).seed(), guidance(&app));
+    state(&mut app).toggle_placing_seed();
+    press(state(&mut app), "Keep the bar");
+    assert_eq!(guidance(&app), before);
+    assert_eq!(state(&mut app).seed(), seed);
+    assert_eq!(state(&mut app).lift(), LiftType::Squat);
+    assert_eq!(state(&mut app).mode(), Mode::ViewOnly);
+    assert!(!state(&mut app).is_finding_bar());
 }
 
 #[test]

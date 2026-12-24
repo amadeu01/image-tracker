@@ -15,7 +15,7 @@ click Set the scale
 waitfor Click the top edge of the plate
 click Move the bar
 waitfor Click the end of your bar
-click Placing Seed
+click Keep the bar
 waitfor Set the scale or start tracking
 click Set the scale
 waitfor Click the top edge of the plate
