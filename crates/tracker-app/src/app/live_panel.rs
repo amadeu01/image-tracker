@@ -27,6 +27,10 @@ pub fn format_live_velocity(v: f64, calibrated: bool) -> String {
 }
 
 /// Renders the Live mode side-panel cards inside the right column.
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     let dark_mode = ui.visuals().dark_mode;
     let chrome = palette::chrome_palette(dark_mode);

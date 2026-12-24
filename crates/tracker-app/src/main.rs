@@ -19,6 +19,10 @@ use std::process::ExitCode;
 
 use tracker_app::{app, cli, compare, ffprobe, grade, telemetry};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 fn main() -> ExitCode {
     let (_telemetry_guard, log_path) = telemetry::init();
     telemetry::install_panic_hook();

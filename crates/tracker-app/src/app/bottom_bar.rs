@@ -147,6 +147,10 @@ fn segment_at(bounds: &[(u64, u64)], total_frames: u64, frac: f32) -> Option<usi
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
     egui::TopBottomPanel::bottom("scrub_bar").show(ctx, |ui| {
         let Some(state) = state else {

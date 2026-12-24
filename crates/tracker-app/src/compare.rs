@@ -988,6 +988,10 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareArgs, CompareError> 
 /// strategy's bar path is additionally rendered as its own overlay video
 /// (one at a time, streaming, via the shared `render_overlay_video` — never
 /// six videos' worth of frames in memory at once).
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     let metadata = ffprobe::probe(&args.video_path)
         .map_err(|e| format!("failed to probe {}: {e}", args.video_path.display()))?;

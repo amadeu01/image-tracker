@@ -137,6 +137,10 @@ pub mod education {
 /// `TrackerTuning`/chain at spawn time; editing these fields mid-run
 /// wouldn't affect it, so disabling avoids the false impression that it
 /// would).
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
     let running = state.is_tracking();
     let header = if running {

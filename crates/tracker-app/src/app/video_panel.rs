@@ -13,6 +13,10 @@ use super::state::{
 };
 use super::TrackerApp;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
     let dark_mode = ctx.style().visuals.dark_mode;
     let chrome = palette::chrome_palette(dark_mode);

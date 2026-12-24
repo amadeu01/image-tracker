@@ -283,6 +283,10 @@ fn status_section(ui: &mut egui::Ui, state: &AppState) {
     status_section_body(ui, state);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Video").strong());
     let name = state
@@ -410,6 +414,10 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 /// quality line (gaps/interpolated%/reseeds), and — when `velocity_series`
 /// failed (10.9's GUI seam) — a warning in place of the table rather than a
 /// silent empty one.
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
     let Some(results) = &state.results else {
         return;

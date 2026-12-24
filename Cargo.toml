@@ -18,6 +18,8 @@ todo = "deny"
 unimplemented = "deny"
 unreachable = "deny"
 dbg_macro = "deny"
+# Over 100 lines.
+too_many_lines = "deny"
 # `#[expect]` fails once it is not needed; `#[allow]` stays for ever. Neither
 # lint sees an inner `#![allow]`: scripts/list-exceptions.sh lists those.
 allow_attributes = "deny"

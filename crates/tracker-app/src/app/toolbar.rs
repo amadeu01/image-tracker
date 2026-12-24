@@ -9,6 +9,10 @@ use super::palette::{self, StatusKind};
 use super::state::{DisplayMode, Mode};
 use super::TrackerApp;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
     // Task 13.7: the toolbar sits on its own strip color (design #1d1d21)
     // with a hairline bottom border, distinct from the app background.
