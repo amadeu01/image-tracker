@@ -411,7 +411,9 @@ mod tests {
 
     #[test]
     fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
-        let mut state = state_with(LiftType::Deadlift, None);
+        let video = TempVideo::new("lift-bar-lost");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         finish_run(&mut state);
         state.results.as_mut().unwrap().quality.reseed_count = 3;
@@ -426,7 +428,9 @@ mod tests {
 
     #[test]
     fn a_chosen_lift_without_reps_names_the_lift_the_path_shows() {
-        let mut state = state_with(LiftType::Deadlift, None);
+        let video = TempVideo::new("lift-no-reps");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         state.choose_lift(LiftType::Squat);
         finish_run(&mut state);

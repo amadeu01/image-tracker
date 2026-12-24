@@ -62,8 +62,11 @@ the background; the window stays responsive.
    Cancelling (or placing a seed by hand) stops the search and returns to
    manual seeding.
 2. If it finds a moving plate, the banner shows
-   **"Proposed bar · Squat · confidence 87% — <reason>"** and a ring is drawn
-   on the frame at the proposed spot, with a label. Nothing is a Seed yet.
+   **"Proposed bar (confidence 87%). Confirm only if this is the bar."** with
+   the lift below it, and a ring is drawn on the frame at the proposed spot,
+   with a label. Nothing is a Seed yet. If you were already doing something
+   else (scrubbing, calibrating, placing a seed), the picture stays where it
+   is and the banner offers **Show the bar** first.
    - **Confirm** makes the proposal the Seed (jumping to its frame) and keeps
      the lift type for rep counting. Then calibrate and **Track** as usual.
    - **Not the bar** discards it and arms click-to-seed.
@@ -484,9 +487,10 @@ result.
 9. **Auto bar finding (GUI)** — open a clip of a squat or deadlift (not yet
    seeded) and watch.
    *Expected*: the banner shows "Finding the bar… N%" with Cancel; then
-   "Proposed bar · <lift> · confidence N%" with a ring on the plate, plus
-   Confirm / Not the bar. Look at it: is the ring on the moving plate, is the
-   label readable, does the banner fit on one row? Confirm, calibrate, Track:
+   "Proposed bar (confidence N%). Confirm only if this is the bar." with the
+   lift below it and a ring on the plate, plus Confirm / Not the bar. Look at
+   it: is the ring on the moving plate, is the label readable, does the banner
+   fit on three rows? Confirm, calibrate, Track:
    the reps should be counted pull-first for a deadlift. Also try Cancel
    mid-search and "Not the bar" (click-to-seed should arm). *These GUI details
    have not been verified by eye yet; record what you see.*
