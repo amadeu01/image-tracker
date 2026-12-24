@@ -633,6 +633,11 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
             state.start_data_rewrite();
         }
     }
+    if state.overlay_predates_calibration() {
+        let note = "The overlay video still uses the earlier calibration, so its rep marks can \
+                    differ. Re-track to update it.";
+        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
+    }
     for path in state.exported_files() {
         let name = path
             .file_name()

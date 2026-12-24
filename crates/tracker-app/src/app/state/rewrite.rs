@@ -36,6 +36,16 @@ impl AppState {
         self.data_files_unsettled
     }
 
+    /// Whether the overlay video listed was made under another Calibration
+    /// than the one in use. Said only once the data files are up to date;
+    /// until then the message about all the files covers it.
+    pub fn overlay_predates_calibration(&self) -> bool {
+        let overlay = crate::export_job::overlay_path(&self.video_path);
+        !self.exports_predate_calibration()
+            && self.calibration != self.overlay_calibration
+            && self.exported_files.contains(&overlay)
+    }
+
     /// Called when an export ends: after a rewrite that wrote every file, the
     /// files are of the Calibration it started with.
     pub(super) fn finish_data_rewrite(&mut self) {

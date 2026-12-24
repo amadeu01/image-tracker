@@ -104,7 +104,8 @@ pub fn spawn_export(job: ExportJob) -> ExportHandle {
 }
 
 /// Writes the CSV, JSON and reps files of `job` again, and not the overlay
-/// video, which shows nothing that depends on the Calibration.
+/// video, which takes far longer. The reps it marks depend on the
+/// Calibration, so the UI says when it is of an earlier one.
 pub fn spawn_data_rewrite(job: ExportJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
     // Not looking at the cancel flag: these writes are short and each is
@@ -136,6 +137,11 @@ fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
     );
     write_file(tx, &reps_csv_path, &export_reps_csv(&job.metrics));
     write_file(tx, &reps_json_path, &export_reps_json(&job.metrics));
+}
+
+/// Where a run's overlay video goes.
+pub(crate) fn overlay_path(video_path: &Path) -> PathBuf {
+    output_paths(video_path).4
 }
 
 /// Output paths `run_export` writes to, given the source video path: next

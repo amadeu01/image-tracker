@@ -483,11 +483,12 @@ impl AppState {
     /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
     /// the source video. Fire-and-forget from the caller's perspective —
     /// progress/errors surface as events via `poll_export`.
-    fn start_export(&mut self, results: &SessionResults) {
+    pub(super) fn start_export(&mut self, results: &SessionResults) {
         let job = self.export_job_for(results);
         self.exported_files.clear();
         self.export_errors.clear();
         self.exported_calibration = self.calibration;
+        self.overlay_calibration = self.calibration;
         self.data_files_unsettled = false;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {

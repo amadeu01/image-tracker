@@ -154,7 +154,57 @@ fn the_rewrite_button_is_offered_only_while_the_files_are_out_of_date() {
     assert!(!shows(&mut state, "Rewrite CSV/JSON"));
 }
 
+const OVERLAY_NOTE: &str = "The overlay video still uses the earlier calibration, so its rep \
+                            marks can differ. Re-track to update it.";
 const MIXED_NOTE: &str = "A rewrite failed, so these files may not match each other.";
+
+#[test]
+fn after_a_rewrite_the_overlay_is_said_to_use_the_earlier_calibration() {
+    let dir = TempDir::new("overlay-note");
+    let (mut state, _) = state_with_stale_files(dir.path());
+    assert!(!shows(&mut state, OVERLAY_NOTE), "one message is enough");
+
+    state.start_data_rewrite();
+    finish(&mut state);
+    assert!(shows(&mut state, OVERLAY_NOTE));
+
+    // Back to the calibration the overlay was made with.
+    state.calibration = None;
+    state.rebuild_results();
+    assert!(!shows(&mut state, OVERLAY_NOTE));
+}
+
+#[test]
+fn the_overlays_calibration_is_the_one_the_run_exported_with() {
+    let dir = TempDir::new("overlay-calibration");
+    let mut state = state_in_review();
+    state.video_path = dir.path().join("lift.mp4");
+    let results = state.results.clone().expect("results");
+    // The overlay itself fails here, there being no video: list it by hand.
+    state.start_export(&results);
+    finish(&mut state);
+    state
+        .exported_files
+        .push(dir.path().join("lift.overlay.mp4"));
+    state.export_errors.clear();
+    assert!(!shows(&mut state, OVERLAY_NOTE));
+
+    calibrate(&mut state, 0.5);
+    state.start_data_rewrite();
+    finish(&mut state);
+    assert!(shows(&mut state, OVERLAY_NOTE));
+}
+
+#[test]
+fn no_overlay_is_mentioned_if_none_was_written() {
+    let dir = TempDir::new("overlay-none");
+    let (mut state, files) = state_with_stale_files(dir.path());
+    state.exported_files = files[..4].to_vec();
+
+    state.start_data_rewrite();
+    finish(&mut state);
+    assert!(!shows(&mut state, OVERLAY_NOTE));
+}
 
 #[test]
 fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {

@@ -284,6 +284,9 @@ pub struct AppState {
     pub calibration: Option<tracker_core::Calibration>,
     /// The Calibration the data files were last written with, whole.
     exported_calibration: Option<tracker_core::Calibration>,
+    /// The Calibration the overlay video was made with: the reps it marks
+    /// depend on it, and only a run writes it.
+    overlay_calibration: Option<tracker_core::Calibration>,
     /// The Calibration a running rewrite of the data files uses.
     rewriting_calibration: Option<tracker_core::Calibration>,
     /// Set from the start of a rewrite until one writes every file: until
@@ -419,6 +422,7 @@ impl AppState {
             run_seed: None,
             calibration: None,
             exported_calibration: None,
+            overlay_calibration: None,
             rewriting_calibration: None,
             data_files_unsettled: false,
             last_calibration_segment: None,
