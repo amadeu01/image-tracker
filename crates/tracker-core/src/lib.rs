@@ -57,7 +57,7 @@ pub use overlay::{
 };
 pub use patch::{extract_patch, Patch};
 pub use path_lift::lift_from_path;
-pub use plate_finder::{find_plates, PlateCandidate, PlateFinderConfig, PlateFinderConfigBuilder};
+pub use plate_finder::{find_plates, PlateCandidate};
 pub use preprocessor::{Preprocessor, PreprocessorChain};
 pub use rep::{
     segment_reps, segment_reps_for_lift, PhaseOrder, Rep, RepSegmentationConfig,
@@ -67,9 +67,7 @@ pub use rep_metrics::{
     all_rep_metrics, linear_trend, rep_metrics, set_duration_seconds, stop_set_evaluation,
     velocity_loss_percent, RepMetrics, StopSet,
 };
-pub use seed_proposal::{
-    propose_seed, FrameDetections, SeedProposal, SeedProposalConfig, SeedProposalConfigBuilder,
-};
+pub use seed_proposal::{propose_seed, FrameDetections, SeedProposal};
 pub use session::{
     Gap, Sample, SessionState, Source, TrackingSession, TrackingSessionConfig,
     TrackingSessionConfigBuilder,

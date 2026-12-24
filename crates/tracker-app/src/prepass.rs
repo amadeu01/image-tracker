@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracker_core::{
     find_plates, lift_from_path, propose_seed, Frame, FrameDetections, LiftClassification,
-    PathPoint, PlateFinderConfig, SeedProposal, SeedProposalConfig,
+    PathPoint, SeedProposal,
 };
 
 use crate::frame_cache::FrameDecoder;
@@ -51,7 +51,6 @@ where
         return Err("pre-pass stride must be at least 1".to_string());
     }
     let total = frame_count.div_ceil(stride);
-    let finder = PlateFinderConfig::default_config();
     let mut detections = Vec::new();
     let mut last_error = None;
 
@@ -63,7 +62,7 @@ where
         match decoder.decode_frame(index) {
             Ok(frame) => detections.push(FrameDetections {
                 frame_index: index,
-                candidates: find_plates(&frame, &finder),
+                candidates: find_plates(&frame),
             }),
             Err(e) => {
                 tracing::warn!(video_frame_index = index, "pre-pass: skipping frame: {e}");
@@ -79,12 +78,7 @@ where
             last_error.unwrap_or_default()
         ));
     }
-    Ok(propose_seed(
-        &detections,
-        &SeedProposalConfig::builder()
-            .frames_per_second(decoder.frames_per_second())
-            .build(),
-    ))
+    Ok(propose_seed(&detections, decoder.frames_per_second()))
 }
 
 /// The lift once the bar has been tracked: what the whole path says, and

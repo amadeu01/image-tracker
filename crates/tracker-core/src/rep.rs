@@ -340,12 +340,10 @@ fn down_first_reps(
                     concentric_end: runs[j].end,
                 });
             }
-            i = j + 1;
-        } else {
-            // Descent with no following ascent: incomplete trailing rep,
-            // not emitted. Skip past whatever we scanned.
-            i = j;
         }
+        // Without a following ascent it is an incomplete trailing rep, which
+        // is not emitted.
+        i = j;
     }
 
     reps
@@ -478,12 +476,11 @@ pub fn segment_reps_for_lift(
 /// run are integrated, excluding sub-dead-band ramp tails — fine given the
 /// 40 px gate vs ~190 px real-rep margin.
 pub(crate) fn run_displacement(velocity: &[VelocitySample], run: &Run) -> f64 {
-    let mut displacement = 0.0;
-    for k in run.start..run.end {
-        let dt = (velocity[k + 1].t_seconds - velocity[k].t_seconds).max(0.0);
-        displacement += 0.5 * (velocity[k].vy + velocity[k + 1].vy) * dt;
-    }
-    displacement.abs()
+    let way = |w: &[VelocitySample]| {
+        0.5 * (w[0].vy + w[1].vy) * (w[1].t_seconds - w[0].t_seconds).max(0.0)
+    };
+    let ways = velocity[run.start..=run.end].windows(2).map(way);
+    ways.sum::<f64>().abs()
 }
 
 /// Groups a label sequence into contiguous runs.
@@ -587,6 +584,35 @@ mod tests {
             assert_eq!(reps.len(), 1, "{reps:?}");
             let top = reps[0].end_index();
             assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
+        }
+    }
+
+    #[test]
+    fn a_plate_size_that_is_no_size_is_ignored() {
+        // It comes from a calibration, a click or the plate finder.
+        let mut vys = vec![0.0; 30];
+        vys.extend([-200.0; 30]);
+        vys.extend([200.0; 30]);
+        vys.extend([0.0; 30]);
+        let config = default_config();
+        let pulls = |config| segment_reps_for_lift(LiftType::Deadlift, &series(&vys), config);
+        assert_eq!(pulls(config).len(), 1);
+        for size in [f64::NAN, f64::INFINITY, 0.0, -200.0] {
+            let sized = config.with_plate_size(size);
+            assert_eq!(sized.plate_size(), None, "{size}");
+            assert_eq!(pulls(sized), pulls(config), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_path_of_less_than_two_samples_has_no_reps() {
+        use LiftType::*;
+        for vys in [&[][..], &[200.0], &[-200.0]] {
+            assert_eq!(segment_reps(&series(vys), default_config()), []);
+            for lift in [Squat, Bench, Deadlift, Unknown] {
+                let reps = segment_reps_for_lift(lift, &series(vys), default_config());
+                assert_eq!(reps, [], "{lift:?}");
+            }
         }
     }
 

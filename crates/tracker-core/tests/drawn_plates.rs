@@ -1,6 +1,6 @@
 //! The plate finder on drawn pictures, where the right answer is known.
 
-use tracker_core::{find_plates, Frame, PlateCandidate, PlateFinderConfig, Point};
+use tracker_core::{find_plates, Frame, PlateCandidate, Point};
 
 type Color = [f64; 3];
 /// Centre and radius.
@@ -62,8 +62,7 @@ impl Picture {
 
     fn plates(&self) -> Vec<PlateCandidate> {
         let rgb = self.px.iter().flatten().map(|v| v.round() as u8).collect();
-        let frame = Frame::new(self.w as u32, self.h as u32, rgb).unwrap();
-        find_plates(&frame, &PlateFinderConfig::default_config())
+        find_plates(&Frame::new(self.w as u32, self.h as u32, rgb).unwrap())
     }
 
     /// The only plate in the picture.

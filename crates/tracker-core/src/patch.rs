@@ -51,7 +51,7 @@ impl Patch {
 }
 
 /// Converts an RGB triple to luma using standard broadcast weights.
-fn luma(rgb: [u8; 3]) -> f32 {
+pub(crate) fn luma(rgb: [u8; 3]) -> f32 {
     0.299 * rgb[0] as f32 + 0.587 * rgb[1] as f32 + 0.114 * rgb[2] as f32
 }
 
