@@ -355,19 +355,23 @@ pub fn gate_reason(tracker: TrackerSelection, suggestion: Option<TrackerKind>) -
     }
 }
 
+/// A strategy that lost the bar in more than half of the frames is no use,
+/// however it ranks against the others.
+const MIN_TRACKED_PCT: f64 = 50.0;
+
 /// (20.3) Like `recommend`, but never picks a gated row (`gate_reason`):
 /// disproven strategies must never be recommended as if they were viable,
 /// no matter how good their raw numbers look (that's precisely Color's
 /// deceptively-smooth-jitter failure mode this task exists to close).
 /// Ties among the remaining viable rows still break the same way `recommend`
-/// does. A row that processed no frame (its strategy failed) is never picked
-/// either. Returns `None` when no row is left (nothing viable to
-/// recommend), not the best of the excluded rows.
+/// does. A row that processed no frame (its strategy failed) or tracked less
+/// than `MIN_TRACKED_PCT` is never picked either. Returns `None` when no row
+/// is left (nothing viable to recommend), not the best of the excluded rows.
 pub fn recommend_viable(rows: &[BenchmarkRow]) -> Option<usize> {
     let viable_indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.gated_reason.is_none() && r.ran())
+        .filter(|(_, r)| r.excluded_reason().is_none())
         .map(|(i, _)| i)
         .collect();
     if viable_indices.is_empty() {
@@ -529,11 +533,27 @@ impl BenchmarkRow {
 
     /// Why `recommend_viable` passes over this row, `None` when it does not.
     pub fn excluded_reason(&self) -> Option<&str> {
-        if self.ran() {
-            self.gated_reason.as_deref()
-        } else {
+        if !self.ran() {
             Some(self.note.as_deref().unwrap_or("processed no frame"))
+        } else if self.gated_reason.is_some() {
+            self.gated_reason.as_deref()
+        } else if self.metrics.tracked_pct < MIN_TRACKED_PCT {
+            Some("lost the bar for more than half of the test")
+        } else {
+            None
         }
+    }
+}
+
+/// Why `rows` have no winner, in words for the screen.
+pub fn no_winner_reason(rows: &[BenchmarkRow]) -> &'static str {
+    if !rows.iter().any(BenchmarkRow::ran) {
+        "No strategy ran."
+    } else if rows.iter().all(|r| !r.ran() || r.gated_reason.is_some()) {
+        "Every strategy that ran is ruled out."
+    } else {
+        "No usable strategy kept hold of the bar for half of the test. Try placing the \
+         seed on a clearer spot."
     }
 }
 
@@ -650,14 +670,15 @@ pub fn format_table(rows: &[BenchmarkRow]) -> String {
     }
     if let Some(w) = winner {
         out.push_str(&format!(
-            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter, gated \
-             strategies excluded)\n",
+            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter; gated \
+             strategies and those that tracked under half the frames excluded)\n",
             rows[w].strategy.label()
         ));
-    } else if rows.iter().any(BenchmarkRow::ran) {
-        out.push_str("\nrecommendation: none (every strategy that ran is gated)\n");
     } else if !rows.is_empty() {
-        out.push_str("\nrecommendation: none (no strategy ran)\n");
+        out.push_str(&format!(
+            "\nrecommendation: none. {}\n",
+            no_winner_reason(rows)
+        ));
     }
     out
 }
@@ -1444,7 +1465,7 @@ mod tests {
         failed.metrics.frames_total = 0;
 
         assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
-        assert!(format_table(&[failed]).contains("recommendation: none (no strategy ran)"));
+        assert!(format_table(&[failed]).contains("recommendation: none. No strategy ran."));
     }
 
     // --- what a lifter reads ---
@@ -1493,6 +1514,27 @@ mod tests {
             Some("could not run: the video ends at the seed frame")
         );
         assert_eq!(color.gated_reason, None);
+    }
+
+    fn template_row(tracked_pct: f64) -> BenchmarkRow {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        row(template, tracked_pct, Some(1.0))
+    }
+
+    #[test]
+    fn a_strategy_that_tracked_under_half_the_frames_is_not_recommended() {
+        let rows = [template_row(49.9)];
+        assert_eq!(recommend_viable(&rows), None);
+        let table = format_table(&rows);
+        assert!(
+            table.contains("No usable strategy kept hold of the bar for half of the test."),
+            "{table}"
+        );
+        assert!(to_json(&rows).ends_with("\"recommendation\":null}"));
+        assert_eq!(recommend_viable(&[template_row(50.0)]), Some(0));
     }
 
     // --- --out ---
@@ -1693,7 +1735,7 @@ mod tests {
             "documented negative result",
         )];
         let table = format_table(&rows);
-        assert!(table.contains("recommendation: none (every strategy that ran is gated)"));
+        assert!(table.contains("recommendation: none. Every strategy that ran is ruled out."));
     }
 
     #[test]

@@ -116,7 +116,8 @@ cargo run --release -p tracker-app -- compare <video> \
   [--export-overlays] [--out-dir <dir>]
 ```
 
-A strategy that fails is never recommended. When none processed a frame,
+A strategy that fails, or tracks less than half of the frames, is never
+recommended. When none processed a frame,
 `compare` exits non-zero and leaves any earlier `--out` file as it was.
 
 With `--export-overlays`, renders `<stem>.<strategy-slug>.overlay.mp4` per

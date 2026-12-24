@@ -1214,7 +1214,8 @@ per strategy:
 
 `recommend_viable` picks the winner mechanically, for the CLI and the GUI
 alike. It passes over rows that are ruled out (Circle always; Color unless
-`suggest_tracker` picks Color for the seed) and strategies that failed. Among
+`suggest_tracker` picks Color for the seed), strategies that failed, and any
+that tracked less than half of the frames (`MIN_TRACKED_PCT`). Among
 the rest: highest `tracked_pct`; exact tie → lowest `mean_jitter` (a strategy with no tracked samples sorts as
 infinite jitter and loses every tie); still tied → the earlier strategy in
 the matrix's fixed order wins. The notes column (e.g. the

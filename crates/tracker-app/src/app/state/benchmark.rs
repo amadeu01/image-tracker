@@ -87,15 +87,6 @@ impl AppState {
     }
 }
 
-/// Why `rows` have no winner.
-pub fn no_winner_reason(rows: &[BenchmarkRow]) -> &'static str {
-    if rows.iter().any(BenchmarkRow::ran) {
-        "every strategy that ran is ruled out"
-    } else {
-        "no strategy ran"
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use eframe::egui;
@@ -263,6 +254,20 @@ mod tests {
     }
 
     #[test]
+    fn a_strategy_that_lost_the_bar_is_not_offered() {
+        let mut state = state_in_review();
+        state.benchmark_rows = Some(vec![row(TrackerSelection::Template, 5.0, false)]);
+
+        let texts = painted(&mut state);
+
+        assert!(
+            texts.iter().any(|t| t.contains("Try placing the seed")),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t == "Apply winner"), "{texts:?}");
+    }
+
+    #[test]
     fn apply_winner_skips_a_ruled_out_strategy() {
         let mut state = state_in_review();
         state.benchmark_rows = Some(ruled_out_color_ahead());
@@ -318,7 +323,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|t| t.starts_with("No strategy to recommend")),
+                .any(|t| t == "Every strategy that ran is ruled out."),
             "{texts:?}"
         );
         assert!(!texts.iter().any(|t| t == "Apply winner"), "{texts:?}");

@@ -123,7 +123,8 @@ pub mod education {
         "Test strategies runs every filter × tracker combination over the \
          same ~200 frames from your seed and scores each on how often it \
          kept the object and how steady the path was. Apply winner copies \
-         the best combination that is not ruled out into these settings. See §7.5.";
+         the best combination that is not ruled out into these settings. One that \
+         lost the bar for more than half of the test is never offered. See §7.5.";
 }
 
 /// "Tracking settings" (task 11.3): tracker kind, filter chain, and advanced
@@ -425,10 +426,7 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
     }
 
     if winner.is_none() {
-        ui.label(format!(
-            "No strategy to recommend: {}.",
-            super::state::no_winner_reason(&rows)
-        ));
+        ui.label(crate::compare::no_winner_reason(&rows));
     } else {
         let button = ui
             .add_enabled(state.is_idle(), egui::Button::new("Apply winner"))

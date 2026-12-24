@@ -438,9 +438,9 @@ impl AppState {
                             rows.len()
                         ),
                         None => format!(
-                            "strategy benchmark complete ({} strategies), none to recommend: {}",
+                            "strategy benchmark complete ({} strategies), none to recommend. {}",
                             rows.len(),
-                            super::no_winner_reason(&rows)
+                            crate::compare::no_winner_reason(&rows)
                         ),
                     };
                     tracing::info!(
