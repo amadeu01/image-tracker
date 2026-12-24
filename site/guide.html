@@ -253,7 +253,7 @@ cd try</code></pre></div>
 <tr><td><code>--update-threshold</code></td><td>0.7</td><td>Above this score the adaptive template is refreshed.</td></tr>
 <tr><td><code>--anchor-floor</code></td><td>0.3</td><td>Lowest score against the original Seed patch. Stops slow drift.</td></tr>
 <tr><td><code>--coast-limit</code></td><td>5</td><td>Missed frames tolerated before a reseed.</td></tr>
-<tr><td><code>--reacquire-min-score</code></td><td>0.5</td><td>Score needed to close a Gap.</td></tr>
+<tr><td><code>--reacquire-min-score</code></td><td>0.5</td><td>Score needed to close a Gap. Template tracker only.</td></tr>
 <tr><td><code>--cal</code>, <code>--cal-length-m</code></td><td>off</td><td>Two points and the real distance between them in metres. If only one of the two flags is given, the run stays in pixels and does not warn.</td></tr>
 </tbody></table></div>
 <p><code>track</code> has no window to ask you, so it always resumes by itself from the last tracked position and counts the reseeds.</p>
@@ -326,18 +326,18 @@ reps -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.csv / out/v3/WhatsA
 <div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.55.51.mp4: strategy benchmark, seed frame 300 @ (296.0,66.0), 200 frame segment
 strategy             tracked%  misses  gaps  reseeds   mean score jitter(px)
 none/template          100.0%       0     0        0 0.940 (correlation)       0.43
-[GATED] none/color     100.0%       0     0        0 0.812 (fill-fraction)       2.94
+[GATED] none/color     100.0%       0     0        0 0.663 (fill-fraction)       2.16
   gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
   note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
 gaussian:1.5/template     100.0%       0     0        0 0.993 (correlation)       0.36 *
-[GATED] gaussian:1.5/color     100.0%       0     0        0 0.923 (fill-fraction)       2.30
+[GATED] gaussian:1.5/color     100.0%       0     0        0 0.750 (fill-fraction)       2.03
   gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
   note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
 median:3/template      100.0%       0     0        0 0.956 (correlation)       0.42
-[GATED] median:3/color     100.0%       0     0        0 0.840 (fill-fraction)       4.04
+[GATED] median:3/color     100.0%       0     0        0 0.687 (fill-fraction)       1.69
   gated: seed color is not distinct from the background per suggest_tracker (would recommend Template instead); Color is not recommended for this seed.
   note: seed color is not distinct from the background per suggest_tracker (would recommend Template); running Color anyway for comparison
-[GATED] none/circle     100.0%       0     0        0 0.002 (edge-support)       3.55
+[GATED] none/circle     100.0%       0     0        0 0.002 (edge-support)       3.61
   gated: Circle is a documented negative result (PLAN 17.5): 17%/0% accuracy vs Template's 85%/100% on the graded test videos. Kept for its research value, not recommended as a default.
 recommendation: gaussian:1.5/template (highest tracked%, tie-break: lowest jitter, gated strategies excluded)
 wrote out/compare.json</code></pre></div>
@@ -366,8 +366,8 @@ wrote out/compare.json</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise &lt;video&gt; [--top-n N]</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise "WhatsApp Video 2026-07-08 at 22.56.32.mp4"</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.56.32.mp4: sampled 10 frame(s), 1119428 scene pixel(s) counted
-1. cyan (170°) -- scene presence 0.0%
-2. green (110°) -- scene presence 0.0%
+1. green (100°) -- scene presence 0.0%
+2. cyan (180°) -- scene presence 0.0%
 3. magenta (290°) -- scene presence 0.0%</code></pre></div>
 <p>Exit codes for all subcommands: 0 success, 1 the run failed, 2 the arguments were wrong.</p>
 <h2 id="troubleshooting">Troubleshooting <a class="anchor" href="#troubleshooting" aria-label="Link to section: Troubleshooting">#</a></h2>
