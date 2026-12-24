@@ -170,6 +170,7 @@ impl AppState {
     /// `PlacingSeed` while a seed click would be refused.
     pub fn toggle_placing_seed(&mut self) {
         self.acted_since_search = true;
+        self.starting_earlier = false;
         self.mode = match self.mode {
             Mode::PlacingSeed => Mode::ViewOnly,
             _ if self.can_place_seed() => Mode::PlacingSeed,

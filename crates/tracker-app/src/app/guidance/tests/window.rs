@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::results::{fail_to_save, squats, with_gaps};
+use super::results::{fail_to_save, finished, squats, with_gaps};
 use super::*;
 use crate::app::state::test_support::{finish_run, start_export, two_rep_bar_path};
 use crate::app::state::ExportKind;
@@ -413,4 +413,62 @@ fn the_buttons_about_results() {
     );
     let mut app = press(app, "Keep these results");
     assert_eq!(mode(&mut app), Mode::ViewOnly);
+}
+
+#[test]
+fn the_buttons_about_missing_reps() {
+    let late = || finished(228, LiftType::Squat, two_rep_bar_path());
+    let mut app = press(late(), "Start earlier");
+    assert_eq!(state(&mut app).current_frame(), 0);
+    assert_eq!(mode(&mut app), Mode::PlacingSeed);
+
+    let mut app = late();
+    state(&mut app).choose_lift(LiftType::Deadlift);
+    finish_run(state(&mut app), two_rep_bar_path());
+    state(&mut app).results_mut().as_mut().unwrap().reps.clear();
+    let app = press(app, "Keep deadlift");
+    assert_eq!(guidance(&app).title, "No reps found");
+}
+
+#[test]
+fn the_buttons_about_playing_and_saving() {
+    let mut app = squats();
+    state(&mut app).toggle_rep_clip(1);
+    state(&mut app).note_playback_failed("no such encoder");
+    let mut app = press(app, "Try again");
+    assert_eq!(state(&mut app).rep_clip(), Some(1));
+
+    // The video is in a folder that does not exist, so nothing is written.
+    let exporting = |app: TrackerApp, label, kind| {
+        let mut app = press(app, label);
+        assert_eq!(state(&mut app).exporting_kind(), Some(kind), "{label}");
+    };
+    let mut app = squats();
+    fail_to_save(&mut app, ExportKind::Auto, &[SaveProblem::DiskFull]);
+    exporting(app, "Try again", ExportKind::Auto);
+    let mut app = squats();
+    state(&mut app).choose_lift(LiftType::Bench);
+    exporting(app, "Update the files", ExportKind::DataRewrite);
+    exporting(squats(), "Export rep clips", ExportKind::RepClips);
+}
+
+#[test]
+fn the_buttons_that_start_and_end_a_run() {
+    let mut app = press(with_bar(3), "Track the set");
+    assert!(state(&mut app).is_tracking());
+    let mut app = with_bar(3);
+    let _run = start_run(state(&mut app));
+    let mut app = press(app, "Finish here");
+    // The worker is told, and ends the run with what it has.
+    let told = state(&mut app).events().back().expect("an event");
+    assert!(told.message.contains("finish"), "{}", told.message);
+}
+
+#[test]
+fn the_first_button_can_be_pressed_in_every_state() {
+    for (what, (app, _job)) in states() {
+        for (label, action) in guidance(&app).buttons.into_iter().take(1) {
+            assert_eq!(app.why_it_waits(action), None, "{what}: {label}");
+        }
+    }
 }

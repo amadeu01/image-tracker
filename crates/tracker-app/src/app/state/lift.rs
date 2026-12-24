@@ -748,4 +748,68 @@ mod tests {
         state.choose_lift(LiftType::Unknown);
         assert_eq!(state.lift(), LiftType::Squat);
     }
+
+    /// A state with a bar found on frame 90 that the app takes for a squat.
+    fn late_squat(video: &TempVideo) -> AppState {
+        let mut state = AppState::new(video.path.clone(), meta(Some(300)));
+        let mut found = proposal(LiftType::Squat, None);
+        found.frame_index = 90;
+        search(&mut state, found);
+        state
+    }
+
+    #[test]
+    fn starting_earlier_asks_for_the_bar_on_the_first_picture_and_keeps_the_lift() {
+        let video = TempVideo::new("starting-earlier");
+        let before_a_run = late_squat(&video);
+        let mut after_a_run = late_squat(&video);
+        after_a_run.confirm_proposal().unwrap();
+        finish_run(&mut after_a_run);
+        for mut state in [before_a_run, after_a_run] {
+            let results = state.results.is_some();
+            state.start_earlier();
+            assert_eq!((state.current_frame, state.mode), (0, Mode::PlacingSeed));
+            assert_eq!(card(&mut state).title, "Click the end of your bar");
+            assert_eq!(state.results.is_some(), results, "until the next run");
+
+            // Far from where the bar was found, as on another picture it is.
+            state.set_frame(2);
+            assert!(state.place_seed(Point::new(500.0, 500.0)));
+            assert_eq!(state.lift(), LiftType::Squat);
+            finish_run(&mut state);
+            assert_eq!(state.counted_from(), None, "from the start this time");
+        }
+    }
+
+    #[test]
+    fn a_seed_somewhere_else_after_all_carries_no_lift() {
+        let mut state = late_squat(&TempVideo::new("somewhere-else"));
+        state.start_earlier();
+        state.toggle_placing_seed();
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown);
+    }
+
+    #[test]
+    fn keeping_the_results_undoes_a_new_seed() {
+        let video = TempVideo::new("keeping-results");
+        let mut state = late_squat(&video);
+        let seed = state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        let title = card(&mut state).title;
+        for new_bar in [false, true] {
+            state.start_again();
+            assert!(state.click_places_the_bar());
+            if new_bar {
+                state.place_seed(Point::new(500.0, 500.0));
+                assert!(state.seed_awaits_a_run());
+            }
+            state.keep_results();
+            assert_eq!(state.seed, Some(seed));
+            assert_eq!(state.mode, Mode::ViewOnly);
+            assert_eq!(state.lift(), LiftType::Squat);
+            assert_eq!(card(&mut state).title, title);
+        }
+    }
 }
