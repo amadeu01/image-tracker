@@ -409,7 +409,7 @@ pub(crate) fn label_runs(velocity: &[VelocitySample], config: RepSegmentationCon
 ///   `min_displacement`, otherwise the candidate is jitter.
 /// - **False pulls**: a small hop within 1 s of a rep is the bar bouncing.
 ///   With the plate size known (`with_plate_size`), a pull under 0.8 or over
-///   3 plates is none. A pull under half of the tallest that came back to the
+///   3 plates is none, when another pull is within them. A pull under half of the tallest that came back to the
 ///   floor is not a rep, nor is one outside 0.5 to 1.5 times the median of
 ///   what is then left of those; with none back, only the plate judges.
 /// - **End of data**: a pull that reaches `min_displacement` but whose

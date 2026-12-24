@@ -102,7 +102,8 @@ struct Pull {
 const BOUNCE_SECONDS: f64 = 1.0;
 
 /// With the plate size known, a pull outside these heights, in plate
-/// diameters, is not one: a bar cannot be pulled three plates high.
+/// diameters, is not one when another is inside them: a bar cannot be pulled
+/// three plates high.
 const PULL_PLATES: RangeInclusive<f64> = 0.8..=3.0;
 
 /// A pull under this share of the tallest one is not a rep.
@@ -113,7 +114,7 @@ const SHARE_OF_TALLEST: f64 = 0.5;
 const USUAL_HEIGHT: RangeInclusive<f64> = 0.5..=1.5;
 
 /// Drops bounces, then false pulls (setup noise, the phone being moved): those
-/// no bar could make (when `plate` is known), those under half of the tallest
+/// outside the plate's limits while others are inside, those under half of the tallest
 /// that came back to the floor, and those far from the median of what is left
 /// of the ones that came back. When none came back, only the plate judges.
 fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>, plate: Option<f64>) -> Vec<Rep> {
@@ -131,7 +132,12 @@ fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>, plate: Option<f64>)
         }
     }
     if let Some(plate) = plate {
-        kept.retain(|p| PULL_PLATES.contains(&(p.rise / plate)));
+        // The plate only tells pulls apart: when none is within its limits (a
+        // set of high block pulls), they say nothing.
+        let fits = |p: &Pull| PULL_PLATES.contains(&(p.rise / plate));
+        if kept.iter().any(fits) {
+            kept.retain(fits);
+        }
     }
     let tallest = kept
         .iter()
@@ -686,7 +692,23 @@ mod tests {
     }
 
     #[test]
-    fn a_hop_under_four_fifths_of_a_plate_is_no_pull() {
-        assert_heights(hops(&[120.0, 120.0], Some(170.0)), &[]);
+    fn a_set_of_only_high_block_pulls_keeps_every_rep() {
+        // 0.6 plates each: nothing else says they are not pulls.
+        assert_heights(
+            hops(&[102.0, 102.0, 102.0], Some(170.0)),
+            &[102.0, 102.0, 102.0],
+        );
+    }
+
+    #[test]
+    fn a_movement_under_four_fifths_of_a_plate_beside_a_real_pull_is_none() {
+        assert_heights(hops(&[221.0, 85.0], Some(170.0)), &[221.0]);
+        // Over half of the pull, so only the plate can tell.
+        assert_heights(hops(&[221.0, 130.0], Some(170.0)), &[221.0]);
+    }
+
+    #[test]
+    fn a_pull_of_over_three_plates_alone_is_kept() {
+        assert_heights(hops(&[550.0], Some(170.0)), &[550.0]);
     }
 }

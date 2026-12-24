@@ -62,6 +62,7 @@ pub struct SeedProposalConfig {
     ambiguity_ratio: f64,
     full_confidence_points: usize,
     full_confidence_travel_plates: f64,
+    frames_per_second: f64,
     lift_classifier: LiftClassifierConfig,
 }
 
@@ -89,6 +90,7 @@ impl SeedProposalConfig {
             ambiguity_ratio: 0.5,
             full_confidence_points: 30,
             full_confidence_travel_plates: 2.0,
+            frames_per_second: REFERENCE_FPS,
             lift_classifier: LiftClassifierConfig::default_config(),
         }
     }
@@ -164,9 +166,34 @@ impl SeedProposalConfig {
     pub fn full_confidence_travel_plates(&self) -> f64 {
         self.full_confidence_travel_plates
     }
+    /// Frame rate of the clip the detections come from.
+    pub fn frames_per_second(&self) -> f64 {
+        self.frames_per_second
+    }
     /// Classifier thresholds used on the linked track.
     pub fn lift_classifier(&self) -> LiftClassifierConfig {
         self.lift_classifier
+    }
+}
+
+/// The frame rate at which the per-frame gates and the sample counts of
+/// `SeedProposalConfig` are written.
+const REFERENCE_FPS: f64 = 30.0;
+
+impl SeedProposalConfig {
+    /// The gates and counts for this clip's frame rate, so that they stand
+    /// for the same speeds and times as at `REFERENCE_FPS`.
+    fn at_frame_rate(mut self) -> Self {
+        let faster = self.frames_per_second / REFERENCE_FPS;
+        let samples = |n: usize| ((n as f64 * faster).round() as usize).max(1);
+        self.link_gate_plates_per_frame /= faster;
+        self.merge_speed_gate_plates_per_frame /= faster;
+        self.max_gap_samples = samples(self.max_gap_samples);
+        self.merge_gap_samples = samples(self.merge_gap_samples);
+        self.stable_window_samples = samples(self.stable_window_samples);
+        self.min_stable_samples = samples(self.min_stable_samples);
+        self.full_confidence_points = samples(self.full_confidence_points);
+        self
     }
 }
 
@@ -247,6 +274,13 @@ impl SeedProposalConfigBuilder {
     }
     pub fn full_confidence_travel_plates(mut self, v: f64) -> Self {
         self.cfg.full_confidence_travel_plates = v;
+        self
+    }
+    /// Frame rate of the clip; a rate that is no positive number is ignored.
+    pub fn frames_per_second(mut self, v: f64) -> Self {
+        if v.is_finite() && v > 0.0 {
+            self.cfg.frames_per_second = v;
+        }
         self
     }
     pub fn lift_classifier(mut self, v: LiftClassifierConfig) -> Self {
@@ -528,6 +562,7 @@ pub fn propose_seed(
     detections: &[FrameDetections],
     config: &SeedProposalConfig,
 ) -> Option<SeedProposal> {
+    let config = &config.at_frame_rate();
     let tracks = link_tracks(detections, config);
     // Persistence = points / samples spanned. Sporadic false circles chained
     // across long gaps are sparse; a real plate is present most of the time.
@@ -582,6 +617,7 @@ pub fn propose_seed(
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
+            t_seconds: p.frame_index as f64 / config.frames_per_second,
             position: point_of(p, best.sleeve),
             plate_diameter_px: p.diameter_px,
         })
@@ -1322,5 +1358,40 @@ mod tests {
         // makes the plate "too small"; nothing is proposed rather than a
         // wrong bar.
         assert!(propose_seed(&plate_and_static_ring(1.8), &cfg()).is_none());
+    }
+
+    #[test]
+    fn a_clip_is_read_the_same_at_any_frame_rate() {
+        // A rest of 2 s, then a pull of 3 plates in 2 s with the plate not
+        // found for 0.8 s of it, sampled every 4th frame.
+        let clip = |fps: f64| -> Vec<FrameDetections> {
+            (0..(4.0 * fps) as u64)
+                .step_by(4)
+                .map(|i| {
+                    let t = i as f64 / fps;
+                    let y = Y0 - 3.0 * D * ((t - 2.0) / 2.0).max(0.0);
+                    let hidden = (2.6..3.4).contains(&t);
+                    frame(
+                        i,
+                        if hidden {
+                            vec![]
+                        } else {
+                            vec![cand(300.0, y, R)]
+                        },
+                    )
+                })
+                .collect()
+        };
+        for fps in [24.0, 30.0, 60.0] {
+            let config = SeedProposalConfig::builder().frames_per_second(fps).build();
+            let p = propose_seed(&clip(fps), &config).unwrap();
+            assert_eq!(p.frame_index, 0, "at {fps} fps");
+            assert_eq!(
+                p.lift.lift,
+                LiftType::Deadlift,
+                "at {fps} fps: {}",
+                p.lift.reason
+            );
+        }
     }
 }
