@@ -403,13 +403,13 @@ fn refine_circle(pts: &[EdgePt], cx: f64, cy: f64, r: f64, band: f64) -> Option<
     fitted
 }
 
-/// Gradient-directed circular Hough. Edge pixels inside `edge_rect` vote for
-/// centres inside `center_rect`, for integer radii `r_min..=r_max`. Returns
-/// per-centre best peaks with support >= `min_support`, best first, with
-/// greedy suppression of nearby centres.
+/// Gradient-directed circular Hough. The edge pixels inside `edge_rect` for
+/// which `counts` holds vote for centres inside `center_rect`, for integer
+/// radii `r_min..=r_max`. Returns per-centre best peaks with support >=
+/// `min_support`, best first, with greedy suppression of nearby centres.
 fn hough(
     gray: &Gray,
-    edge_rect: Rect,
+    (edge_rect, counts): (Rect, impl Fn(&EdgePt) -> bool),
     center_rect: Rect,
     (r_min, r_max): (usize, usize),
     edge_threshold: f64,
@@ -424,7 +424,8 @@ fn hough(
     }
     let nr = r_max - r_min + 1;
     let mut acc = vec![0u16; cw * ch * nr];
-    for e in edge_points(gray, edge_rect, edge_threshold) {
+    let edges = edge_points(gray, edge_rect, edge_threshold);
+    for e in edges.iter().filter(|e| counts(e)) {
         for sign in [1.0f32, -1.0] {
             for ri in 0..nr {
                 let r = (r_min + ri) as f32;
@@ -584,7 +585,7 @@ pub fn find_plates(frame: &Frame, config: &PlateFinderConfig) -> Vec<PlateCandid
     };
     let coarse = hough(
         &small,
-        whole,
+        (whole, |_| true),
         whole,
         (rmin, rmax),
         config.edge_threshold,
@@ -640,8 +641,8 @@ fn find_collar(
     if r_hi < r_lo + 1 {
         return None;
     }
-    let cx = ((center.x + 0.5) / s - 0.5).round() as i64;
-    let cy = ((center.y + 0.5) / s - 0.5).round() as i64;
+    let (x, y) = ((center.x + 0.5) / s - 0.5, (center.y + 0.5) / s - 0.5);
+    let (cx, cy) = (x.round() as i64, y.round() as i64);
     let slack = ((0.25 * rc).ceil() as i64).max(1);
     let reach = r_hi as i64 + slack + 1;
     let center_rect = Rect {
@@ -656,9 +657,12 @@ fn find_collar(
         x1: cx + reach + 1,
         y1: cy + reach + 1,
     };
+    // No hub reaches farther out than its largest shift and radius together;
+    // the rim of the plate would pass for one.
+    let inside = |e: &EdgePt| (e.x as f64 - x).hypot(e.y as f64 - y) <= 0.8 * rc;
     let peaks = hough(
         small,
-        edge_rect,
+        (edge_rect, inside),
         center_rect.clamp_to(small.w, small.h),
         (r_lo, r_hi),
         config.edge_threshold,
