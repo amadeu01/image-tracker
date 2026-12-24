@@ -508,6 +508,21 @@ fn the_files_in_a_chosen_folder_are_named_and_can_be_kept() {
 }
 
 #[test]
+fn a_click_on_the_picture_after_starting_earlier_keeps_the_lift() {
+    let app = click(
+        finished(228, LiftType::Squat, two_rep_bar_path()),
+        "Start earlier",
+    );
+    let mut window = Window::on(app, USUAL);
+    let bar = window.settle().picture.center();
+    window.click(bar);
+    let seed = window.state().seed().expect("clicked");
+    assert_eq!(seed.frame_index, 0);
+    assert_eq!(window.state().lift(), LiftType::Squat);
+    assert_eq!(window.state().mode(), Mode::ViewOnly);
+}
+
+#[test]
 fn show_the_files_shows_the_one_written_last_where_the_files_go_now() {
     thread_local!(static SHOWN: std::cell::RefCell<Vec<PathBuf>> = Default::default());
     let show = |mut app: TrackerApp| {
