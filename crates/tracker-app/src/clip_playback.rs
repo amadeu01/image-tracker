@@ -21,8 +21,12 @@ use crate::ffmpeg_source::FfmpegFrameSource;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
-/// Frames an [`FfmpegClip`] decodes ahead of the player.
-const BUFFERED_FRAMES: usize = 8;
+/// What an [`FfmpegClip`] may queue ahead of the player, and the frames that
+/// comes to at most and at least. There are two clips while one plays.
+const QUEUE_BYTES: usize = 32 * 1024 * 1024;
+const MOST_QUEUED_FRAMES: usize = 8;
+/// Two, so that a screen slower than the video finds the frame it skips to.
+const FEWEST_QUEUED_FRAMES: usize = 2;
 /// How far the decoder may fall behind the clock before the player gives up on
 /// the frames in between and seeks ahead.
 const MAX_LAG_SECONDS: f64 = 0.5;
@@ -70,10 +74,16 @@ pub struct ClipVideo {
     pub fps_den: u64,
 }
 
+/// Frames queued for a `width x height` video.
+fn buffered_frames(width: u32, height: u32) -> usize {
+    let frame = (width as usize * height as usize * 3).max(1);
+    (QUEUE_BYTES / frame).clamp(FEWEST_QUEUED_FRAMES, MOST_QUEUED_FRAMES)
+}
+
 impl FfmpegClip {
     /// Frames `first..=last` of `video`.
     pub fn open(video: &ClipVideo, first: u64, last: u64) -> Self {
-        let (send, frames) = sync_channel(BUFFERED_FRAMES);
+        let (send, frames) = sync_channel(buffered_frames(video.width, video.height));
         let child = Arc::new(Mutex::new(Slot::default()));
         let slot = Arc::clone(&child);
         let video = video.clone();

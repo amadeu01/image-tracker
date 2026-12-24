@@ -200,6 +200,16 @@ fn a_video_shorter_than_the_clip_loops_over_what_it_has() {
 }
 
 #[test]
+fn a_queue_of_large_frames_is_bounded_in_bytes() {
+    assert_eq!(buffered_frames(464, 832), 8);
+    for (width, height) in [(1920u32, 1080u32), (3840, 2160)] {
+        let bytes = buffered_frames(width, height) * width as usize * height as usize * 3;
+        assert!(bytes <= 50_000_000, "{width}x{height} queues {bytes} bytes");
+        assert!(buffered_frames(width, height) >= 2);
+    }
+}
+
+#[test]
 fn a_clip_that_gives_no_frame_is_an_error() {
     let mut world = World::new(2);
     world.length = 0;
