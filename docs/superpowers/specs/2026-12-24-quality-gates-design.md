@@ -33,9 +33,12 @@ next agent must be able to check it.
    `wildcard_imports`, `semicolon_if_nothing_returned`, `needless_pass_by_value`).
    Their fixes are spread over many files, so they come after the other large
    branch that is open now is merged, to avoid conflicts with it.
-2. **Long functions**: `too_many_lines` is denied, and the functions that break them today get an `#[expect]` with a
-   reason. New ones cannot be added, and the compiler says when an exception is no
-   longer needed. Splitting the old ones is later work, a few at a time.
+2. **Long functions**: `too_many_lines` is denied, and the functions that break it
+   today get an `#[expect]` with a reason. New ones cannot be added, and the
+   compiler says when an exception is no longer needed. Splitting the old ones is
+   later work, a few at a time. This rule **comes in its own pull request**
+   (`chore/long-functions`): it adds many exceptions, so it waits for the owner,
+   and the other rules do not have to wait with it.
 3. **Mutation testing on pull requests**: only on changed lines. A missed mutant in
    `tracker-core` fails the check. In `tracker-app` it is only reported, because
    those tests depend on ffmpeg and on time. (The recommended option shown to the

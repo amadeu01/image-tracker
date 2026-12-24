@@ -9,7 +9,8 @@ Markdown:
   * new `#[expect]` / `#[allow]` / `#![allow]` attributes, and others that
     switch a check off (`mutants::skip`, `#[cfg(...)]` other than `cfg(test)`);
   * changes to the files that hold the rules;
-  * tests that were removed or newly ignored, and modules no longer compiled;
+  * tests that were removed or newly ignored or that assert less, and modules
+    no longer compiled;
   * for information only, existing tests whose code changed.
 
 Anything in the first three groups means that the pull request waits for the
@@ -46,6 +47,7 @@ RULE_FILES = [
     ".github/*",
     "scripts/*",
     "groundtruth/*",
+    "test_videos/*",
     ".gitignore",
     "CLAUDE.md",
     ".claude/*",
@@ -138,6 +140,10 @@ ITEM = re.compile(
     r"\s*([A-Za-z_]\w*)?"
 )
 ATTRIBUTE = re.compile(r"#!?\[")
+# An assertion that can fail: `assert!(true)` and `assert_eq!(1, 1)` cannot.
+ASSERTION = re.compile(
+    r"\b\w*assert\w*!(?!\s*\(\s*(?:true\s*[,)]|(\w+)\s*,\s*\1\s*[,)]))"
+)
 
 
 class Source:
@@ -145,7 +151,7 @@ class Source:
 
     def __init__(self, text):
         self.exceptions = []  # (attribute, item it is on)
-        self.tests = {}  # name -> code of the test
+        self.tests = []  # (name, code of the test, assertions in it)
         self.ignored = []  # names of ignored tests
         self.modules = []  # `mod name;` lines
         self._read(text)
@@ -191,7 +197,9 @@ class Source:
             if is_test and name:
                 brace = code.find("{", end)
                 body_end = closing(code, brace, "{", "}") if brace >= 0 else end
-                self.tests[name] = squash(" ".join(texts) + no_comments[end:body_end])
+                body = squash(" ".join(texts) + no_comments[end:body_end])
+                asserts = len(ASSERTION.findall(code[end:body_end]))
+                self.tests.append((name, body, asserts))
                 if any(re.search(r"\bignore\b", t) for t in texts):
                     self.ignored.append(name)
 
@@ -271,7 +279,9 @@ def compare(base):
     paths = changed_paths(base)
     rules = [p for p in paths if any(fnmatch.fnmatchcase(p, r) for r in RULE_FILES)]
 
-    # Counted over all changed files, so that moving something is not news.
+    # Tests are counted over all changed files, so that moving one is not news.
+    # An exception belongs to its file: the same words on an item of the same
+    # name elsewhere switch off a check on other code.
     old_exceptions, new_exceptions = collections.Counter(), collections.Counter()
     old_tests, new_tests = collections.defaultdict(list), collections.defaultdict(list)
     old_ignored, new_ignored = collections.Counter(), collections.Counter()
@@ -287,28 +297,30 @@ def compare(base):
         ):
             source = Source(text)
             for attribute, item in source.exceptions:
-                key = (crate, normal(attribute), item)
+                key = (crate, normal(attribute), f"{item} in {path}")
                 exceptions[key] += 1
                 if exceptions is new_exceptions:
-                    where[key] = (path, attribute)
-            for name, body in source.tests.items():
-                tests[(crate, name)].append((path, body))
+                    where[key] = (path, attribute, item)
+            for name, body, asserts in source.tests:
+                tests[(crate, name)].append((path, body, asserts))
             ignored.update((crate, name) for name in source.ignored)
             modules.update((crate, name) for name in source.modules)
 
     added = [
-        f"{show(where[key][0])}: {show(where[key][1])} on {show(key[2])}"
+        f"{show(where[key][0])}: {show(where[key][1])} on {show(where[key][2])}"
         for key in sorted(new_exceptions_of(old_exceptions, new_exceptions))
     ]
     removed, changed = [], []
     for key, olds in sorted(old_tests.items()):
         news = new_tests.get(key, [])
-        for path, _ in olds[len(news) :]:
+        for path, _, _ in olds[len(news) :]:
             removed.append(f"{show(path)}: test {show(key[1])} removed or renamed")
-        if news and not collections.Counter(b for _, b in olds) <= collections.Counter(
-            b for _, b in news
+        if news and not collections.Counter(b for _, b, _ in olds) <= collections.Counter(
+            b for _, b, _ in news
         ):
             changed.append(f"{show(news[0][0])}: test {show(key[1])}")
+            if sum(n for _, _, n in news) < sum(n for _, _, n in olds):
+                removed.append(f"{show(news[0][0])}: test {show(key[1])} has fewer assertions")
     removed += [
         f"{crate}: test {show(name)} is now ignored"
         for crate, name in sorted(new_ignored - old_ignored)
@@ -321,7 +333,7 @@ def compare(base):
         [
             ("New exceptions and switched-off code", added),
             ("Changed rule files", [show(p) for p in rules]),
-            ("Tests removed, ignored or no longer compiled", removed),
+            ("Tests removed, weakened, ignored or no longer compiled", removed),
         ],
         changed,
     )
