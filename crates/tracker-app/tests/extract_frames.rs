@@ -14,6 +14,7 @@ use tracker_core::Frame;
 struct TempDir(PathBuf);
 
 impl TempDir {
+    #[cfg(test)]
     fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "tracker-app-extract-{label}-{}",
@@ -30,6 +31,7 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(test)]
 fn run(command: &mut Command) -> Vec<u8> {
     let output = command.output().expect("command should run");
     assert!(
@@ -41,6 +43,7 @@ fn run(command: &mut Command) -> Vec<u8> {
 }
 
 /// Every picture the tracker reads from `clip`, in order.
+#[cfg(test)]
 fn tracked(clip: &Path) -> Vec<Frame> {
     let meta = probe(clip).expect("probe");
     let mut source = FfmpegFrameSource::spawn(

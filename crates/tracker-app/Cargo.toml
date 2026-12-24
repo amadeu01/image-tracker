@@ -26,3 +26,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [[example]]
 name = "gui_driver"
 test = true
+
+[lints]
+workspace = true

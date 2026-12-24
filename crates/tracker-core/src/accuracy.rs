@@ -228,14 +228,13 @@ pub fn grade_with_confidence(
         (None, None, None, None)
     } else {
         let mut sorted = errors.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).expect("errors are finite"));
+        sorted.sort_by(f64::total_cmp);
         let mean = errors.iter().sum::<f64>() / errors.len() as f64;
         // Nearest-rank p95: smallest value at or above the 95th percentile.
         let rank = ((0.95 * sorted.len() as f64).ceil() as usize).max(1) - 1;
         let p95 = sorted[rank];
-        let max = *sorted.last().expect("non-empty");
         let within = within_count as f64 / errors.len() as f64;
-        (Some(mean), Some(p95), Some(max), Some(within))
+        (Some(mean), Some(p95), sorted.last().copied(), Some(within))
     };
 
     AccuracyReport {
@@ -428,6 +427,34 @@ mod tests {
         let r = grade(&samples, &labels, 100.0);
         assert_eq!(r.max_error_px, Some(19.0));
         assert_eq!(r.p95_error_px, Some(18.0));
+    }
+
+    #[test]
+    fn mean_error_is_the_average_over_the_scored_frames() {
+        let samples = vec![tracked(1, 2.0, 0.0), tracked(2, 4.0, 0.0)];
+        let labels = vec![visible(1, 0.0, 0.0), visible(2, 0.0, 0.0)];
+        assert_eq!(grade(&samples, &labels, 5.0).mean_error_px, Some(3.0));
+    }
+
+    #[test]
+    fn a_claim_at_exactly_the_trusted_confidence_is_false_confidence() {
+        let samples = vec![tracked_conf(1, 0.0, 0.0, Some(0.5))];
+        let r = grade_with_confidence(&samples, &[occluded(1)], 5.0, 0.5);
+        assert_eq!(r.false_confidence, 1);
+        assert_eq!(r.suspect_while_absent, 0);
+    }
+
+    #[test]
+    fn a_position_is_reportable_only_where_the_bar_can_be_seen() {
+        let at = Point::new(3.0, 4.0);
+        for status in [LabelStatus::Visible(at), LabelStatus::Blurred(at)] {
+            assert_eq!(status.position(), Some(at));
+            assert!(status.is_reportable());
+        }
+        for status in [LabelStatus::Occluded, LabelStatus::OutOfFrame] {
+            assert_eq!(status.position(), None);
+            assert!(!status.is_reportable());
+        }
     }
 
     #[test]

@@ -478,11 +478,11 @@ result.
    ./scripts/smoke-report.sh
    ```
 
-   *Expected*: builds the release binary, runs the 5 scriptable checks (invalid
+   *Expected*: builds the release binary, runs the 6 scriptable checks (invalid
    CLI usage exit code, headless `track` accuracy graded against
    `groundtruth/v3.csv` >= 80% and `groundtruth/v4.csv` >= 90% within 0.1
-   plate-diameters, all 5 export files present, and startup banner + log file
-   presence), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
+   plate-diameters, all 5 export files present, startup banner + log file
+   presence, and `track` on v3 without a seed saying squat and 8 reps), and writes a timestamped `docs/smoke/YYYY-MM-DD-HHMMSS.md` report
    with those results auto-filled and 8 empty GUI checkboxes. Walk through the
    GUI checklist by hand, check off the boxes, fill in tester/platform/notes,
    and commit the report. See [docs/smoke/README.md](docs/smoke/README.md) and

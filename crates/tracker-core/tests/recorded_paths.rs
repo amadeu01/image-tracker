@@ -13,6 +13,7 @@ struct Recording {
     thinned: &'static [(u64, i32)],
 }
 
+#[cfg(test)]
 impl Recording {
     /// Every frame again, in straight lines between the recorded ones.
     fn points(&self) -> Vec<PathPoint> {
@@ -57,6 +58,7 @@ impl Recording {
     }
 }
 
+#[cfg(test)]
 fn deadlift_reps(recording: &Recording) -> Vec<(f64, f64)> {
     let velocity = recording.velocity();
     let seconds = |rep: &Rep, i: fn(&Rep) -> usize| velocity[i(rep)].t_seconds;

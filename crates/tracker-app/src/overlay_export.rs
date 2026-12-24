@@ -20,7 +20,10 @@ use crate::ffmpeg_source::FfmpegFrameSource;
 /// last frame the path covers, not the whole video, since tracking may
 /// have stopped early. Raising `cancel` abandons the render and leaves
 /// `out_path` as it was.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 pub fn render_overlay_video(
     video_path: &Path,
     out_path: &Path,
@@ -114,7 +117,10 @@ pub fn scope_points_to_rep_frames(points: &[PathPoint], start: u64, end: u64) ->
 /// a stream-copy clip on a long video with a late rep, but correct, and rep
 /// clips are exported as a background job (never on the UI thread) so the
 /// extra decode time doesn't block anything.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 pub fn render_rep_clip_overlay(
     video_path: &Path,
     out_path: &Path,

@@ -55,7 +55,7 @@ allowlist_reason() {
 body_line_count() {
   local file="$1"
   local mod_line
-  mod_line="$(grep -n '^mod tests' "$file" | head -1 | cut -d: -f1 || true)"
+  mod_line="$(grep -n '^mod tests' "$file" | sed -n 1p | cut -d: -f1 || true)"
   if [ -z "$mod_line" ]; then
     wc -l < "$file" | tr -d ' '
     return 0
@@ -73,6 +73,15 @@ body_line_count() {
 
 FAILED=0
 OFFENDERS=""
+# Listed first: a failure inside `< <(...)` would be lost, and nothing checked.
+FILES="$(find crates -path '*/target' -prune -o -type f -name '*.rs' -print | sort)" || {
+  echo "FAIL: cannot list the Rust files" >&2
+  exit 1
+}
+if [ -z "$FILES" ]; then
+  echo "FAIL: no Rust files found, so nothing was checked" >&2
+  exit 1
+fi
 
 while IFS= read -r file; do
   body="$(body_line_count "$file")"
@@ -85,7 +94,7 @@ while IFS= read -r file; do
       OFFENDERS="${OFFENDERS}  ${rel}: ${body} body lines (threshold ${THRESHOLD})\n"
     fi
   fi
-done < <(find crates -path '*/target' -prune -o -type f -name '*.rs' -print | sort)
+done <<<"$FILES"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAIL: file(s) exceed the ${THRESHOLD}-line non-test body threshold and are not on the allow-list:" >&2

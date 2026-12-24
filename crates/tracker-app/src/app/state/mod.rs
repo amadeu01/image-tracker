@@ -37,15 +37,8 @@ pub(super) mod test_support;
 mod units_tests;
 
 pub use crate::clip_time::format_clip_time;
-// `ResultsQuality` isn't currently read from outside `state::review`
-// (nothing else needs the un-derived quality struct directly), but it was
-// public at `state::`'s top level before this split — re-exported here for
-// path stability even though that makes it a currently-unused import from
-// this binary crate's PoV.
-#[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
-#[allow(unused_imports)]
-pub use review::{DisplayMode, ResultsQuality, SessionResults};
+pub use review::{DisplayMode, SessionResults};
 pub(in crate::app) use rewrite::Changed;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};

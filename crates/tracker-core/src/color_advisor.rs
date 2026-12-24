@@ -173,11 +173,7 @@ const LABELS: &[(&str, f64)] = &[
 fn label_for(hue_degrees: f64) -> &'static str {
     LABELS
         .iter()
-        .min_by(|a, b| {
-            hue_dist(hue_degrees, a.1)
-                .partial_cmp(&hue_dist(hue_degrees, b.1))
-                .expect("hues are never NaN")
-        })
+        .min_by(|a, b| hue_dist(hue_degrees, a.1).total_cmp(&hue_dist(hue_degrees, b.1)))
         .map(|(name, _)| *name)
         .unwrap_or("unknown")
 }
@@ -222,7 +218,7 @@ pub fn recommend_marker_hues(hist: &HueHistogram, top_n: usize) -> Vec<HueRecomm
         .collect();
     // Sort by ascending scene presence (best candidates first); stable
     // sort keeps ties in ascending-hue order for determinism.
-    candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("presence is never NaN"));
+    candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
 
     let mut chosen: Vec<HueRecommendation> = Vec::new();
     for (hue, presence) in candidates {

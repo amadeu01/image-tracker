@@ -20,6 +20,7 @@ struct Recording {
     reach_px: f64,
 }
 
+#[cfg(test)]
 impl Recording {
     /// The frames `first`, `first + 4`, `first + 8`, ...
     fn sampled_from(&self, first: u64) -> Vec<FrameDetections> {
@@ -65,6 +66,7 @@ impl Recording {
     }
 }
 
+#[cfg(test)]
 fn circle(text: &str) -> PlateCandidate {
     let n: Vec<f64> = text
         .split_whitespace()

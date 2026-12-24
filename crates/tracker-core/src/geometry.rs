@@ -57,6 +57,20 @@ impl Frame {
         Ok(Self { width, height, rgb })
     }
 
+    /// A frame from one RGB triple per position, `pixel(i)` for position `i`
+    /// in row order. The buffer cannot have the wrong length, so unlike
+    /// [`Frame::new`] this cannot fail.
+    pub(crate) fn from_pixels(
+        width: u32,
+        height: u32,
+        pixel: impl FnMut(usize) -> [u8; 3],
+    ) -> Self {
+        let rgb = (0..width as usize * height as usize)
+            .flat_map(pixel)
+            .collect();
+        Self { width, height, rgb }
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -124,6 +138,14 @@ mod tests {
         let frame = Frame::new(2, 1, vec![10, 20, 30, 40, 50, 60]).unwrap();
         assert_eq!(frame.width(), 2);
         assert_eq!(frame.height(), 1);
+    }
+
+    #[test]
+    fn frame_from_pixels_lays_the_positions_out_in_row_order() {
+        let frame = Frame::from_pixels(2, 2, |i| [i as u8, 0, 0]);
+        assert_eq!(frame.width(), 2);
+        assert_eq!(frame.height(), 2);
+        assert_eq!(frame.rgb(), [0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0]);
     }
 
     #[test]

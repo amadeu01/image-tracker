@@ -9,6 +9,7 @@ use tracker_core::export::export_json;
 use tracker_core::geometry::Point;
 use tracker_core::session::{Sample, Source};
 
+#[cfg(test)]
 fn sample_path() -> BarPath {
     let tb = Timebase::new(30, 1).unwrap();
     let samples = vec![
