@@ -46,6 +46,7 @@ pub use crate::clip_time::format_clip_time;
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
 pub use review::{DisplayMode, ResultsQuality, SessionResults};
+pub(in crate::app) use rewrite::Changed;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 #[allow(unused_imports)]
 pub use settings::{
