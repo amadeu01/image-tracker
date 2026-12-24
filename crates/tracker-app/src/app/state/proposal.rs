@@ -141,12 +141,25 @@ impl AppState {
         self.attach_prepass(handle);
     }
 
-    /// Searches once more, as if the video had just been opened.
+    /// Whether the bar may be searched for once more: not while a job runs,
+    /// nor beside results, which came from the bar there is.
+    pub fn can_search_again(&self) -> bool {
+        self.is_idle() && self.results.is_none()
+    }
+
+    /// Forgets the bar and searches for one, as if the video had just been
+    /// opened.
     pub fn search_again(&mut self) {
-        if self.can_start_prepass() {
-            self.mode = Mode::ViewOnly;
-            self.start_prepass();
+        if !self.can_search_again() {
+            return;
         }
+        self.seed = None;
+        self.suggested_tracker = None;
+        self.clear_seed_proposal_state();
+        // A run that broke off from the bar before.
+        self.clear_run_outputs();
+        self.mode = Mode::ViewOnly;
+        self.start_prepass();
     }
 
     /// Makes `handle` the running job. Split from `start_prepass` so tests can
@@ -300,28 +313,18 @@ impl AppState {
         self.push_event(EventLevel::Info, "bar proposal rejected".to_string());
     }
 
-    /// The pending proposal, if a seed click at `position` only corrects it:
-    /// on the same frame, within one proposed plate diameter.
-    fn corrected_by(&self, position: tracker_core::Point) -> Option<&SeedProposal> {
-        let p = self.proposal.as_ref()?;
-        let (dx, dy) = (position.x - p.position.x, position.y - p.position.y);
-        (self.current_frame == p.frame_index && dx.hypot(dy) <= p.plate_diameter_px).then_some(p)
-    }
-
-    /// The lift to keep when a manual seed click at `position` replaces the
-    /// pending proposal: the proposal's lift if the click corrects it, else
-    /// `Unknown`.
-    pub(super) fn lift_kept_by_correction(&self, position: tracker_core::Point) -> LiftType {
-        self.corrected_by(position)
-            .map_or(LiftType::Unknown, |p| p.lift.lift)
-    }
-
-    /// The app's answer to keep with it.
+    /// What the app knows of the bar it proposed, if a seed click at
+    /// `position` only corrects that bar, confirmed or not: on the same frame,
+    /// within one proposed plate diameter.
     pub(super) fn answer_kept_by_correction(
         &self,
         position: tracker_core::Point,
     ) -> Option<AppAnswer> {
-        self.corrected_by(position).map(AppAnswer::of)
+        let pending = self.proposal.as_ref().map(AppAnswer::of);
+        let answer = pending.or_else(|| self.app_answer.clone())?;
+        let bar = answer.proposed;
+        let away = (position.x - bar.position.x).hypot(position.y - bar.position.y);
+        (self.current_frame == bar.frame_index && away <= answer.plate_px).then_some(answer)
     }
 
     /// Drops everything automatic: cancels a running pre-pass, forgets any
@@ -332,7 +335,6 @@ impl AppState {
         }
         self.proposal = None;
         self.prepass_notice = None;
-        self.starting_earlier = false;
         self.confirmed_lift = LiftType::Unknown;
         self.app_answer = None;
     }
@@ -829,8 +831,9 @@ mod tests {
         };
         state.toggle_placing_seed();
         assert_eq!(state.mode(), Mode::PlacingSeed);
-        assert!(state.place_seed(Point::new(9.0, 9.0)));
-        assert_eq!(state.seed.map(|s| s.position), Some(Point::new(9.0, 9.0)));
+        let away = Point::new(500.0, 500.0);
+        assert!(state.place_seed(away));
+        assert_eq!(state.seed.map(|s| s.position), Some(away));
         assert!(state.is_benchmarking(), "the test goes on");
         // A click away from the proposal carries no lift, as when idle.
         assert_eq!(state.confirmed_lift(), LiftType::Unknown);

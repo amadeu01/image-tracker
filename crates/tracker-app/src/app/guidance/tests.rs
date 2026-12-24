@@ -11,7 +11,9 @@ use std::sync::mpsc::Sender;
 use tracker_core::{LiftClassification, LiftType, Point, SeedProposal, SessionState, Source};
 
 use super::{guidance, Guidance, GuidanceAction, Kind};
-use crate::app::state::test_support::{deliver_proposal, meta, start_run, start_strategy_test};
+use crate::app::state::test_support::{
+    deliver_proposal, finish_run, meta, press, start_run, start_strategy_test, two_rep_bar_path,
+};
 use crate::app::state::{AppState, Mode};
 use crate::app::{OpenFailure, TrackerApp};
 use crate::ffprobe::ProbeError;
@@ -346,7 +348,7 @@ fn scale_first_click() {
         Kind::YourTurn,
         "Click the top edge of the plate",
         "Two clicks on the plate turn pixels into metres.",
-        &["Skip, use px/s"],
+        &["Skip, use px/s", "Move the bar"],
     );
 }
 
@@ -360,7 +362,7 @@ fn scale_second_click() {
         Kind::YourTurn,
         "Now click the bottom edge",
         "The top edge is set. Click straight below it.",
-        &["Undo first click"],
+        &["Undo first click", "Move the bar"],
     );
     state(&mut app).undo_first_click();
     assert_eq!(guidance(&app).title, "Click the top edge of the plate");
@@ -400,9 +402,63 @@ fn scale_set() {
     assert_eq!(card.plate.map(|p| p.edges_clicked), Some(2));
 
     state(&mut app).toggle_calibrating();
-    assert_eq!(labels(&guidance(&app)), ["Keep the scale"]);
+    assert_eq!(labels(&guidance(&app)), ["Keep the scale", "Move the bar"]);
     state(&mut app).skip_scale();
     assert_eq!(guidance(&app), card);
+}
+
+#[test]
+fn without_a_bar_to_move_or_after_a_run_the_scale_is_all_that_is_asked() {
+    let mut no_bar = with_video();
+    let mut tracked = with_bar(0);
+    finish_run(state(&mut tracked), two_rep_bar_path());
+    for app in [&mut no_bar, &mut tracked] {
+        state(app).toggle_calibrating();
+        assert_eq!(labels(&guidance(app)), ["Skip, use px/s"]);
+    }
+}
+
+#[test]
+fn moving_the_bar() {
+    // With the button on the card and with Place Seed in the toolbar.
+    let mut by_button = with_bar(0);
+    state(&mut by_button).toggle_calibrating();
+    press(state(&mut by_button), "Move the bar");
+    let mut by_toolbar = with_bar(0);
+    state(&mut by_toolbar).toggle_placing_seed();
+    for mut app in [by_button, by_toolbar] {
+        says(
+            &app,
+            Kind::YourTurn,
+            "Click the end of your bar",
+            "Go to a picture that shows it. The app follows it from there.",
+            &["Search again"],
+        );
+        assert!(state(&mut app).seed().is_some(), "until the click");
+        assert!(state(&mut app).place_seed(Point::new(3.0, 3.0)));
+        assert_ne!(guidance(&app).title, "Click the end of your bar");
+    }
+}
+
+#[test]
+fn searching_again_removes_the_bar_and_looks_for_one() {
+    let mut app = with_bar(0);
+    set_scale(&mut app, 134.0);
+    let mut failed = with_bar(0);
+    let tx = start_run(state(&mut failed));
+    tx.send(TrackingMessage::Error("broken".to_string()))
+        .unwrap();
+    state(&mut failed).poll_tracking();
+    for app in [&mut app, &mut failed] {
+        state(app).toggle_placing_seed();
+        press(state(app), "Search again");
+        assert!(state(app).seed().is_none());
+        assert!(state(app).is_finding_bar());
+        let card = guidance(app);
+        assert_eq!(card.title, "Looking for your bar");
+        assert!(card.also.is_empty(), "{:?}", card.also);
+    }
+    assert!(state(&mut app).calibration().is_some(), "the scale stays");
 }
 
 #[test]

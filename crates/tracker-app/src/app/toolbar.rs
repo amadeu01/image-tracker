@@ -91,7 +91,8 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // text first, even when press and release share a frame.
                 let mut seed_clicked = false;
                 let mut calibrate_clicked = false;
-                let label = if state.mode() == Mode::PlacingSeed {
+                let selected = state.mode().places_the_bar();
+                let label = if selected {
                     "Placing Seed"
                 } else {
                     "Place Seed"
@@ -99,7 +100,6 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // Disabled while a seed click would be refused (a run in
                 // progress, or the benchmark); `toggle_placing_seed` also
                 // refuses to arm in those states, covering the S key.
-                let selected = state.mode() == Mode::PlacingSeed;
                 if greyable(
                     ui,
                     can_edit_seed,

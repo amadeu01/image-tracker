@@ -95,12 +95,12 @@ fn where_the_work_is(state: &AppState) -> usize {
         return SCALE;
     }
     let again = state.seed_awaits_a_run();
-    let asks_again = state.mode() == Mode::PlacingSeed;
+    let asks_again = state.mode().places_the_bar();
     if has_run(state) && !again && !asks_again {
         return RESULTS;
     }
     let bar_is_set = state.seed().is_some() && (!has_run(state) || again);
-    if !bar_is_set || state.shown_lift() == LiftType::Unknown {
+    if asks_again || !bar_is_set || state.shown_lift() == LiftType::Unknown {
         BAR
     } else if state.calibration().is_none() && !scale_skipped(state) {
         SCALE

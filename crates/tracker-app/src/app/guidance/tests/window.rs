@@ -4,7 +4,7 @@ use eframe::egui;
 
 use super::results::{fail_to_save, finished, squats, with_gaps};
 use super::*;
-use crate::app::state::test_support::{finish_run, start_export, two_rep_bar_path};
+use crate::app::state::test_support::start_export;
 use crate::app::state::ExportKind;
 use crate::app::test_window::{Shown, Window};
 use crate::app::MIN_WINDOW_SIZE;
@@ -235,9 +235,9 @@ fn a_new_problem_is_scrolled_to_and_an_old_one_is_not() {
 
 // -- Each button does what it says ---------------------------------------
 
-/// Presses `label` on the card of `app`.
+/// Clicks `label` on the card of `app`.
 #[track_caller]
-fn press(app: TrackerApp, label: &str) -> TrackerApp {
+fn click(app: TrackerApp, label: &str) -> TrackerApp {
     let mut window = Window::on(app, USUAL);
     let shown = window.settle();
     let button = shown.button(label);
@@ -255,10 +255,10 @@ fn mode(app: &mut TrackerApp) -> Mode {
 fn the_buttons_about_opening() {
     let mut app = with_bar(3);
     app.open_error = failed_to_open(ProbeError::NoVideoStream).open_error;
-    let app = press(app, "Back to my video");
+    let app = click(app, "Back to my video");
     assert!(app.open_error.is_none());
 
-    let app = press(failed_to_open(ProbeError::FfprobeNotFound), "Try again");
+    let app = click(failed_to_open(ProbeError::FfprobeNotFound), "Try again");
     // The missing file fails again, or is still being looked at.
     let again = app.probe.map(|p| p.path).or(app.open_error.map(|e| e.path));
     assert_eq!(again, Some(PathBuf::from("/v/squat.mp4")));
@@ -291,7 +291,7 @@ fn the_command_to_install_ffmpeg_is_copied() {
 fn the_buttons_about_a_picture() {
     let mut app = with_bar(3);
     app.failed_picture = Some((3, "broken".to_string()));
-    let mut app = press(app, "Go to the next picture");
+    let mut app = click(app, "Go to the next picture");
     assert_eq!(state(&mut app).current_frame(), 4);
 }
 
@@ -304,32 +304,55 @@ fn the_buttons_about_the_bar() {
     };
     let mut searching = with_video();
     let _search = search(&mut searching);
-    let mut app = press(searching, "Cancel");
+    let mut app = click(searching, "Cancel");
     assert!(!state(&mut app).is_finding_bar());
 
-    let mut app = press(found(0), "Not the bar");
+    let mut app = click(found(0), "Not the bar");
     assert!(state(&mut app).proposal().is_none());
     assert_eq!(mode(&mut app), Mode::PlacingSeed);
 
     let mut app = found(9);
     state(&mut app).scrub_frame(0);
-    let mut app = press(app, "Show the bar");
+    let mut app = click(app, "Show the bar");
     assert_eq!(state(&mut app).current_frame(), 9);
     assert!(state(&mut app).proposal().is_some());
 
     let mut app = with_bar(3);
     state(&mut app).choose_lift(LiftType::Unknown);
-    let mut app = press(app, "Deadlift");
+    let mut app = click(app, "Deadlift");
     assert_eq!(state(&mut app).shown_lift(), LiftType::Deadlift);
 }
 
 #[test]
+fn a_bar_clicked_during_the_search_can_be_moved_or_searched_for_again() {
+    let mut window = Window::open(USUAL);
+    let bar = window.settle().picture.center();
+    window.click(bar);
+    assert!(!window.state().is_finding_bar());
+    let seed = window.state().seed().expect("clicked");
+    window.click(bar + egui::vec2(30.0, 30.0));
+    assert_eq!(window.state().seed(), Some(seed), "not moved by accident");
+
+    window.state().choose_lift(LiftType::Squat);
+    let app = click(window.app, "Set the scale");
+    let app = click(app, "Move the bar");
+    let mut window = Window::on(app, USUAL);
+    window.click(bar + egui::vec2(30.0, 30.0));
+    assert_ne!(window.state().seed(), Some(seed));
+
+    window.state().toggle_placing_seed();
+    let mut app = click(window.app, "Search again");
+    assert!(state(&mut app).is_finding_bar());
+    assert!(state(&mut app).seed().is_none());
+}
+
+#[test]
 fn the_buttons_about_the_scale() {
-    let mut app = press(with_bar(3), "Set the scale");
+    let mut app = click(with_bar(3), "Set the scale");
     assert!(matches!(mode(&mut app), Mode::Calibrating { .. }));
     let top = Point::new(0.0, 0.0);
     state(&mut app).place_calibration_point(top);
-    let mut app = press(app, "Undo first click");
+    let mut app = click(app, "Undo first click");
     let undone = matches!(
         mode(&mut app),
         Mode::Calibrating {
@@ -338,13 +361,13 @@ fn the_buttons_about_the_scale() {
         }
     );
     assert!(undone, "{:?}", mode(&mut app));
-    let mut app = press(app, "Skip, use px/s");
+    let mut app = click(app, "Skip, use px/s");
     assert_eq!(mode(&mut app), Mode::ViewOnly);
     assert!(state(&mut app).scale_skipped());
 
     let mut app = with_bar(3);
     set_scale(&mut app, 134.0);
-    let mut app = press(app, "Measure again");
+    let mut app = click(app, "Measure again");
     assert!(matches!(mode(&mut app), Mode::Calibrating { .. }));
 }
 
@@ -373,14 +396,14 @@ fn the_buttons_about_a_run() {
     let running = |app: &mut TrackerApp| start_run(state(app));
     let mut app = with_bar(3);
     let _run = running(&mut app);
-    let mut app = press(app, "Pause");
+    let mut app = click(app, "Pause");
     assert!(state(&mut app).is_paused());
-    let mut app = press(app, "Go on");
+    let mut app = click(app, "Go on");
     assert!(!state(&mut app).is_paused());
 
     let mut app = with_bar(3);
     let _run = lose_the_bar(&mut app, 230);
-    let mut app = press(app, "Search on");
+    let mut app = click(app, "Search on");
     assert!(!state(&mut app).is_awaiting_reseed());
 }
 
@@ -400,33 +423,33 @@ fn the_buttons_about_results() {
     let mut app = squats();
     let path = with_gaps(&two_rep_bar_path(), &[5, 9]);
     finish_run(state(&mut app), path);
-    let mut app = press(app, "Go to the first one");
+    let mut app = click(app, "Go to the first one");
     assert_eq!(state(&mut app).current_frame(), 5);
 
     let mut app = squats();
     state(&mut app).results_mut().as_mut().unwrap().reps.clear();
-    let mut app = press(app, "Start again");
+    let mut app = click(app, "Start again");
     assert_eq!(mode(&mut app), Mode::PlacingSeed);
     assert!(
         state(&mut app).results().is_some(),
         "kept until the next run"
     );
-    let mut app = press(app, "Keep these results");
+    let mut app = click(app, "Keep these results");
     assert_eq!(mode(&mut app), Mode::ViewOnly);
 }
 
 #[test]
 fn the_buttons_about_missing_reps() {
     let late = || finished(228, LiftType::Squat, two_rep_bar_path());
-    let mut app = press(late(), "Start earlier");
+    let mut app = click(late(), "Start earlier");
     assert_eq!(state(&mut app).current_frame(), 0);
-    assert_eq!(mode(&mut app), Mode::PlacingSeed);
+    assert_eq!(mode(&mut app), Mode::PlacingSeedEarlier);
 
     let mut app = late();
     state(&mut app).choose_lift(LiftType::Deadlift);
     finish_run(state(&mut app), two_rep_bar_path());
     state(&mut app).results_mut().as_mut().unwrap().reps.clear();
-    let app = press(app, "Keep deadlift");
+    let app = click(app, "Keep deadlift");
     assert_eq!(guidance(&app).title, "No reps found");
 }
 
@@ -435,12 +458,12 @@ fn the_buttons_about_playing_and_saving() {
     let mut app = squats();
     state(&mut app).toggle_rep_clip(1);
     state(&mut app).note_playback_failed("no such encoder");
-    let mut app = press(app, "Try again");
+    let mut app = click(app, "Try again");
     assert_eq!(state(&mut app).rep_clip(), Some(1));
 
     // The video is in a folder that does not exist, so nothing is written.
     let exporting = |app: TrackerApp, label, kind| {
-        let mut app = press(app, label);
+        let mut app = click(app, label);
         assert_eq!(state(&mut app).exporting_kind(), Some(kind), "{label}");
     };
     let mut app = squats();
@@ -454,11 +477,11 @@ fn the_buttons_about_playing_and_saving() {
 
 #[test]
 fn the_buttons_that_start_and_end_a_run() {
-    let mut app = press(with_bar(3), "Track the set");
+    let mut app = click(with_bar(3), "Track the set");
     assert!(state(&mut app).is_tracking());
     let mut app = with_bar(3);
     let _run = start_run(state(&mut app));
-    let mut app = press(app, "Finish here");
+    let mut app = click(app, "Finish here");
     // The worker is told, and ends the run with what it has.
     let told = state(&mut app).events().back().expect("an event");
     assert!(told.message.contains("finish"), "{}", told.message);

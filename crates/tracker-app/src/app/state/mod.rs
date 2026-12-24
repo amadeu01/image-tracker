@@ -155,8 +155,6 @@ pub struct AppState {
     scale_error: Option<String>,
     /// The person goes on without a Calibration.
     scale_skipped: bool,
-    /// The next Seed is the same bar, earlier in the clip.
-    starting_earlier: bool,
     // -- jobs.rs: tracking / export / benchmark background workers ------
     /// The one background job this `AppState` may be driving at a time
     /// (task 20.5's `Job` enum — see `jobs.rs`'s module doc comment).
@@ -326,7 +324,6 @@ impl AppState {
             last_calibration_segment: None,
             scale_error: None,
             scale_skipped: false,
-            starting_earlier: false,
             job: Job::Idle,
             tracking_run: TrackingRunState::default(),
             bar_path: None,
@@ -496,7 +493,9 @@ impl AppState {
     pub fn status_line(&self) -> String {
         let mode = match self.mode {
             Mode::ViewOnly => "view".to_string(),
-            Mode::PlacingSeed => "placing seed (click frame)".to_string(),
+            Mode::PlacingSeed | Mode::PlacingSeedEarlier => {
+                "placing seed (click frame)".to_string()
+            }
             Mode::Calibrating { first_point, .. } => match first_point {
                 Some(_) => "calibrating (click 2nd point)".to_string(),
                 None => "calibrating (click 1st point)".to_string(),
@@ -582,7 +581,6 @@ impl AppState {
         self.last_calibration_segment = None;
         self.scale_error = None;
         self.scale_skipped = false;
-        self.starting_earlier = false;
         self.suggested_tracker = None;
         self.clear_seed_proposal_state();
         self.clear_run_outputs();
@@ -707,9 +705,10 @@ mod tests {
         assert!(state.status_line().contains("seed: none"));
 
         state.toggle_placing_seed();
+        assert!(state.status_line().contains("placing seed"));
         state.place_seed(tracker_core::Point::new(4.0, 5.0));
         let line = state.status_line();
-        assert!(line.contains("placing seed"));
+        assert!(line.contains("view"), "the click ends the mode");
         assert!(line.contains("4.0"));
         assert!(line.contains("5.0"));
     }
@@ -761,8 +760,8 @@ mod tests {
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
         );
-        state.toggle_placing_seed();
         for i in 0..(MAX_EVENTS + 5) {
+            state.set_mode(Mode::PlacingSeed);
             state.place_seed(tracker_core::Point::new(i as f64, 0.0));
         }
         assert_eq!(state.events.len(), MAX_EVENTS);

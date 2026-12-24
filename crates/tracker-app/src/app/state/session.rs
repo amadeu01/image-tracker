@@ -8,6 +8,8 @@
 //! `mod.rs` since it's derived from `jobs.rs`'s tracking state, not owned by
 //! this concern.
 
+use tracker_core::LiftType;
+
 use super::{AppState, EventLevel, Job};
 use crate::frame_cache::clamp_frame_index;
 
@@ -16,8 +18,11 @@ use crate::frame_cache::clamp_frame_index;
 pub enum Mode {
     /// Just look around: scrub the slider, no click handling yet.
     ViewOnly,
-    /// Clicking the frame places the Seed (task 2.4).
+    /// Clicking the frame places the Seed (task 2.4), which ends the mode.
     PlacingSeed,
+    /// The same for the bar the app found, on an earlier picture: what the app
+    /// knows of it, its lift and its plate, goes with it.
+    PlacingSeedEarlier,
     /// Clicking the frame places calibration points (task 2.5). Holds the
     /// first click (if any) and the known real-world length in meters used
     /// to derive px/m once both points are placed, which ends the mode.
@@ -25,6 +30,13 @@ pub enum Mode {
         first_point: Option<tracker_core::Point>,
         known_length_meters: f64,
     },
+}
+
+impl Mode {
+    /// Whether a click on the picture is meant to set the bar.
+    pub fn places_the_bar(self) -> bool {
+        matches!(self, Self::PlacingSeed | Self::PlacingSeedEarlier)
+    }
 }
 
 /// Default known length for the calibration reference object: a standard
@@ -127,7 +139,7 @@ impl AppState {
     pub fn click_places_the_bar(&self) -> bool {
         let asked = self.is_awaiting_reseed() || (self.seed.is_none() && self.proposal.is_none());
         let armed = match self.mode {
-            Mode::PlacingSeed => true,
+            Mode::PlacingSeed | Mode::PlacingSeedEarlier => true,
             Mode::ViewOnly => asked,
             Mode::Calibrating { .. } => false,
         };
@@ -142,6 +154,13 @@ impl AppState {
         }
     }
 
+    /// Asks for the bar once more; it stays where it is until the click.
+    pub fn move_bar(&mut self) {
+        if !self.mode.places_the_bar() {
+            self.toggle_placing_seed();
+        }
+    }
+
     /// Asks for the bar on the first picture. It is still the bar the app
     /// found, so its lift and its plate stay.
     pub fn start_earlier(&mut self) {
@@ -152,18 +171,16 @@ impl AppState {
             self.confirmed_lift = p.lift.lift;
             self.app_answer = Some(super::lift::AppAnswer::of(&p));
         }
-        self.starting_earlier = true;
         self.scrub_frame(0);
-        self.mode = Mode::PlacingSeed;
+        self.mode = Mode::PlacingSeedEarlier;
     }
 
     /// Toggle between `ViewOnly` and `PlacingSeed`. Never arms
     /// `PlacingSeed` while a seed click would be refused.
     pub fn toggle_placing_seed(&mut self) {
         self.acted_since_search = true;
-        self.starting_earlier = false;
         self.mode = match self.mode {
-            Mode::PlacingSeed => Mode::ViewOnly,
+            Mode::PlacingSeed | Mode::PlacingSeedEarlier => Mode::ViewOnly,
             _ if self.can_place_seed() => Mode::PlacingSeed,
             other => other,
         };
@@ -248,19 +265,21 @@ impl AppState {
     }
 
     /// Record a Seed at the given image-pixel position on the current frame.
-    /// Only takes effect in `Mode::PlacingSeed`. Returns whether a seed was
+    /// Only takes effect in the modes for it. Returns whether a seed was
     /// stored, so callers can skip follow-up work (tracker suggestion) for a
     /// refused click rather than act on the stale previous seed.
     pub fn place_seed(&mut self, position: tracker_core::Point) -> bool {
-        if self.mode != Mode::PlacingSeed {
+        let mode = self.mode;
+        if !mode.places_the_bar() {
             return false;
         }
+        // One click is all that was asked for: the next one, of a double click
+        // too, must not move the bar.
+        self.mode = Mode::ViewOnly;
         // Overwriting the seed while a tracking run is using it is
         // nonsensical and would also reset the confirmed lift the run's
-        // results depend on, so refuse -- and disarm the mode so the UI does
-        // not stay in a "Placing Seed" state that silently does nothing.
+        // results depend on, so refuse.
         if !self.can_place_seed() {
-            self.mode = Mode::ViewOnly;
             self.push_event(
                 EventLevel::Warn,
                 "cannot place a new seed while a run is in progress".to_string(),
@@ -278,19 +297,17 @@ impl AppState {
         // survives: it was inferred from the whole track, not the click
         // pixel) only when it lands within one plate diameter of it on the
         // proposal's frame; any other click carries no lift type.
-        let (kept_lift, kept_answer) = if std::mem::take(&mut self.starting_earlier) {
-            (self.confirmed_lift, self.app_answer.take())
+        let kept_answer = if mode == Mode::PlacingSeedEarlier {
+            self.app_answer.take()
         } else {
-            (
-                self.lift_kept_by_correction(position),
-                self.answer_kept_by_correction(position),
-            )
+            self.answer_kept_by_correction(position)
         };
+        let kept_lift = kept_answer.as_ref().map_or(LiftType::Unknown, |a| a.lift);
         self.clear_seed_proposal_state();
         self.confirmed_lift = kept_lift;
         self.app_answer = kept_answer;
         self.set_seed_at_current_frame(position);
-        if kept_lift != tracker_core::LiftType::Unknown {
+        if kept_lift != LiftType::Unknown {
             self.push_event(
                 EventLevel::Info,
                 format!(
@@ -305,7 +322,6 @@ impl AppState {
     /// The click that a lost run waits for. The run goes on after the picture
     /// it stopped at, so a click on another picture only shows that one.
     fn reseed(&mut self, position: tracker_core::Point) -> bool {
-        self.mode = Mode::ViewOnly;
         let lost_at = self.tracking_run.last_frame_index;
         if let Some(lost_at) = lost_at.filter(|&f| f != self.current_frame) {
             self.set_frame(lost_at as i64);
@@ -533,6 +549,18 @@ mod tests {
         state.toggle_placing_seed();
         assert!(state.place_seed(p), "accepted in placing mode");
         assert!(state.seed.is_some());
+    }
+
+    #[test]
+    fn a_click_that_sets_the_bar_ends_the_mode() {
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        state.toggle_placing_seed();
+        let first = tracker_core::Point::new(1.0, 2.0);
+        assert!(state.place_seed(first));
+        assert_eq!(state.mode, Mode::ViewOnly);
+        assert!(!state.click_places_the_bar());
+        assert!(!state.place_seed(tracker_core::Point::new(5.0, 6.0)));
+        assert_eq!(state.seed.map(|s| s.position), Some(first));
     }
 
     #[test]

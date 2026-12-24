@@ -198,7 +198,9 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 // The click was aimed at another frame's picture.
                                 app.early_click = Some(state.current_frame());
                             } else if placing_seed {
-                                state.set_mode(Mode::PlacingSeed);
+                                if !state.mode().places_the_bar() {
+                                    state.set_mode(Mode::PlacingSeed);
+                                }
                                 let placed = state.place_seed(image_px);
                                 if let Some(seed) = state.seed().filter(|_| placed) {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {

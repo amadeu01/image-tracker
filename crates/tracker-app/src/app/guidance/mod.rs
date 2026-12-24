@@ -62,6 +62,9 @@ pub enum GuidanceAction {
     ConfirmBar,
     RejectBar,
     ShowBar,
+    /// Ask for a click on the bar once more.
+    MoveBar,
+    /// Forget the bar and search for one.
     SearchAgain,
     ChooseLift(LiftType),
     SkipScale,

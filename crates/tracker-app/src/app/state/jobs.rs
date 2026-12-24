@@ -681,8 +681,8 @@ impl AppState {
     /// and its `FfmpegFrameSource` still gets dropped/killed) but its
     /// eventual `Done`/`Error` message is simply never read, since `self.job`
     /// is reset to `Job::Idle` here rather than left for `poll_tracking` to
-    /// drain. Returns the app to seed placement with the Seed intact — the
-    /// user re-tracks from the same seed rather than re-placing it. No-op if
+    /// drain. The app is back before the run with the Seed intact — the user
+    /// re-tracks from the same seed rather than re-placing it. No-op if
     /// `can_discard_tracking` is false.
     pub fn discard_tracking(&mut self) {
         if !self.can_discard_tracking() {
@@ -694,7 +694,7 @@ impl AppState {
         self.job = Job::Idle;
         self.clear_run_outputs();
         self.restore_run_seed();
-        self.mode = Mode::PlacingSeed;
+        self.mode = Mode::ViewOnly;
         self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
         self.push_event(EventLevel::Warn, "tracking discarded".to_string());
@@ -911,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn discard_tracking_tears_down_the_run_but_keeps_the_seed_and_returns_to_placing_seed() {
+    fn discard_tracking_tears_down_the_run_but_keeps_the_seed_and_arms_no_click() {
         let mut state = state_with_active_run();
         state.calibration = tracker_core::Calibration::new(
             tracker_core::Point::new(0.0, 0.0),
@@ -929,7 +929,7 @@ mod tests {
         assert!(state.bar_path.is_none());
         assert!(state.results.is_none());
         assert!(!state.is_paused());
-        assert_eq!(state.mode, Mode::PlacingSeed);
+        assert_eq!(state.mode, Mode::ViewOnly);
         // The whole point: seed survives so the user re-tracks without
         // re-placing it.
         assert_eq!(state.seed, seed_before);
@@ -958,6 +958,7 @@ mod tests {
         );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        state.toggle_placing_seed();
         assert_eq!(state.mode(), Mode::PlacingSeed);
         state.start_tracking();
         assert_eq!(state.mode(), Mode::ViewOnly);

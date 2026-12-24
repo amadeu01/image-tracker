@@ -4,7 +4,7 @@
 use super::results::{finished, with_gaps};
 use super::*;
 use crate::app::guidance::{steps, StepState};
-use crate::app::state::test_support::{finish_run, remove_scale, start_export, two_rep_bar_path};
+use crate::app::state::test_support::{remove_scale, start_export};
 use crate::app::state::ExportKind;
 use crate::export_job::ExportMessage;
 use crate::save_error::SaveError;
@@ -203,6 +203,8 @@ fn the_steps_follow_the_work() {
     check(&app, [Done, Current(YourTurn), Todo, Todo]);
     set_scale(&mut app, 100.0);
     check(&app, [Done, Done, Current(AllDone), Todo]);
+    state(&mut app).toggle_placing_seed();
+    check(&app, [Current(YourTurn), Done, Todo, Todo]);
 
     let mut app = with_bar(0);
     state(&mut app).toggle_calibrating();

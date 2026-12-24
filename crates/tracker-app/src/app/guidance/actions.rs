@@ -45,11 +45,13 @@ impl TrackerApp {
             | GuidanceAction::PreviousPicture
             | GuidanceAction::FirstLostMoment
             | GuidanceAction::PlayRepAgain => state.can_scrub(),
-            GuidanceAction::SearchAgain => state.can_start_prepass(),
+            GuidanceAction::SearchAgain => state.can_search_again(),
             GuidanceAction::ChooseLift(_) => state.can_choose_lift(),
             GuidanceAction::SetScale => state.can_edit_calibration(),
             GuidanceAction::Track => state.can_start_tracking(),
-            GuidanceAction::StartAgain | GuidanceAction::StartEarlier => state.can_place_seed(),
+            GuidanceAction::StartAgain | GuidanceAction::StartEarlier | GuidanceAction::MoveBar => {
+                state.can_place_seed()
+            }
             GuidanceAction::SearchOn => state.can_continue_from_last_position(),
             GuidanceAction::SaveAgain | GuidanceAction::ChooseFolder => state.is_idle(),
             GuidanceAction::UpdateFiles => state.can_rewrite_data_files(),
@@ -71,6 +73,7 @@ fn carry_out_on(state: &mut AppState, action: GuidanceAction) {
         GuidanceAction::PreviousPicture => state.prev_frame(),
         GuidanceAction::CancelSearch => state.cancel_prepass(),
         GuidanceAction::RejectBar => state.reject_proposal(),
+        GuidanceAction::MoveBar => state.move_bar(),
         GuidanceAction::SearchAgain => state.search_again(),
         GuidanceAction::ChooseLift(lift) => state.choose_lift(lift),
         GuidanceAction::SkipScale => state.skip_scale(),

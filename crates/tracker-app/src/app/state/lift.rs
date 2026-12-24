@@ -19,10 +19,10 @@ pub(super) struct AppAnswer {
     hint: Option<LiftHint>,
     reason: String,
     /// The lift the search named, whatever the person chose.
-    lift: LiftType,
-    plate_px: f64,
+    pub(super) lift: LiftType,
+    pub(super) plate_px: f64,
     /// The Seed as the search proposed it, before any correction by hand.
-    proposed: Seed,
+    pub(super) proposed: Seed,
 }
 
 impl AppAnswer {
@@ -43,7 +43,7 @@ impl AppAnswer {
 /// How the run on screen was started, for its `.run.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RunStart {
-    seed: Seed,
+    pub(super) seed: Seed,
     /// What the search said about the proposal.
     answer: Option<AppAnswer>,
     /// What the tracked path of this run said instead. It goes with the run:
@@ -223,7 +223,6 @@ impl AppState {
         self.seed = Some(start.seed);
         self.confirmed_lift = start.answer.as_ref().map_or(LiftType::Unknown, |a| a.lift);
         self.app_answer = start.answer;
-        self.starting_earlier = false;
         self.mode = Mode::ViewOnly;
     }
 
@@ -761,15 +760,19 @@ mod tests {
         for mut state in [before_a_run, after_a_run] {
             let results = state.results.is_some();
             state.start_earlier();
-            assert_eq!((state.current_frame, state.mode), (0, Mode::PlacingSeed));
+            assert_eq!(state.current_frame, 0);
+            assert_eq!(state.mode, Mode::PlacingSeedEarlier);
             assert_eq!(card(&mut state).title, "Click the end of your bar");
             assert_eq!(state.results.is_some(), results, "until the next run");
 
             // Far from where the bar was found, as on another picture it is.
             state.set_frame(2);
             assert!(state.place_seed(Point::new(500.0, 500.0)));
+            assert!(!state.click_places_the_bar(), "a double click");
             assert_eq!(state.lift(), LiftType::Squat);
             finish_run(&mut state);
+            let info = state.run_info(LiftType::Squat).unwrap();
+            assert_eq!(info.detected_plate_px, Some(80.0));
             assert_eq!(state.counted_from(), None, "from the start this time");
         }
     }
@@ -782,6 +785,46 @@ mod tests {
         state.toggle_placing_seed();
         assert!(state.place_seed(Point::new(500.0, 500.0)));
         assert_eq!(state.lift(), LiftType::Unknown);
+    }
+
+    #[test]
+    fn a_new_search_ends_starting_earlier() {
+        let video = TempVideo::new("search-after-earlier");
+        let mut state = late_squat(&video);
+        state.start_earlier();
+        state.search_again();
+        assert!(state.is_finding_bar());
+        // A click before the search ends is about any bar.
+        state.set_mode(Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown);
+
+        let mut state = late_squat(&video);
+        state.start_earlier();
+        state.search_again();
+        state.cancel_prepass();
+        search(&mut state, proposal(LiftType::Deadlift, None));
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.start_again();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown, "of another bar");
+    }
+
+    #[test]
+    fn a_confirmed_bar_that_is_moved_a_little_keeps_what_the_app_knows() {
+        let mut state = state_with(LiftType::Squat, None);
+        state.confirm_proposal().unwrap();
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(20.0, 34.0)));
+        assert_eq!(state.lift(), LiftType::Squat);
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(LiftType::Squat).unwrap();
+        assert_eq!(info.detected_plate_px, Some(80.0));
+
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(500.0, 34.0)));
+        assert_eq!(state.lift(), LiftType::Unknown, "another bar");
     }
 
     #[test]

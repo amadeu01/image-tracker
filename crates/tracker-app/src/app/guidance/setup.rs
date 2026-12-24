@@ -26,7 +26,7 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
         return Some(card);
     }
     if let Some(card) = found_bar(state) {
-        if state.mode() == Mode::PlacingSeed && state.proposal_unseen() {
+        if state.mode().places_the_bar() && state.proposal_unseen() {
             // The person is about to click it themselves.
             let mut click = click_the_bar(HOW_TO_CLICK);
             click.also.push(card.into());
@@ -34,12 +34,15 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
         }
         return Some(card);
     }
-    if state.results().is_some() {
-        return if state.seed_awaits_a_run() {
-            Some(ready_to_track(state))
+    if state.mode().places_the_bar() && state.seed().is_some() {
+        return Some(if state.results().is_some() {
+            click_the_bar_again()
         } else {
-            (state.mode() == Mode::PlacingSeed).then(click_the_bar_again)
-        };
+            click_the_bar(HOW_TO_CLICK).button("Search again", GuidanceAction::SearchAgain)
+        });
+    }
+    if state.results().is_some() {
+        return state.seed_awaits_a_run().then(|| ready_to_track(state));
     }
     if state.tracking_run().error.is_some() {
         return None;
@@ -175,27 +178,31 @@ fn scale_click(state: &AppState, one_edge_is_set: bool) -> Guidance {
         )
         .technical(error);
     }
-    if one_edge_is_set {
-        return Guidance::new(
+    let card = if one_edge_is_set {
+        Guidance::new(
             Kind::YourTurn,
             "Now click the bottom edge",
             "The top edge is set. Click straight below it.",
         )
-        .button("Undo first click", GuidanceAction::UndoFirstClick);
-    }
-    Guidance::new(
-        Kind::YourTurn,
-        "Click the top edge of the plate",
-        "Two clicks on the plate turn pixels into metres.",
-    )
-    .button(
-        if state.calibration().is_some() {
+        .button("Undo first click", GuidanceAction::UndoFirstClick)
+    } else {
+        let without = if state.calibration().is_some() {
             "Keep the scale"
         } else {
             "Skip, use px/s"
-        },
-        GuidanceAction::SkipScale,
-    )
+        };
+        Guidance::new(
+            Kind::YourTurn,
+            "Click the top edge of the plate",
+            "Two clicks on the plate turn pixels into metres.",
+        )
+        .button(without, GuidanceAction::SkipScale)
+    };
+    if state.seed().is_some() && state.results().is_none() {
+        card.button("Move the bar", GuidanceAction::MoveBar)
+    } else {
+        card
+    }
 }
 
 /// The strategy test keeps the app from tracking until it ends.

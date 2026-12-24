@@ -1,9 +1,7 @@
 //! The rows about a finished run and its files.
 
 use super::*;
-use crate::app::state::test_support::{
-    deadlift_bar_path, finish_run, one_rep_bar_path, start_export, two_rep_bar_path,
-};
+use crate::app::state::test_support::{deadlift_bar_path, one_rep_bar_path, start_export};
 use crate::app::state::ExportKind;
 use crate::export_job::ExportMessage;
 use crate::save_error::{SaveError, SaveProblem};
