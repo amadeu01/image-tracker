@@ -315,6 +315,7 @@ mod tests {
     fn two_pulls_cut_off_at_the_lockout_are_a_deadlift() {
         let path = moves(40, &[500.0, 20.0, 500.0, 20.0, 500.0]);
         assert_eq!(classify_lift(&path).lift, LiftType::Deadlift);
+        assert_eq!(cut_off_squat(&path, 100.0), None);
     }
 
     #[test]
