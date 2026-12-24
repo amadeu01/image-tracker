@@ -127,6 +127,10 @@ pub fn parse_filter_spec(spec: &str) -> Result<Preprocessor, CliError> {
 
 /// Parses `track <video> --seed-frame N --seed X,Y --out <dir>` from the
 /// args following the subcommand name itself.
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn parse_track_args(args: &[String]) -> Result<TrackArgs, CliError> {
     let mut video_path: Option<PathBuf> = None;
     let mut seed_frame: Option<u64> = None;
@@ -283,6 +287,10 @@ fn segment_run_reps(
 /// Runs the `track` subcommand: probe -> track (blocking, on this thread) ->
 /// render overlay MP4 -> write CSV/JSON, all under `args.out_dir`.
 #[tracing::instrument(skip_all, fields(video = %args.video_path.display(), out_dir = %args.out_dir.display()))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     let metadata = ffprobe::probe(&args.video_path)
         .map_err(|e| format!("failed to probe {}: {e}", args.video_path.display()))?;

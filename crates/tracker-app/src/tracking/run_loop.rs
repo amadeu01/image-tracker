@@ -49,6 +49,10 @@ pub(super) enum LoopOutcome {
     Stopped,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
     source: &mut S,
     session: &mut TrackingSession<T>,

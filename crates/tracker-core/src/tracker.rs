@@ -1192,6 +1192,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "longer than the limit when the rule arrived; split in a later change"
+    )]
     fn unfiltered_tracker_matches_naive_extract_patch_zncc_reference() {
         // Textured background + moving target with partial appearance change,
         // exercising both initial anchor scoring and post-refresh dual-template

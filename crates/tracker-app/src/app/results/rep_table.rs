@@ -76,6 +76,10 @@ enum RepTableAction {
     Play(usize),
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
     struct Row {
         depth: String,

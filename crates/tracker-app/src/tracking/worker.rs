@@ -63,6 +63,10 @@ pub fn spawn_tracking(job: TrackingJob) -> TrackingHandle {
         seed_y = job.seed_position.y,
     )
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 fn run_tracking_worker(
     job: TrackingJob,
     tx: &Sender<TrackingMessage>,

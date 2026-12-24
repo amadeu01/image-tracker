@@ -43,6 +43,10 @@ pub enum Icon {
 }
 
 /// Paints `icon` centered inside `rect` using `color`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let c = rect.center();
     let s = rect.width().min(rect.height());

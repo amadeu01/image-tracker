@@ -88,6 +88,10 @@ fn chart_value_range(means: &[f64], thresholds: &[f64]) -> (f64, f64) {
 
 /// Clicking a dot selects that rep via `AppState::select_rep`, the same
 /// shared selection the rep table rows and scrub segments use.
+#[expect(
+    clippy::too_many_lines,
+    reason = "longer than the limit when the rule arrived; split in a later change"
+)]
 pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
     let (means, losses, calibrated, unit_label) = {
         let Some(results) = state.results() else {
