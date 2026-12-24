@@ -88,7 +88,7 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
         }
         i = q + 1;
     }
-    true_pulls(velocity, pulls)
+    true_pulls(velocity, pulls, config.plate_size())
 }
 
 /// A pull that has passed the movement gate.
@@ -101,15 +101,22 @@ struct Pull {
 /// A small hop that starts this soon after a rep is the bar bouncing.
 const BOUNCE_SECONDS: f64 = 1.0;
 
+/// With the plate size known, a pull outside these heights, in plate
+/// diameters, is not one: a bar cannot be pulled three plates high.
+const PULL_PLATES: RangeInclusive<f64> = 0.8..=3.0;
+
+/// A pull under this share of the tallest one is not a rep.
+const SHARE_OF_TALLEST: f64 = 0.5;
+
 /// A pull is a rep only when its height is within these shares of the usual
 /// one.
 const USUAL_HEIGHT: RangeInclusive<f64> = 0.5..=1.5;
 
-/// Drops bounces, then false pulls (setup noise, the phone being moved): the
-/// usual height is the median of the pulls that came back to the floor, the
-/// higher middle one of an even number, because what does not belong is mostly
-/// small. When none came back, nothing is thrown away.
-fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>) -> Vec<Rep> {
+/// Drops bounces, then false pulls (setup noise, the phone being moved): those
+/// no bar could make (when `plate` is known), those under half of the tallest
+/// that came back to the floor, and those far from the median of what is left
+/// of the ones that came back. When none came back, only the plate judges.
+fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>, plate: Option<f64>) -> Vec<Rep> {
     let mut kept: Vec<Pull> = Vec::new();
     let mut last_end: Option<f64> = None;
     for pull in pulls {
@@ -123,13 +130,23 @@ fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>) -> Vec<Rep> {
             kept.push(pull);
         }
     }
+    if let Some(plate) = plate {
+        kept.retain(|p| PULL_PLATES.contains(&(p.rise / plate)));
+    }
+    let tallest = kept
+        .iter()
+        .filter(|p| p.came_back)
+        .map(|p| p.rise)
+        .fold(0.0, f64::max);
+    kept.retain(|p| p.rise >= SHARE_OF_TALLEST * tallest);
     let mut returned: Vec<f64> = kept
         .iter()
         .filter(|p| p.came_back)
         .map(|p| p.rise)
         .collect();
     returned.sort_by(f64::total_cmp);
-    let usual = returned.get(returned.len() / 2);
+    let n = returned.len();
+    let usual = (n > 0).then(|| 0.5 * (returned[(n - 1) / 2] + returned[n / 2]));
     kept.iter()
         .filter(|p| usual.is_none_or(|u| USUAL_HEIGHT.contains(&(p.rise / u))))
         .map(|p| p.rep)
@@ -143,6 +160,10 @@ const FLOOR_TOLERANCE: f64 = 0.10;
 /// A new pull can start only once the bar has come down this share of the way
 /// it went up.
 const NEW_PULL_DROP: f64 = 0.5;
+
+/// A rise of this share of the pull or less is small (a tilted phone, the
+/// slack coming out).
+const SMALL_RISE: f64 = 0.25;
 
 /// A rest longer than this after a small rise ends that rise: it belongs to
 /// no pull.
@@ -198,8 +219,8 @@ fn last_run_of_pull(
 }
 
 /// First sample of the pull made of `pull` runs: the start of the first run,
-/// or, after a rest of over `START_REST_SECONDS` still on the floor, the start
-/// of the motion that follows it.
+/// or, after a small rise and a rest of over `START_REST_SECONDS`, the start
+/// of the motion that follows the rest.
 fn pull_start(velocity: &[VelocitySample], height: &[f64], pull: &[Run]) -> usize {
     let top = height[pull[pull.len() - 1].end];
     let mut start = pull[0].start;
@@ -208,7 +229,7 @@ fn pull_start(velocity: &[VelocitySample], height: &[f64], pull: &[Run]) -> usiz
         if next.phase == Phase::Ascending
             && rest.phase == Phase::Idle
             && seconds(velocity, rest) > START_REST_SECONDS
-            && height[rest.start] - height[start] <= FLOOR_TOLERANCE * (top - height[start])
+            && height[rest.start] - height[start] <= SMALL_RISE * (top - height[start])
         {
             start = next.start;
         }
@@ -589,5 +610,83 @@ mod tests {
             ],
         );
         assert_eq!(reps(&v).len(), 2);
+    }
+
+    #[test]
+    fn a_tilt_of_the_phone_long_before_the_pull_belongs_to_no_pull() {
+        // 45 px, 13% of the pull that follows 11 s later.
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (0.5, 455.0),
+                (11.0, 455.0),
+                (1.5, 155.0),
+                (0.5, 155.0),
+                (1.5, 500.0),
+                (1.0, 500.0),
+            ],
+        );
+        let r = reps(&v);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_near(r[0].0, 12.5);
+    }
+
+    /// The height of each rep found when the bar rests at 500 and makes
+    /// one pull of each height, up and back.
+    fn hops(pulls: &[f64], plate: Option<f64>) -> Vec<f64> {
+        let mut knots = vec![(1.5, 500.0)];
+        for h in pulls {
+            knots.extend([(1.0, 500.0 - h), (1.0, 500.0), (1.5, 500.0)]);
+        }
+        let v = path(500.0, &knots);
+        let mut config = RepSegmentationConfig::default_config();
+        if let Some(plate) = plate {
+            config = config.with_plate_size(plate);
+        }
+        segment(&v, config)
+            .iter()
+            .map(|r| {
+                let y = heights(&v);
+                y[r.turn_index()] - y[r.start_frame_index()]
+            })
+            .collect()
+    }
+
+    fn assert_heights(got: Vec<f64>, want: &[f64]) {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (got, want) in got.iter().zip(want) {
+            assert!((got - want).abs() < 0.1 * want, "{got} for {want}");
+        }
+    }
+
+    #[test]
+    fn phone_wobbles_after_a_single_do_not_outvote_it() {
+        for plate in [None, Some(170.0)] {
+            assert_heights(hops(&[300.0, 74.0, 82.0], plate), &[300.0]);
+        }
+    }
+
+    #[test]
+    fn two_tugs_before_a_single_do_not_outvote_it() {
+        for plate in [None, Some(170.0)] {
+            assert_heights(hops(&[60.0, 60.0, 300.0], plate), &[300.0]);
+        }
+    }
+
+    #[test]
+    fn a_swing_of_over_three_plates_is_no_pull() {
+        assert_heights(hops(&[300.0, 650.0], Some(170.0)), &[300.0]);
+    }
+
+    #[test]
+    fn a_pull_under_half_of_the_tallest_is_no_rep() {
+        assert_heights(hops(&[300.0, 140.0], None), &[300.0]);
+        assert_heights(hops(&[300.0, 160.0], None), &[300.0, 160.0]);
+    }
+
+    #[test]
+    fn a_hop_under_four_fifths_of_a_plate_is_no_pull() {
+        assert_heights(hops(&[120.0, 120.0], Some(170.0)), &[]);
     }
 }

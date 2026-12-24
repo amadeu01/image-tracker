@@ -69,7 +69,7 @@ impl LiftClassifierConfig {
         Self {
             deadlift_min_rise_plates: 1.0,
             deadlift_start_low_tolerance_plates: 0.25,
-            squat_min_depth_plates: 1.2,
+            squat_min_depth_plates: 1.0,
             squat_return_tolerance_plates: 0.35,
             cut_off_min_depth_plates: 0.75,
         }
@@ -93,8 +93,8 @@ impl LiftClassifierConfig {
     pub fn squat_return_tolerance_plates(&self) -> f64 {
         self.squat_return_tolerance_plates
     }
-    /// Minimum way down and back up for a squat whose plate is cut off by
-    /// the top edge.
+    /// Smallest way down and back up, with the plate cut off by the top
+    /// edge, that is asked about; from `squat_min_depth_plates` it is a squat.
     pub fn cut_off_min_depth_plates(&self) -> f64 {
         self.cut_off_min_depth_plates
     }
@@ -157,21 +157,63 @@ fn plate_diameter(track: &[TrackPoint]) -> Option<f64> {
     diameters.get(diameters.len() / 2).copied()
 }
 
-/// The squat whose plate the top edge cuts off, or `None`. This is the one
+/// The `Unknown` answer that asks which of the two it is.
+fn squat_or_bench(depth: f64) -> LiftClassification {
+    LiftClassification {
+        hint: Some(LiftHint::SquatOrBench),
+        ..unknown(&format!(
+            "Squat or bench press: please choose (down and up {depth:.2} plate diameters)"
+        ))
+    }
+}
+
+/// Frames of stillness that show the bar was resting when first seen (a
+/// second at 30 fps).
+const REST_FRAMES: u64 = 30;
+
+/// Whether the track starts with the bar resting for `REST_FRAMES`: every
+/// point of them within `tolerance` pixels of the first.
+fn rests_at_start(track: &[TrackPoint], tolerance: f64) -> bool {
+    let (Some(first), Some(last)) = (track.first(), track.last()) else {
+        return false;
+    };
+    last.frame_index >= first.frame_index + REST_FRAMES
+        && track
+            .iter()
+            .take_while(|p| p.frame_index <= first.frame_index + REST_FRAMES)
+            .all(|p| (p.position.y - first.position.y).abs() <= tolerance)
+}
+
+/// What a path says whose plate the top edge cuts off, or `None`: a squat, or
+/// for a distance a bench press can have too, the question. This is the one
 /// rule that also holds on a tracked bar path, which may go on after the set
 /// (the phone being picked up), so it is offered on its own.
+///
+/// A bar that rests when first seen and then goes up is a deadlift from the
+/// floor, whatever follows: a lockout cut off, or the phone being lifted.
 pub fn cut_off_squat(
     track: &[TrackPoint],
     config: &LiftClassifierConfig,
 ) -> Option<LiftClassification> {
     let plate = plate_diameter(track)?;
-    cut_off_down_and_back(track, plate, config.cut_off_min_depth_plates * plate).then(|| {
-        LiftClassification {
+    let start_y = track[0].position.y;
+    let first_move = track
+        .iter()
+        .find(|p| (p.position.y - start_y).abs() >= config.cut_off_min_depth_plates * plate);
+    if rests_at_start(track, config.deadlift_start_low_tolerance_plates * plate)
+        && first_move.is_some_and(|p| p.position.y < start_y)
+    {
+        return None;
+    }
+    let depth = cut_off_depth(track, plate) / plate;
+    if depth >= config.squat_min_depth_plates {
+        return Some(LiftClassification {
             lift: LiftType::Squat,
             hint: None,
             reason: "goes down and comes back with the plate cut off by the top edge".to_string(),
-        }
-    })
+        });
+    }
+    (depth >= config.cut_off_min_depth_plates).then(|| squat_or_bench(depth))
 }
 
 /// Classifies the lift from a bar track (see module docs).
@@ -200,7 +242,9 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
     let dip = (max_y - start_y) / plate;
     let end_offset = (end_y - start_y).abs() / plate;
 
-    if dip <= config.deadlift_start_low_tolerance_plates && rise >= config.deadlift_min_rise_plates
+    if dip <= config.deadlift_start_low_tolerance_plates
+        && rise >= config.deadlift_min_rise_plates
+        && rests_at_start(track, config.deadlift_start_low_tolerance_plates * plate)
     {
         return LiftClassification {
             lift: LiftType::Deadlift,
@@ -218,20 +262,15 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
     if dip > config.deadlift_start_low_tolerance_plates
         && end_offset <= config.squat_return_tolerance_plates
     {
-        return LiftClassification {
-            hint: Some(LiftHint::SquatOrBench),
-            ..unknown(&format!(
-                "Squat or bench press: please choose (down and up {dip:.2} plate diameters)"
-            ))
-        };
+        return squat_or_bench(dip);
     }
     unknown("track matches no known lift pattern")
 }
 
-/// Whether the path goes at least `depth` down and back up with one of the
-/// two high ends so near the top edge (y = 0) that a plate of this size would
+/// The furthest the path goes down and back up, in pixels, with one of the two
+/// high ends so near the top edge (y = 0) that a plate of this size would
 /// reach above the picture.
-fn cut_off_down_and_back(track: &[TrackPoint], plate: f64, depth: f64) -> bool {
+fn cut_off_depth(track: &[TrackPoint], plate: f64) -> f64 {
     // Smallest y from each point to the end of the track.
     let mut highest_after = vec![f64::INFINITY; track.len()];
     let mut highest = f64::INFINITY;
@@ -240,11 +279,15 @@ fn cut_off_down_and_back(track: &[TrackPoint], plate: f64, depth: f64) -> bool {
         highest_after[i] = highest;
     }
     let mut highest_before = f64::INFINITY;
-    track.iter().zip(highest_after).any(|(p, after)| {
-        let y = p.position.y;
-        highest_before = highest_before.min(y);
-        y - highest_before >= depth && y - after >= depth && highest_before.min(after) < plate / 2.0
-    })
+    track
+        .iter()
+        .zip(highest_after)
+        .filter_map(|(p, after)| {
+            let y = p.position.y;
+            highest_before = highest_before.min(y);
+            (highest_before.min(after) < plate / 2.0).then(|| (y - highest_before).min(y - after))
+        })
+        .fold(0.0, f64::max)
 }
 
 #[cfg(test)]
@@ -268,7 +311,7 @@ mod tests {
 
     #[test]
     fn deadlift_track_starting_low_and_rising_over_one_plate_diameter_is_deadlift() {
-        let c = classify_lift(&track(&[500.0, 450.0, 400.0, 350.0, 340.0]), &cfg());
+        let c = classify_lift(&moves(40, &[500.0, 450.0, 400.0, 350.0, 340.0]), &cfg());
         assert_eq!(c.lift, LiftType::Deadlift);
         assert!(!c.reason.is_empty());
     }
@@ -321,21 +364,27 @@ mod tests {
 
     #[test]
     fn one_pull_that_reaches_the_top_edge_stays_a_deadlift() {
-        let c = classify_lift(&track(&[400.0, 200.0, 20.0, 20.0, 200.0, 400.0]), &cfg());
+        let c = classify_lift(
+            &moves(40, &[400.0, 200.0, 20.0, 20.0, 200.0, 400.0]),
+            &cfg(),
+        );
         assert_eq!(c.lift, LiftType::Deadlift);
     }
 
     #[test]
     fn two_pulls_with_the_whole_plate_in_the_picture_stay_a_deadlift() {
-        let c = classify_lift(&track(&[500.0, 300.0, 60.0, 500.0, 60.0, 500.0]), &cfg());
+        let c = classify_lift(
+            &moves(40, &[500.0, 300.0, 60.0, 500.0, 60.0, 500.0]),
+            &cfg(),
+        );
         assert_eq!(c.lift, LiftType::Deadlift);
     }
 
     #[test]
-    fn a_down_and_up_path_under_1_2_plates_asks_squat_or_bench() {
+    fn a_down_and_up_path_under_one_plate_asks_squat_or_bench() {
         // A made-up bench press: 0.8 plate diameters down and up, twice.
         let bench = [300.0, 340.0, 380.0, 340.0, 300.0, 380.0, 302.0];
-        for ys in [&bench[..], &[300.0, 418.0, 300.0]] {
+        for ys in [&bench[..], &[300.0, 395.0, 300.0]] {
             let c = classify_lift(&track(ys), &cfg());
             assert_eq!(c.lift, LiftType::Unknown, "{}", c.reason);
             assert_eq!(c.hint, Some(LiftHint::SquatOrBench));
@@ -348,5 +397,49 @@ mod tests {
         for ys in [&[300.0, 305.0, 300.0][..], &[300.0, 380.0, 380.0]] {
             assert_eq!(classify_lift(&track(ys), &cfg()).hint, None);
         }
+    }
+
+    /// `knots` joined by straight moves of 10 frames, after `rest` frames
+    /// still at the first one.
+    fn moves(rest: usize, knots: &[f64]) -> Vec<TrackPoint> {
+        let mut ys = vec![knots[0]; rest + 1];
+        for w in knots.windows(2) {
+            ys.extend((1..=10).map(|k| w[0] + (w[1] - w[0]) * f64::from(k) / 10.0));
+        }
+        track(&ys)
+    }
+
+    #[test]
+    fn a_deadlift_stays_one_when_the_phone_then_lifts_the_bar_to_the_top_edge() {
+        let c = classify_lift(&moves(40, &[700.0, 400.0, 700.0, 20.0]), &cfg());
+        assert_eq!(c.lift, LiftType::Deadlift, "{}", c.reason);
+    }
+
+    #[test]
+    fn two_pulls_cut_off_at_the_lockout_are_a_deadlift() {
+        let path = moves(40, &[500.0, 20.0, 500.0, 20.0, 500.0]);
+        assert_eq!(classify_lift(&path, &cfg()).lift, LiftType::Deadlift);
+        assert_eq!(cut_off_squat(&path, &cfg()), None);
+    }
+
+    #[test]
+    fn a_short_down_and_up_path_near_the_top_edge_asks_squat_or_bench() {
+        // A made-up bench press of 0.8 plates, plate cut off at the top.
+        let c = classify_lift(&moves(40, &[20.0, 100.0, 20.0, 100.0, 20.0]), &cfg());
+        assert_eq!(c.lift, LiftType::Unknown, "{}", c.reason);
+        assert_eq!(c.hint, Some(LiftHint::SquatOrBench));
+    }
+
+    #[test]
+    fn a_squat_of_over_one_plate_is_named() {
+        // Measured on a real squat: 1.13 to 1.17 plates a rep.
+        let c = classify_lift(&moves(40, &[300.0, 413.0, 300.0, 417.0, 302.0]), &cfg());
+        assert_eq!(c.lift, LiftType::Squat, "{}", c.reason);
+    }
+
+    #[test]
+    fn a_squat_first_seen_at_the_bottom_is_not_a_deadlift() {
+        let c = classify_lift(&moves(0, &[600.0, 400.0, 600.0, 400.0]), &cfg());
+        assert_ne!(c.lift, LiftType::Deadlift, "{}", c.reason);
     }
 }

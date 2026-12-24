@@ -31,7 +31,7 @@ edge while the lifter stands.
 2. Squat and deadlift are named automatically. When unsure the app says so and asks.
 3. Bench press is never named automatically. Its bar path looks like a squat: a
    36 cm stroke with 45 cm plates already passes as one. So a down-and-up path under
-   1.2 plates is reported as "Squat or bench press: please choose" and is counted
+   1 plate *(1.2 before the second review)* is reported as "Squat or bench press: please choose" and is counted
    down, then up, until the owner chooses. There is no bench clip to test with.
    Chosen by hand it counts reps as
    a squat does (down, then up). The guide says that this is untested on real video.
@@ -49,7 +49,9 @@ edge while the lifter stands.
 ## Rules
 
 - **Start of a pull**: the last rest on the floor before the bar leaves it. A small
-  rise followed by a long rest (over 2 seconds) belongs to no pull.
+  rise followed by a long rest (over 2 seconds) belongs to no pull. Small is 25% of
+  the pull or less, so that a tilt of the phone counts as small *(changed after the
+  second review; a hitch still needs 10%)*.
 - **One pull, one rep**: a new pull can start only after the bar came down at least
   half of the way it went up. A hitch in the middle of a pull is still one rep.
 - **End of a deadlift rep**: the bar first comes back to within 10% of the pull's
@@ -60,14 +62,25 @@ edge while the lifter stands.
 - **Pull still going up when the clip ends**: not a rep, the same rule as for an
   unfinished squat on `main`. A pull that has reached the top counts, even when the
   clip ends before the bar comes down.
-- **False pull**: the usual height is the median of the pulls that came back to the
-  floor. A pull outside 0.5 to 1.5 times that height is not a rep. When no pull came
-  back to the floor, nothing is thrown away.
+- **False pull** *(changed after the second review)*: a small hop within 1 second
+  of a rep is the bar bouncing. When the plate size is known, a pull under 0.8 or
+  over 3 plates is not one. Then a pull under half of the tallest one that came back
+  to the floor is not a rep. The usual height is the median of what is left of the
+  pulls that came back; a pull outside 0.5 to 1.5 times that height is not a rep.
+  When no pull came back to the floor, only the plate size judges.
 - **Plate cut off by the top edge**: judged on the tracked path, not on the plate
   finder, which reports no cut-off plates. When the plate would reach above the top
   edge at the highest points of the path, a path that goes down and comes back is a
   squat. This is checked before the deadlift rule, because a squat first seen at the
-  bottom looks like a deadlift.
+  bottom looks like a deadlift. *(Changed after the second review:)* down and up
+  by 1 plate or more is a squat; from 0.75 to 1 plate the app asks. A bar that rests
+  for the first second and then goes up is a deadlift, whatever reaches the top edge
+  later.
+- **Squat or bench press** *(changed after the second review)*: both limits are 1
+  plate (was 1.2): a real squat measured 1.13 to 1.17.
+- **A deadlift rests first** *(changed after the second review)*: only a path whose
+  first second is still can be named a deadlift, so that a squat first seen at the
+  bottom is not.
 - **Changing the lift after tracking** counts the reps again and marks the files and
   the overlay video as out of date, like a changed calibration. It is not possible
   while a job runs.

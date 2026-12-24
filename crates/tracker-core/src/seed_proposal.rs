@@ -666,6 +666,18 @@ mod tests {
         SeedProposalConfig::default_config()
     }
 
+    /// The same clip after the bar rested where it is first seen, which is
+    /// what makes a rise a deadlift.
+    fn rested(dets: Vec<FrameDetections>) -> Vec<FrameDetections> {
+        let stride = dets[1].frame_index - dets[0].frame_index;
+        let still = 32 / stride + 1;
+        let rest = (0..still).map(|i| frame(i * stride, dets[0].candidates.clone()));
+        let later = dets
+            .iter()
+            .map(|f| frame(f.frame_index + still * stride, f.candidates.clone()));
+        rest.chain(later).collect()
+    }
+
     #[test]
     fn static_plate_present_in_every_frame_is_never_proposed() {
         let dets: Vec<_> = (0..60)
@@ -697,7 +709,7 @@ mod tests {
 
     #[test]
     fn proposal_carries_lift_classification_from_the_linked_track() {
-        let p = propose_seed(&to_frames(rising(0, 40, 3.0)), &cfg()).unwrap();
+        let p = propose_seed(&rested(to_frames(rising(0, 40, 3.0))), &cfg()).unwrap();
         assert_eq!(p.lift.lift, LiftType::Deadlift);
         assert!((0.0..=1.0).contains(&p.confidence));
     }
@@ -730,7 +742,7 @@ mod tests {
             .filter(|(i, _)| !(18..22).contains(i))
             .map(|(i, c)| frame(i, vec![c]))
             .collect();
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -876,7 +888,7 @@ mod tests {
 
     #[test]
     fn gap_longer_than_max_gap_is_merged_when_consistent() {
-        let p = propose_seed(&rise_with_empty_gap(6), &cfg()).unwrap();
+        let p = propose_seed(&rested(rise_with_empty_gap(6)), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
@@ -903,7 +915,7 @@ mod tests {
     fn stride_of_eight_frames_still_links_a_real_bar() {
         // 0.05 plate per frame, sampled every 8 frames.
         let dets = to_frames(rising_strided(0, 9, 8, 3.2, R));
-        let p = propose_seed(&dets, &cfg()).unwrap();
+        let p = propose_seed(&rested(dets), &cfg()).unwrap();
         assert_eq!(p.frame_index, 0);
         assert_eq!(p.lift.lift, LiftType::Deadlift);
     }
