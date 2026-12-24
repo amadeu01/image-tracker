@@ -96,6 +96,9 @@ jobs:
       - name: Test the list of ways around the rules
         run: ./scripts/test-list-exceptions.sh
 
+      - name: Test that a check which cannot run fails
+        run: ./scripts/test-check.sh
+
   smoke:
     name: smoke — accuracy vs ground truth
     runs-on: ubuntu-latest

@@ -54,13 +54,14 @@ step test cargo test --workspace
 step build-release cargo build --workspace --release
 step smoke-gate-test ./scripts/test-smoke-gate.sh
 step exceptions-test ./scripts/test-list-exceptions.sh
+step check-test ./scripts/test-check.sh
 step smoke-accuracy smoke
 
-# Not a pass or a fail: what this change does to get around the rules. If the
-# list is not empty, the pull request waits for the owner.
-if git rev-parse --verify -q origin/main >/dev/null; then
-  echo
-  python3 -I scripts/list-exceptions.py origin/main
+# What this change does to get around the rules. A list that is not empty is not
+# a failure here: the pull request waits for the owner. No list is a failure.
+echo
+if ! python3 -I scripts/list-exceptions.py origin/main; then
+  FAILED+=(exceptions-list)
 fi
 
 echo
