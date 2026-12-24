@@ -114,3 +114,101 @@ impl AppState {
         any
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use super::super::test_support::state_in_review;
+    use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
+    use tracker_core::LiftType;
+
+    const EVERY_FILE: [&str; 6] = [
+        "lift.csv",
+        "lift.json",
+        "lift.reps.csv",
+        "lift.reps.json",
+        "lift.run.json",
+        "lift.overlay.mp4",
+    ];
+
+    /// A finished run on a real clip in `dir`, with nothing written yet.
+    fn finished_run(dir: &Path) -> AppState {
+        let clip = dir.join("lift.mp4");
+        let source = "testsrc=size=64x64:rate=30:duration=1";
+        ffmpeg(&["-f", "lavfi", "-i", source], &clip);
+        let mut state = state_in_review();
+        state.video_path = clip;
+        (state.metadata.width, state.metadata.height) = (64, 64);
+        state.note_run_start(state.seed.expect("seeded"));
+        state.choose_lift(LiftType::Squat);
+        state
+    }
+
+    fn finish(state: &mut AppState) {
+        let started = Instant::now();
+        while state.is_exporting() {
+            state.poll_export();
+            assert!(started.elapsed() < Duration::from_secs(60), "never ends");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn export(state: &mut AppState) {
+        let results = state.results.clone().expect("results");
+        state.start_export(&results);
+        finish(state);
+    }
+
+    fn missing(dir: &Path) -> Vec<&'static str> {
+        let there = |name: &&str| dir.join(name).is_file();
+        EVERY_FILE.into_iter().filter(|n| !there(n)).collect()
+    }
+
+    fn names(files: &[PathBuf]) -> Vec<String> {
+        let name = |f: &PathBuf| f.file_name().unwrap().to_string_lossy().into_owned();
+        files.iter().map(name).collect()
+    }
+
+    #[test]
+    fn try_again_writes_every_file_of_the_run() {
+        let dir = TempDir::new("save-again");
+        let mut state = finished_run(dir.path());
+        let blocked = dir.path().join("lift.csv");
+        std::fs::create_dir(&blocked).expect("a folder where the CSV goes");
+        export(&mut state);
+        assert!(state.save_problem().is_some());
+        std::fs::remove_dir(&blocked).expect("remove");
+        std::fs::remove_file(dir.path().join("lift.json")).expect("written");
+
+        state.save_again();
+        finish(&mut state);
+        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert_eq!(missing(dir.path()), [""; 0]);
+        let mut listed = names(&state.exported_files);
+        listed.sort();
+        let mut every = EVERY_FILE;
+        every.sort();
+        assert_eq!(listed, every, "each once");
+    }
+
+    #[test]
+    fn try_again_cuts_the_rep_clips_if_it_was_those_that_failed() {
+        let dir = TempDir::new("clips-again");
+        let mut state = finished_run(dir.path());
+        let clip = dir.path().join("lift.rep01.mp4");
+        std::fs::create_dir(&clip).expect("a folder where the clip goes");
+        state.start_rep_clip_export();
+        finish(&mut state);
+        assert!(state.save_problem().is_some());
+        std::fs::remove_dir(&clip).expect("remove");
+
+        state.save_again();
+        finish(&mut state);
+        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert!(clip.is_file());
+        assert_eq!(missing(dir.path()), EVERY_FILE, "nothing else is written");
+    }
+}
