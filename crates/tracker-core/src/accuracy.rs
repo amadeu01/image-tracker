@@ -393,6 +393,34 @@ mod tests {
     }
 
     #[test]
+    fn mean_error_is_the_average_over_the_scored_frames() {
+        let samples = vec![tracked(1, 2.0, 0.0), tracked(2, 4.0, 0.0)];
+        let labels = vec![visible(1, 0.0, 0.0), visible(2, 0.0, 0.0)];
+        assert_eq!(grade(&samples, &labels, 5.0).mean_error_px, Some(3.0));
+    }
+
+    #[test]
+    fn a_claim_at_exactly_the_trusted_confidence_is_false_confidence() {
+        let samples = vec![tracked_conf(1, 0.0, 0.0, Some(0.5))];
+        let r = grade_with_confidence(&samples, &[occluded(1)], 5.0, 0.5);
+        assert_eq!(r.false_confidence, 1);
+        assert_eq!(r.suspect_while_absent, 0);
+    }
+
+    #[test]
+    fn a_position_is_reportable_only_where_the_bar_can_be_seen() {
+        let at = Point::new(3.0, 4.0);
+        for status in [LabelStatus::Visible(at), LabelStatus::Blurred(at)] {
+            assert_eq!(status.position(), Some(at));
+            assert!(status.is_reportable());
+        }
+        for status in [LabelStatus::Occluded, LabelStatus::OutOfFrame] {
+            assert_eq!(status.position(), None);
+            assert!(!status.is_reportable());
+        }
+    }
+
+    #[test]
     fn plate_diameters_convert_from_pixels() {
         let samples = vec![tracked(1, 13.4, 0.0)];
         let labels = vec![visible(1, 0.0, 0.0)];
