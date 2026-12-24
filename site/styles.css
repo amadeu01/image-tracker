@@ -1172,7 +1172,7 @@ code, pre {
   }
   .audit-split,
   .arch-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .nav-links {
     display: none;
@@ -1390,4 +1390,15 @@ kbd {
   .guide-toc ul ul {
     display: none;
   }
+}
+
+@media (max-width: 480px) {
+  .nav-actions { gap: 4px; }
+  .nav-actions .btn { padding-left: 6px; padding-right: 6px; }
+  .nav-inner { gap: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

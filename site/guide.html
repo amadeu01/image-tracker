@@ -40,6 +40,7 @@
 <li><a href="#before">Before you start</a>
 <ul><li><a href="#need">What you need</a></li><li><a href="#install">Install the app</a></li><li><a href="#filming">How to film</a></li></ul>
 </li>
+<li><a href="#lifts">Which lifts work</a></li>
 <li><a href="#first-video">Your first video (app)</a>
 <ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
 </li>
@@ -53,7 +54,7 @@
 <ul><li><a href="#cli-setup">Setup</a></li><li><a href="#cli-track">track</a></li><li><a href="#cli-outputs">Output files</a></li><li><a href="#cli-compare">compare</a></li><li><a href="#cli-grade">grade</a></li><li><a href="#cli-advise">advise</a></li></ul>
 </li>
 <li><a href="#troubleshooting">Troubleshooting</a>
-<ul><li><a href="#t-ffmpeg">ffmpeg not found</a></li><li><a href="#t-mac">macOS will not open it</a></li><li><a href="#t-seed">Seed errors</a></li><li><a href="#t-px">Results in px/s</a></li><li><a href="#t-noreps">No reps</a></li><li><a href="#t-extra">Too many reps</a></li><li><a href="#t-missing">A failed rep is missing</a></li><li><a href="#t-wrong">Path is in the wrong place</a></li><li><a href="#t-paused">Tracking stopped to ask</a></li><li><a href="#t-grey">A button is grey</a></li><li><a href="#t-files">Files are old or gone</a></li><li><a href="#t-logs">Something else</a></li></ul>
+<ul><li><a href="#t-ffmpeg">ffmpeg not found</a></li><li><a href="#t-mac">macOS will not open it</a></li><li><a href="#t-seed">Seed errors</a></li><li><a href="#t-px">Results in px/s</a></li><li><a href="#t-noreps">No reps</a></li><li><a href="#t-extra">Too many reps</a></li><li><a href="#t-missing">A failed rep is missing</a></li><li><a href="#t-wrong">Path is in the wrong place</a></li><li><a href="#t-paused">Tracking stopped to ask</a></li><li><a href="#t-grey">A button is grey</a></li><li><a href="#t-files">Files are old or gone</a></li><li><a href="#t-clip">A rep clip does not play</a></li><li><a href="#t-logs">Something else</a></li></ul>
 </li>
 <li><a href="#limits">Known limits</a></li>
 </ul>
@@ -79,7 +80,7 @@
 cd image-tracker-v0.7.0-aarch64-apple-darwin
 xattr -d com.apple.quarantine ./tracker-app
 ./tracker-app</code></pre></div>
-<p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
+<p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. If <code>xattr</code> says there is no such attribute, that is fine: carry on. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
 <p><strong>Build from source.</strong> You need:</p>
 <ul>
 <li>Rust, installed with <a href="https://rustup.rs" target="_blank" rel="noopener">rustup</a>.</li>
@@ -102,6 +103,9 @@ cargo build --release
 <li><strong>Know your plate size.</strong> You need one real length to get metres per second. A competition plate is 450 mm. Gym plates are not all that size, so measure yours.</li>
 <li><strong>Optional: add a marker.</strong> A bright dot or a ring of tape on the bar end can be followed by colour. The <a href="#cli-advise">advise</a> command suggests a colour that your gym does not already have.</li>
 </ul>
+<h2 id="lifts">Which lifts work <a class="anchor" href="#lifts" aria-label="Link to section: Which lifts work">#</a></h2>
+<p>Today the app counts a rep as <strong>down, then up</strong>. So <strong>squats</strong> work, and they are the only lift we have tested.</p>
+<p>Choosing the lift, deadlift and bench press are being added. They get their own part of this guide when they are merged. Until then, do not rely on the counts for a deadlift: it starts by going up.</p>
 <h2 id="first-video">Your first video in the app <a class="anchor" href="#first-video" aria-label="Link to section: Your first video in the app">#</a></h2>
 <p>The videos below are the app&rsquo;s own screenshots, played at normal speed. Faces and the gym background are pixelated for privacy; the app still read the untouched pictures. The mouse pointer is drawn in.</p>
 <p>Start the app with no file, or give it a video. The commands below assume <code>tracker-app</code> is on your <code>PATH</code>. From a download, type <code>./tracker-app</code> in the unpacked folder. From a build, type <code>./target/release/tracker-app</code> in the repository folder.</p>
@@ -184,6 +188,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </tbody></table></div>
 <p>If a rep slows down by your limit or more, a box says <strong>Stop set recommended</strong> and names the first such rep. The limit is 20% unless you change <strong>stop-set threshold</strong> in Tracking settings (5 to 40%). It is a training cue, not a safety system. You see it after tracking, not while you lift.</p>
 <h3 id="rep-table">The rep table <a class="anchor" href="#rep-table" aria-label="Link to section: The rep table">#</a></h3>
+<p>The unit is written under the column name: <code>m</code> and <code>m/s</code> after calibrating, <code>px</code> and <code>px/s</code> without.</p>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Column</th><th scope="col">What it means</th></tr></thead><tbody>
 <tr><td>DEPTH</td><td>How far the bar moved up and down during the rep. Compare reps with each other to see if you cut some short.</td></tr>
 <tr><td>PEAK V</td><td>The fastest moment on the way up.</td></tr>
@@ -192,7 +197,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <tr><td>TIME</td><td>Where the rep is in the video. Shown when the side panel is wide enough.</td></tr>
 </tbody></table></div>
 <h3 id="chart">The chart <a class="anchor" href="#chart" aria-label="Link to section: The chart">#</a></h3>
-<p>One dot per rep, showing mean speed on the way up. Higher is faster.</p>
+<p>One dot per rep, showing mean speed on the way up. Higher is faster. The title says the unit, <code>m/s</code> or <code>px/s</code>.</p>
 <ul>
 <li>The dot colour (green, amber, red) shows how the rep&rsquo;s loss compares with your stop limit.</li>
 <li>The three dashed level lines mark 10%, 20% and 30% slower than rep 1.</li>
@@ -200,7 +205,8 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </ul>
 <h3 id="units">px/s or m/s <a class="anchor" href="#units" aria-label="Link to section: px/s or m/s">#</a></h3>
 <p><strong>px/s</strong> means pixels per second: how fast the bar moved across the picture. It depends on how close the camera was. Only compare px/s numbers inside one video, or between videos filmed from exactly the same spot.</p>
-<p><strong>m/s</strong> means metres per second. You get it after you calibrate. You can calibrate after tracking too: the panel updates at once. The saved files do not. Press <strong>Re-track</strong> to write them again.</p>
+<p><strong>m/s</strong> means metres per second. You get it after you calibrate. You can calibrate after tracking too: the panel updates at once. The saved files do not change by themselves.</p>
+<p>When the calibration changes after the files were written, the list of files at the bottom of the side panel says so and shows <strong>Rewrite CSV/JSON</strong>. It writes the CSV, JSON and rep files again with the new calibration. The button is grey while another job runs. It does <strong>not</strong> redo the overlay video, and a note then says the video still uses the earlier calibration, so its rep marks can differ. Press <strong>Re-track</strong> to update the video. If a rewrite fails, the app warns that the files may not match each other.</p>
 <p>m/s is only as good as your two clicks and your plate size. If the plate is really 400 mm and the box says 0.450, every speed is too high. The peak speed moves in small steps, because the app works in whole frames and pixels. Do not read much into tiny differences.</p>
 <h3 id="quality">Gaps and reseeds <a class="anchor" href="#quality" aria-label="Link to section: Gaps and reseeds">#</a></h3>
 <ul>
@@ -429,7 +435,7 @@ wrote out/compare.json</code></pre></div>
 <dl class="trouble">
 <dt>What you see</dt><dd>&ldquo;Calibration not set &mdash; values shown in px/s.&rdquo;</dd>
 <dt>Why</dt><dd>The app does not know how big a pixel is.</dd>
-<dt>What to do</dt><dd>Press <strong>Calibrate for m/s</strong> and click the two edges of a plate, then <strong>Re-track</strong> so the saved files are in metres too. On the command line give both <code>--cal</code> and <code>--cal-length-m</code>.</dd>
+<dt>What to do</dt><dd>Press <strong>Calibrate for m/s</strong> and click the two edges of a plate. Then press <strong>Rewrite CSV/JSON</strong> so the data files are in metres too, or <strong>Re-track</strong> to redo the overlay video as well. On the command line give both <code>--cal</code> and <code>--cal-length-m</code>.</dd>
 </dl>
 <h3 id="t-noreps">No reps, or fewer than you did <a class="anchor" href="#t-noreps" aria-label="Link to section: No reps, or fewer than you did">#</a></h3>
 <dl class="trouble">
@@ -484,7 +490,13 @@ reps -&gt; out/v4-trimmed/v4-trimmed.reps.csv / out/v4-trimmed/v4-trimmed.reps.j
 <dl class="trouble">
 <dt>What you see</dt><dd>&ldquo;The calibration changed after these files were written&rdquo;, or <code>export failed</code>, or an earlier result is gone.</dd>
 <dt>Why</dt><dd>Files are written when tracking ends, next to the video, with fixed names. A new run replaces them. A folder you cannot write to makes the export fail.</dd>
-<dt>What to do</dt><dd>Press <strong>Re-track</strong> after calibrating. Copy results you want to keep. Move the video to a folder you own.</dd>
+<dt>What to do</dt><dd>After calibrating, press <strong>Rewrite CSV/JSON</strong> for the data files, or <strong>Re-track</strong> for the data files and the overlay video. Copy results you want to keep. Move the video to a folder you own.</dd>
+</dl>
+<h3 id="t-clip">A rep clip does not play <a class="anchor" href="#t-clip" aria-label="Link to section: A rep clip does not play">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd>&ldquo;Could not play the rep clip:&rdquo; and a reason, in the banner and in Events.</dd>
+<dt>Why</dt><dd>ffmpeg could not read that part of the video, for example because the file was moved or is damaged.</dd>
+<dt>What to do</dt><dd>Check that the video is still where you opened it from, and try again. The log file has the full reason.</dd>
 </dl>
 <h3 id="t-logs">Something else <a class="anchor" href="#t-logs" aria-label="Link to section: Something else">#</a></h3>
 <p>The app prints <code>logging to &hellip;</code> with the folder of its log file when it starts. Run with <code>RUST_LOG=debug</code> for more detail, and attach the log when you <a href="https://github.com/amadeu01/image-tracker/issues" target="_blank" rel="noopener">report an issue</a>.</p>
@@ -496,7 +508,7 @@ reps -&gt; out/v4-trimmed/v4-trimmed.reps.csv / out/v4-trimmed/v4-trimmed.reps.j
 <li><strong>The app can be confidently wrong.</strong> It does not stop by itself when it is following the wrong thing.</li>
 <li><strong>One side-on view.</strong> It measures movement in the picture only. Movement towards or away from the camera is not measured.</li>
 <li><strong>No automatic bar finding and no lift type detection.</strong> You place the Seed yourself. These are planned, not built.</li>
-<li><strong>Reps are read as down, then up,</strong> like a squat or a bench press. A deadlift starts by going up, so its first pull is not counted as a rep by itself. Check deadlift counts and numbers by hand.</li>
+<li><strong>Reps are read as down, then up.</strong> Squats work. See <a href="#lifts">Which lifts work</a>.</li>
 <li><strong>Speeds are estimates.</strong> They come from video frames, not from a bar sensor, and depend on your Calibration. Do not treat them as lab measurements.</li>
 <li><strong>Tested on a small set of squat clips.</strong> Two portrait clips track well (85% and 100% of labelled frames within 45 mm). Two other clips, with the plate cut off at the top, do not.</li>
 </ul>
