@@ -30,14 +30,20 @@ pub fn sequential_decode_args(path: &Path, fps_num: u64, fps_den: u64) -> Vec<Os
 
 /// Arguments that decode the single frame `index` of `path` as raw RGB24 on
 /// stdout, seeking to it rather than decoding everything before it.
-///
-/// Seeking straight to time `index / fps` would return the first picture at or
-/// after it. Instead this seeks `SEEK_LEAD_FRAMES` earlier, resamples from
-/// there, and takes the frame that many places in, so a picture held from
-/// before `index / fps` is seen.
 pub fn seek_args(path: &Path, fps_num: u64, fps_den: u64, index: u64) -> Vec<OsString> {
-    let lead = index.min(SEEK_LEAD_FRAMES);
-    let start = format!("{:.6}", seek_seconds(index - lead, fps_num, fps_den));
+    clip_args(path, fps_num, fps_den, index, 1)
+}
+
+/// Arguments that decode `count` frames of `path` from frame index `first`,
+/// as raw RGB24 on stdout: one seek, then one frame per index.
+///
+/// Seeking straight to time `first / fps` would return the first picture at or
+/// after it. Instead this seeks `SEEK_LEAD_FRAMES` earlier, resamples from
+/// there, and starts that many places in, so a picture held from before
+/// `first / fps` is seen.
+pub fn clip_args(path: &Path, fps_num: u64, fps_den: u64, first: u64, count: u64) -> Vec<OsString> {
+    let lead = first.min(SEEK_LEAD_FRAMES);
+    let start = format!("{:.6}", seek_seconds(first - lead, fps_num, fps_den));
     let mut args = to_args(["-v", "error", "-ss", start.as_str(), "-i"]);
     args.push(file_arg(path));
     args.extend(to_args(FIRST_VIDEO_STREAM));
@@ -45,7 +51,8 @@ pub fn seek_args(path: &Path, fps_num: u64, fps_den: u64, index: u64) -> Vec<OsS
         let filter = format!(r"{filter},select=gte(n\,{lead})");
         args.extend(to_args(["-vf", filter.as_str()]));
     }
-    args.extend(to_args(["-frames:v", "1"]));
+    let count = count.to_string();
+    args.extend(to_args(["-frames:v", count.as_str()]));
     args.extend(to_args(RAW_RGB_TO_STDOUT));
     args
 }

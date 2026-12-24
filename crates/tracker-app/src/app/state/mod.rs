@@ -26,17 +26,15 @@ mod shutdown;
 #[cfg(test)]
 mod test_support;
 
-// `ResultsQuality`/`clip_loop_next_frame` aren't currently read from outside
-// `state::review` (nothing else needs the un-derived quality struct or the
-// clip-loop stepper directly), but both were public at `state::`'s top
-// level before this split — re-exported here for path stability even though
-// that makes them currently-unused imports from this binary crate's PoV.
+// `ResultsQuality` isn't currently read from outside `state::review`
+// (nothing else needs the un-derived quality struct directly), but it was
+// public at `state::`'s top level before this split — re-exported here for
+// path stability even though that makes it a currently-unused import from
+// this binary crate's PoV.
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
-pub use review::{
-    clip_loop_next_frame, format_clip_time, DisplayMode, ResultsQuality, SessionResults,
-};
+pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::VecDeque;
@@ -380,6 +378,8 @@ pub struct AppState {
     /// `results` on retrack/new session/discard (a stale index into a new
     /// run's reps would silently select the wrong rep).
     pub selected_rep: Option<usize>,
+    /// Why the last rep clip could not be played.
+    playback_error: Option<String>,
     /// The rep whose *clip* is active (13.3's ▶ per-rep playback) — drives
     /// the scrub bar's in/out markers, which 13.2 already draws. Distinct
     /// from `selected_rep` per the design mock: clicking a segment/row
@@ -430,6 +430,7 @@ impl AppState {
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
+            playback_error: None,
             show_path: false,
         }
     }
@@ -458,6 +459,7 @@ impl AppState {
         self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
+        self.playback_error = None;
     }
 
     /// The workflow step the guide should currently highlight (task 7.2):
@@ -521,6 +523,9 @@ impl AppState {
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
             // Calibrating a finished run needs the click instructions below.
             Phase::Review if !matches!(self.mode, Mode::Calibrating { .. }) => {
+                if let Some(why) = self.playback_error() {
+                    return format!("Could not play the rep clip: {why}");
+                }
                 if let Some(kind) = self.exporting_kind() {
                     let what = match kind {
                         ExportKind::Auto => "Exporting CSV/JSON & overlay video…",

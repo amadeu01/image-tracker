@@ -3,6 +3,7 @@
 pub mod app;
 pub mod background;
 pub mod cli;
+pub mod clip_playback;
 pub mod compare;
 pub mod decode_worker;
 pub mod export_job;
