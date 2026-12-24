@@ -18,6 +18,7 @@
 //! so `super::state::X` paths elsewhere in `app/` (and the `pub use` from
 //! `app/mod.rs`) don't need to change.
 
+mod benchmark;
 mod jobs;
 mod review;
 mod session;
@@ -31,6 +32,7 @@ mod test_support;
 // level before this split — re-exported here for path stability even though
 // that makes them currently-unused imports from this binary crate's PoV.
 #[allow(unused_imports)]
+pub use benchmark::no_winner_reason;
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
 pub use review::{

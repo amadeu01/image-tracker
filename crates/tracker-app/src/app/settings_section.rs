@@ -64,11 +64,15 @@ pub mod education {
          reseed click.";
 
     // -- Tooltips: benchmark -------------------------------------------
-    pub const TIP_TEST_STRATEGIES: &str = "Benchmark all 6 filter × tracker combinations ({none, \
-         gaussian:1.5, median:3} × {Template, Color}) over ~200 frames from \
-         the current seed, in the background. Reports tracked % (frames the \
-         object was found), misses, and jitter (frame-to-frame position \
-         noise); the recommended winner is highlighted.";
+    pub fn tip_test_strategies() -> String {
+        format!(
+            "Benchmark all {} strategies ({{none, gaussian:1.5, median:3}} × {{Template, \
+             Color}}, plus Circle) over ~200 frames from the current seed, in the \
+             background. Reports tracked % (frames the object was found) and jitter \
+             (frame-to-frame position noise); the recommended winner is highlighted.",
+            crate::compare::strategy_matrix().len()
+        )
+    }
     pub const TIP_APPLY_WINNER: &str =
         "Copy the winning combination's tracker kind and filter chain \
          into the settings above. The next Track run uses them.";
@@ -119,7 +123,7 @@ pub mod education {
         "Test strategies runs every filter × tracker combination over the \
          same ~200 frames from your seed and scores each on how often it \
          kept the object and how steady the path was. Apply winner copies \
-         the best combination into these settings. See §7.5.";
+         the best combination that is not ruled out into these settings. See §7.5.";
 }
 
 /// "Tracking settings" (task 11.3): tracker kind, filter chain, and advanced
@@ -348,7 +352,7 @@ fn explainer_section(ui: &mut egui::Ui) {
 }
 
 /// "Test strategies" button + progress/results (task 11.4): runs the
-/// fixed 6-strategy matrix in the background over a ~200-frame segment
+/// fixed `compare::strategy_matrix` in the background over a ~200-frame segment
 /// starting at the current Seed, then shows a compact table (strategy /
 /// tracked% / jitter) with the recommended winner highlighted and an
 /// "Apply winner" button that copies its filter chain + tracker kind into
@@ -361,7 +365,7 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
         let enabled = state.can_test_strategies();
         let button = ui
             .add_enabled(enabled, egui::Button::new("Test strategies"))
-            .on_hover_text(education::TIP_TEST_STRATEGIES);
+            .on_hover_text(education::tip_test_strategies());
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.start_strategy_benchmark();
         }
@@ -373,8 +377,7 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
     let Some(rows) = state.benchmark_rows().cloned() else {
         return;
     };
-    let metrics: Vec<crate::compare::StrategyMetrics> = rows.iter().map(|r| r.metrics).collect();
-    let winner = crate::compare::recommend(&metrics);
+    let winner = state.benchmark_winner();
 
     egui::Grid::new("strategy_benchmark_results")
         .num_columns(3)
@@ -386,15 +389,25 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
             ui.end_row();
             for (i, row) in rows.iter().enumerate() {
                 let is_winner = winner == Some(i);
-                let label =
-                    if is_winner {
-                        egui::RichText::new(row.strategy.label()).strong().color(
-                            palette::status_color(ui.visuals().dark_mode, StatusKind::Success),
-                        )
-                    } else {
-                        egui::RichText::new(row.strategy.label())
-                    };
-                ui.label(label);
+                match row.excluded_reason() {
+                    Some(reason) => {
+                        let why = if row.ran() { "ruled out" } else { "failed" };
+                        ui.weak(format!("{} ({why})", row.strategy.label()))
+                            .on_hover_text(reason);
+                    }
+                    None if is_winner => {
+                        let color =
+                            palette::status_color(ui.visuals().dark_mode, StatusKind::Success);
+                        ui.label(
+                            egui::RichText::new(row.strategy.label())
+                                .strong()
+                                .color(color),
+                        );
+                    }
+                    None => {
+                        ui.label(row.strategy.label());
+                    }
+                }
                 ui.label(format!("{:.1}%", row.metrics.tracked_pct));
                 match row.metrics.mean_jitter {
                     Some(j) => ui.label(format!("{j:.2}")),
@@ -404,14 +417,37 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
             }
         });
 
-    if winner.is_some()
-        && ui
-            .button("Apply winner")
-            .on_hover_text(education::TIP_APPLY_WINNER)
-            .clicked()
+    for (reason, labels) in excluded_by_reason(&rows) {
+        ui.weak(format!("{}: {reason}", labels.join(", ")));
+    }
+
+    if winner.is_none() {
+        ui.label(format!(
+            "No strategy to recommend: {}.",
+            super::state::no_winner_reason(&rows)
+        ));
+    } else if ui
+        .button("Apply winner")
+        .on_hover_text(education::TIP_APPLY_WINNER)
+        .clicked()
     {
         state.apply_benchmark_winner();
     }
+}
+
+/// The rows that cannot be recommended, grouped by why, in row order.
+fn excluded_by_reason(rows: &[crate::compare::BenchmarkRow]) -> Vec<(&str, Vec<String>)> {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for row in rows {
+        let Some(reason) = row.excluded_reason() else {
+            continue;
+        };
+        match groups.iter_mut().find(|(seen, _)| *seen == reason) {
+            Some((_, labels)) => labels.push(row.strategy.label()),
+            None => groups.push((reason, vec![row.strategy.label()])),
+        }
+    }
+    groups
 }
 
 fn advanced_tuning_row(
@@ -464,7 +500,6 @@ mod tests {
         ("TIP_MEDIAN_K", TIP_MEDIAN_K),
         ("TIP_STOP_THRESHOLD", TIP_STOP_THRESHOLD),
         ("TIP_AUTO_RESUME", TIP_AUTO_RESUME),
-        ("TIP_TEST_STRATEGIES", TIP_TEST_STRATEGIES),
         ("TIP_APPLY_WINNER", TIP_APPLY_WINNER),
         ("TIP_PATCH_RADIUS", TIP_PATCH_RADIUS),
         ("TIP_SEARCH_RADIUS", TIP_SEARCH_RADIUS),
@@ -480,7 +515,9 @@ mod tests {
 
     #[test]
     fn every_copy_const_is_substantial_prose() {
-        for (name, text) in ALL_COPY {
+        let tip = tip_test_strategies();
+        let built = ("tip_test_strategies", tip.as_str());
+        for (name, text) in ALL_COPY.iter().chain([&built]) {
             assert!(
                 text.trim().len() >= 40,
                 "{name} should be a real explanation, got: {text:?}"
@@ -522,8 +559,7 @@ mod tests {
         assert!(TIP_COAST_LIMIT.contains("interpolated"));
         assert!(TIP_REACQUIRE_MIN_SCORE.contains("mid-gap"));
         assert!(TIP_UPDATE_THRESHOLD.contains("refresh"));
-        assert!(TIP_TEST_STRATEGIES.contains("200 frames"));
-        assert!(TIP_TEST_STRATEGIES.contains('6'));
+        assert!(tip_test_strategies().contains("200 frames"));
         assert!(TIP_APPLY_WINNER.contains("filter chain"));
     }
 }

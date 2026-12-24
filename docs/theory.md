@@ -1194,9 +1194,10 @@ once, still outvoted 8-to-1, so they stay 50 too.
 ### 7.5 "Test strategies": what the benchmark measures
 
 The `compare` benchmark (`crates/tracker-app/src/compare.rs`; GUI's "Test
-strategies" button, CLI `tracker-app compare`) runs the fixed 6-strategy
-matrix — {none, gaussian:1.5, median:3} × {template, color} — over the same
-frames with the same seed, then reports per strategy:
+strategies" button, CLI `tracker-app compare`) runs the fixed 7-strategy
+matrix — {none, gaussian:1.5, median:3} × {template, color}, plus the
+plate-circle tracker — over the same frames with the same seed, then reports
+per strategy:
 
 - **tracked %** — fraction of stepped frames that ended `Found` (or were
   coasted over and later interpolated); the primary "did it stay on the
@@ -1211,8 +1212,10 @@ frames with the same seed, then reports per strategy:
   it with §8's 11.4 caveat — a coarse color centroid can post artificially
   low jitter while not actually locked onto the right pixels.
 
-`recommend` picks the winner mechanically: highest `tracked_pct`; exact
-tie → lowest `mean_jitter` (a strategy with no tracked samples sorts as
+`recommend_viable` picks the winner mechanically, for the CLI and the GUI
+alike. It passes over rows that are ruled out (Circle always; Color unless
+`suggest_tracker` picks Color for the seed) and strategies that failed. Among
+the rest: highest `tracked_pct`; exact tie → lowest `mean_jitter` (a strategy with no tracked samples sorts as
 infinite jitter and loses every tie); still tied → the earlier strategy in
 the matrix's fixed order wins. The notes column (e.g. the
 indistinct-color warning from `suggest_tracker`'s heuristic) is part of

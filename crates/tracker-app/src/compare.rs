@@ -524,6 +524,15 @@ impl BenchmarkRow {
     pub fn ran(&self) -> bool {
         self.metrics.frames_total > 0
     }
+
+    /// Why `recommend_viable` passes over this row, `None` when it does not.
+    pub fn excluded_reason(&self) -> Option<&str> {
+        if self.ran() {
+            self.gated_reason.as_deref()
+        } else {
+            Some(self.note.as_deref().unwrap_or("processed no frame"))
+        }
+    }
 }
 
 /// Runs every strategy in `strategy_matrix()` over the segment and returns
