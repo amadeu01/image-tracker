@@ -16,10 +16,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 8 parts of about 425 mutants each, side by side: one job for all of them
+  # could pass GitHub's limit of six hours.
   core:
-    name: mutants — the whole of tracker-core
+    name: mutants — the whole of tracker-core (part ${{ matrix.shard }} of 0-7)
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,9 +42,12 @@ jobs:
           tool: cargo-mutants@27.1.0
 
       - name: Mutate tracker-core
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           status=0
-          cargo mutants --package tracker-core --jobs 3 --output target/mutants-full || status=$?
+          cargo mutants --package tracker-core --shard "$SHARD/8" --jobs 3 \
+            --output target/mutants-full || status=$?
           # 2: missed mutants, 3: timeouts. Anything else is a broken run.
           case "$status" in
             0 | 2 | 3) ;;
@@ -54,6 +63,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutants-tracker-core
+          name: mutants-tracker-core-${{ matrix.shard }}
           path: target/mutants-full/mutants.out
           retention-days: 30

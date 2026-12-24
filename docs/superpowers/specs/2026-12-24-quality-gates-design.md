@@ -46,11 +46,14 @@ next agent must be able to check it.
    but did not name an option.) When a pull request changes tests of the core, the
    whole matching source file is mutated, because a weakened test shows up only
    there.
-   - *Already missed on the base*: when a mutant is missed, the whole files with a
-     miss are mutated, both as they are now and as they are on the base commit, so
-     that like is compared with like: comparing changed lines with whole files hid
-     new misses behind old ones. The base results are cached by that commit. Misses are matched by file,
-     function and replacement, not by line number, and duplicates are counted.
+   - *Already missed on the base*: when a mutant is missed, the functions with a
+     miss are mutated whole, both as they are now and as they are on the base
+     commit, so that like is compared with like: comparing changed lines with more
+     than that hid new misses behind old ones. Whole files were too slow for a
+     pull request (one of them has 771 mutants). A mutant with no known function
+     takes its whole file. The base results are cached by that commit. Misses are
+     matched by file, function and replacement, not by line number, and duplicates
+     are counted.
      Why: the first full run found hundreds of old misses, so a file rule without
      this would fail every pull request that touches a core test, for gaps it did
      not make. Why not a committed list of known misses: it would be a list of
@@ -60,6 +63,8 @@ next agent must be able to check it.
      would block every later change to that file. The time limit of the whole
      job still fails.
 4. **The whole of `tracker-core`** runs once a week and on demand, and only reports.
+   It is split into 8 parts that run side by side, so that none comes near the six
+   hours GitHub allows a job.
 5. A mutant that changes nothing real is skipped only in `.cargo/mutants.toml`, with
    a reason. The attribute would need a dependency, which the core may not have.
 6. The tool version is pinned.

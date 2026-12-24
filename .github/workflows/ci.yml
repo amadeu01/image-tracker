@@ -152,7 +152,12 @@ jobs:
     name: mutants — changed lines of tracker-core
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    # Measured on a busy 10-core machine with 3 jobs: one change in the largest
+    # core file took 14 minutes with no base result and 6 with one. A change of
+    # that file's tests mutates all of it (771 mutants): about 30 minutes, and as
+    # long again if most of its functions have a miss. GitHub's runners are
+    # smaller, so the limits leave twice that.
+    timeout-minutes: 130
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -196,7 +201,7 @@ jobs:
 
       - name: Mutate the changed lines
         if: steps.changes.outputs.rust == 'true'
-        timeout-minutes: 45
+        timeout-minutes: 120
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MUTANTS_JOBS: 3
