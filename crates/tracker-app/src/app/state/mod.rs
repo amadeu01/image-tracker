@@ -282,10 +282,10 @@ pub struct AppState {
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     pub calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the last auto-export wrote its files with.
+    /// The Calibration the data files were last written with, whole.
+    exported_calibration: Option<tracker_core::Calibration>,
     /// The Calibration a running rewrite of the data files uses.
     rewriting_calibration: Option<tracker_core::Calibration>,
-    exported_calibration: Option<tracker_core::Calibration>,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
