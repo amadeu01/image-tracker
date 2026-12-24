@@ -6,8 +6,8 @@
 //! has decreasing y.
 //!
 //! The plate finder reports no cut-off plates, so a plate that the top edge
-//! cuts off is judged from the path the tracker follows: pass the tracked
-//! path to `classify_lift` as well as the one linked from detections.
+//! cuts off is judged from the path the tracker follows: after tracking, ask
+//! `cut_off_squat` about that path.
 //!
 //! `Bench` is never returned from a bar track alone: a bench press bar path
 //! is indistinguishable from a short squat path, so such tracks are
@@ -146,30 +146,47 @@ fn unknown(reason: &str) -> LiftClassification {
     }
 }
 
-/// Classifies the lift from a bar track (see module docs).
-pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> LiftClassification {
-    if track.len() < 2 {
-        return unknown("track too short to classify");
-    }
+/// Median of the valid plate diameters along the track.
+fn plate_diameter(track: &[TrackPoint]) -> Option<f64> {
     let mut diameters: Vec<f64> = track
         .iter()
         .map(|p| p.plate_diameter_px)
         .filter(|d| d.is_finite() && *d > 0.0)
         .collect();
-    if diameters.is_empty() {
-        return unknown("no valid plate diameter in track");
-    }
     diameters.sort_by(|a, b| a.total_cmp(b));
-    let plate = diameters[diameters.len() / 2];
+    diameters.get(diameters.len() / 2).copied()
+}
 
-    // Before the deadlift rule: a squat first seen at the bottom looks like
-    // a deadlift.
-    if cut_off_down_and_back(track, plate, config.cut_off_min_depth_plates * plate) {
-        return LiftClassification {
+/// The squat whose plate the top edge cuts off, or `None`. This is the one
+/// rule that also holds on a tracked bar path, which may go on after the set
+/// (the phone being picked up), so it is offered on its own.
+pub fn cut_off_squat(
+    track: &[TrackPoint],
+    config: &LiftClassifierConfig,
+) -> Option<LiftClassification> {
+    let plate = plate_diameter(track)?;
+    cut_off_down_and_back(track, plate, config.cut_off_min_depth_plates * plate).then(|| {
+        LiftClassification {
             lift: LiftType::Squat,
             hint: None,
             reason: "goes down and comes back with the plate cut off by the top edge".to_string(),
-        };
+        }
+    })
+}
+
+/// Classifies the lift from a bar track (see module docs).
+pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> LiftClassification {
+    if track.len() < 2 {
+        return unknown("track too short to classify");
+    }
+    let Some(plate) = plate_diameter(track) else {
+        return unknown("no valid plate diameter in track");
+    };
+
+    // Before the deadlift rule: a squat first seen at the bottom looks like
+    // a deadlift.
+    if let Some(squat) = cut_off_squat(track, config) {
+        return squat;
     }
 
     let start_y = track[0].position.y;

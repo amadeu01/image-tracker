@@ -6,8 +6,9 @@ use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracker_core::{
-    find_plates, propose_seed, Frame, FrameDetections, PlateFinderConfig, SeedProposal,
-    SeedProposalConfig,
+    cut_off_squat, find_plates, propose_seed, Frame, FrameDetections, LiftClassification,
+    LiftClassifierConfig, PathPoint, PlateFinderConfig, SeedProposal, SeedProposalConfig,
+    TrackPoint,
 };
 
 use crate::frame_cache::FrameDecoder;
@@ -85,6 +86,25 @@ where
     ))
 }
 
+/// The lift once the bar has been tracked. The pre-pass sees only whole
+/// plates, so a squat whose plate the top edge cuts off shows in the tracked
+/// path and not in `proposed`; `plate_diameter_px` is the proposal's.
+pub fn lift_after_tracking(
+    proposed: LiftClassification,
+    path: &[PathPoint],
+    plate_diameter_px: f64,
+) -> LiftClassification {
+    let track: Vec<TrackPoint> = path
+        .iter()
+        .map(|p| TrackPoint {
+            frame_index: p.frame_index,
+            position: p.position,
+            plate_diameter_px,
+        })
+        .collect();
+    cut_off_squat(&track, &LiftClassifierConfig::default_config()).unwrap_or(proposed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +170,31 @@ mod tests {
         let mut f = blank(300, 400, 90);
         fill_disc(&mut f, 150.0, disc_y(i), R, [20, 40, 200]);
         f
+    }
+
+    #[test]
+    fn a_tracked_path_cut_off_on_top_names_the_squat_the_pre_pass_could_not() {
+        let unsure = LiftClassification {
+            lift: tracker_core::LiftType::Unknown,
+            hint: None,
+            reason: "unsure".into(),
+        };
+        let path = |ys: &[f64]| -> Vec<PathPoint> {
+            ys.iter()
+                .enumerate()
+                .map(|(i, &y)| PathPoint {
+                    frame_index: i as u64,
+                    t_seconds: i as f64,
+                    position: tracker_core::Point::new(0.0, y),
+                    source: tracker_core::Source::Tracked,
+                    confidence: None,
+                })
+                .collect()
+        };
+        let squat = lift_after_tracking(unsure.clone(), &path(&[300.0, 20.0, 300.0, 30.0]), 100.0);
+        assert_eq!(squat.lift, tracker_core::LiftType::Squat);
+        let low = path(&[300.0, 200.0, 300.0, 200.0]);
+        assert_eq!(lift_after_tracking(unsure.clone(), &low, 100.0), unsure);
     }
 
     #[test]
