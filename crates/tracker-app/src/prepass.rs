@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracker_core::{
     find_plates, lift_from_path, propose_seed, Frame, FrameDetections, LiftClassification,
-    LiftClassifierConfig, PathPoint, PlateFinderConfig, SeedProposal, SeedProposalConfig,
+    PathPoint, PlateFinderConfig, SeedProposal, SeedProposalConfig,
 };
 
 use crate::frame_cache::FrameDecoder;
@@ -96,12 +96,7 @@ pub fn lift_after_tracking(
     path: &[PathPoint],
     plate_diameter_px: f64,
 ) -> LiftClassification {
-    lift_from_path(
-        path,
-        plate_diameter_px,
-        &LiftClassifierConfig::default_config(),
-    )
-    .unwrap_or(proposed)
+    lift_from_path(path, plate_diameter_px).unwrap_or(proposed)
 }
 
 #[cfg(test)]

@@ -48,10 +48,7 @@ pub use color_tracker::{ColorTracker, ColorTrackerConfig, ColorTrackerConfigBuil
 pub use export::{export_csv, export_json, export_reps_csv, export_reps_json};
 pub use frame_source::FrameSource;
 pub use geometry::{Frame, FrameError, Point};
-pub use lift::{
-    classify_lift, cut_off_squat, LiftClassification, LiftClassifierConfig, LiftHint, LiftType,
-    TrackPoint,
-};
+pub use lift::{classify_lift, LiftClassification, LiftHint, LiftType, TrackPoint};
 pub use metric::{CorrelationMetric, Zncc};
 pub use motion::Track;
 pub use overlay::{

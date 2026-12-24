@@ -3,9 +3,8 @@
 //! squat ends with its set: how the bar goes back to the rack is left out.
 
 use tracker_core::{
-    classify_lift, lift_from_path, segment_reps, segment_reps_for_lift, velocity_series,
-    LiftClassifierConfig, LiftType, PathPoint, Point, Rep, RepSegmentationConfig, Source,
-    TrackPoint, VelocitySample,
+    classify_lift, lift_from_path, segment_reps, segment_reps_for_lift, velocity_series, LiftType,
+    PathPoint, Point, Rep, RepSegmentationConfig, Source, TrackPoint, VelocitySample,
 };
 
 struct Recording {
@@ -36,12 +35,7 @@ impl Recording {
 
     /// What the whole path says once the bar has been tracked.
     fn lift_after_tracking(&self) -> Option<LiftType> {
-        lift_from_path(
-            &self.points(),
-            self.plate_px,
-            &LiftClassifierConfig::default_config(),
-        )
-        .map(|answer| answer.lift)
+        lift_from_path(&self.points(), self.plate_px).map(|answer| answer.lift)
     }
 
     fn lift(&self) -> LiftType {
@@ -55,7 +49,7 @@ impl Recording {
                 plate_diameter_px: self.plate_px,
             })
             .collect();
-        classify_lift(&track, &LiftClassifierConfig::default_config()).lift
+        classify_lift(&track).lift
     }
 
     fn velocity(&self) -> Vec<VelocitySample> {

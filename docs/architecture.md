@@ -497,13 +497,13 @@ graph LR
   score differences.
 - **`lift`** - `LiftType` (`Squat`, `Deadlift`, `Bench`, `Unknown`),
   `TrackPoint`, `LiftClassification { lift, reason }` and
-  `classify_lift(&[TrackPoint], &LiftClassifierConfig)`. Distances are in
+  `classify_lift(&[TrackPoint])`. Its distances are constants, in
   plate diameters taken from the track itself. **Unknown carries a reason**
   and the app falls back to manual seeding rather than guessing. `Bench` is
   **never returned from a bar track alone** (a bench bar path looks like a
   short squat), so a bench clip is `Unknown` until bench footage exists to
   tune a rule on.
-- **`path_lift`** - `lift_from_path(path, plate_diameter_px, &config)`, asked
+- **`path_lift`** - `lift_from_path(path, plate_diameter_px)`, asked
   after tracking: a bar that rests and is pulled up is a deadlift, otherwise
   the median way up of the reps, in plates, says squat or asks. A path that
   first goes up without a rest is not named from its reps. The answer replaces

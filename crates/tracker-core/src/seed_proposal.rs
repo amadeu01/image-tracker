@@ -26,7 +26,10 @@ mod config;
 pub use config::{SeedProposalConfig, SeedProposalConfigBuilder};
 
 use crate::geometry::Point;
-use crate::lift::{classify_lift, LiftClassification, TrackPoint, REST_SECONDS};
+use crate::lift::{
+    classify_lift, LiftClassification, TrackPoint, REST_SECONDS, SQUAT_MIN_DEPTH_PLATES,
+    STILL_PLATES,
+};
 use crate::plate_finder::PlateCandidate;
 use crate::stroke::strokes;
 
@@ -434,7 +437,7 @@ fn start_of_rest<'a>(
     movement: &Movement,
     config: &SeedProposalConfig,
 ) -> &'a Linked {
-    let still = config.lift_classifier.deadlift_start_low_tolerance_plates() * movement.diameter_px;
+    let still = STILL_PLATES * movement.diameter_px;
     let at_height = |p: &&Linked| (p.center.y - movement.from.center.y).abs() <= still;
     let from = track.partition_point(|p| p.sample < movement.from.sample);
     let leaves = from + track[from..].iter().take_while(at_height).count();
@@ -478,7 +481,7 @@ fn start_of_set(
     // Of rep size: far enough for a lift to be named by it.
     let first = reps
         .iter()
-        .filter(|m| m.travel_px >= config.lift_classifier.squat_min_depth_plates() * m.diameter_px)
+        .filter(|m| m.travel_px >= SQUAT_MIN_DEPTH_PLATES * m.diameter_px)
         .min_by_key(|m| m.from.sample);
     *start_of_rest(&ways[0], first.unwrap_or(rep), config)
 }
@@ -518,7 +521,7 @@ pub fn propose_seed(
             plate_diameter_px: p.diameter_px,
         })
         .collect();
-    let lift = classify_lift(&points, &config.lift_classifier);
+    let lift = classify_lift(&points);
 
     let length_term = (track.len() as f64 / config.full_confidence_points.max(1) as f64).min(1.0);
     let travel_term = (rep.travel_px / scale / config.full_confidence_travel_plates).min(1.0);

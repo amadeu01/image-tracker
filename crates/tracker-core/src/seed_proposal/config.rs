@@ -1,7 +1,5 @@
 //! The settings of `propose_seed`.
 
-use crate::lift::LiftClassifierConfig;
-
 /// Thresholds for `propose_seed`, in plate-diameter units, fractions or
 /// sample counts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,7 +25,6 @@ pub struct SeedProposalConfig {
     pub(super) full_confidence_points: usize,
     pub(super) full_confidence_travel_plates: f64,
     pub(super) frames_per_second: f64,
-    pub(super) lift_classifier: LiftClassifierConfig,
 }
 
 impl SeedProposalConfig {
@@ -59,7 +56,6 @@ impl SeedProposalConfig {
             full_confidence_points: 30,
             full_confidence_travel_plates: 2.0,
             frames_per_second: REFERENCE_FPS,
-            lift_classifier: LiftClassifierConfig::default_config(),
         }
     }
 
@@ -158,10 +154,6 @@ impl SeedProposalConfig {
     /// Frame rate of the clip the detections come from.
     pub fn frames_per_second(&self) -> f64 {
         self.frames_per_second
-    }
-    /// Classifier thresholds used on the linked track.
-    pub fn lift_classifier(&self) -> LiftClassifierConfig {
-        self.lift_classifier
     }
 }
 
@@ -286,10 +278,6 @@ impl SeedProposalConfigBuilder {
         if v.is_finite() && v > 0.0 {
             self.cfg.frames_per_second = v;
         }
-        self
-    }
-    pub fn lift_classifier(mut self, v: LiftClassifierConfig) -> Self {
-        self.cfg.lift_classifier = v;
         self
     }
     /// Builds the config; the stability window is clamped so that

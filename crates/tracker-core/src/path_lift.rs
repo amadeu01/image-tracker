@@ -7,8 +7,8 @@
 
 use crate::bar_path::PathPoint;
 use crate::lift::{
-    cut_off_squat, rests_at_start, squat_or_bench, LiftClassification, LiftClassifierConfig,
-    LiftType, TrackPoint,
+    cut_off_squat, goes_up_first, rests_at_start, squat_or_bench, LiftClassification, LiftType,
+    TrackPoint, DEADLIFT_MIN_RISE_PLATES, SQUAT_MIN_DEPTH_PLATES, STILL_PLATES,
 };
 use crate::rep::{segment_reps_for_lift, RepSegmentationConfig};
 use crate::velocity::velocity_series;
@@ -20,11 +20,7 @@ const VELOCITY_WINDOW: usize = 5;
 /// no plate size, no rep, or a bar that first goes up and may be a deadlift or
 /// a squat first seen at the bottom: from a rest until the top edge hides its
 /// plate, or without a rest.
-pub fn lift_from_path(
-    path: &[PathPoint],
-    plate_diameter_px: f64,
-    config: &LiftClassifierConfig,
-) -> Option<LiftClassification> {
+pub fn lift_from_path(path: &[PathPoint], plate_diameter_px: f64) -> Option<LiftClassification> {
     if !(plate_diameter_px.is_finite() && plate_diameter_px > 0.0) {
         return None;
     }
@@ -37,13 +33,9 @@ pub fn lift_from_path(
             plate_diameter_px,
         })
         .collect();
-    let start_y = track.first()?.position.y;
-    let still = config.deadlift_start_low_tolerance_plates() * plate_diameter_px;
-    let first_move = track.iter().find(|p| {
-        (p.position.y - start_y).abs() >= config.deadlift_min_rise_plates() * plate_diameter_px
-    });
-    let up_first = first_move.is_some_and(|p| p.position.y < start_y);
-    if up_first && rests_at_start(&track, still) {
+    let still = STILL_PLATES * plate_diameter_px;
+    let up_first = goes_up_first(&track, plate_diameter_px, DEADLIFT_MIN_RISE_PLATES);
+    if up_first && rests_at_start(&track, plate_diameter_px) {
         return (first_pull_top(&track, still) >= plate_diameter_px / 2.0).then(|| {
             LiftClassification {
                 lift: LiftType::Deadlift,
@@ -53,7 +45,7 @@ pub fn lift_from_path(
         });
     }
 
-    let cut_off = cut_off_squat(&track, config);
+    let cut_off = cut_off_squat(&track, plate_diameter_px);
     if up_first {
         return cut_off;
     }
@@ -61,7 +53,7 @@ pub fn lift_from_path(
         return cut_off;
     };
     let travel = travel / plate_diameter_px;
-    if travel < config.squat_min_depth_plates() {
+    if travel < SQUAT_MIN_DEPTH_PLATES {
         return Some(squat_or_bench(travel));
     }
     // The same answer, with the more telling reason when there is one.
@@ -143,7 +135,7 @@ mod tests {
     }
 
     fn answer(path: &[PathPoint]) -> Option<LiftClassification> {
-        lift_from_path(path, PLATE, &LiftClassifierConfig::default_config())
+        lift_from_path(path, PLATE)
     }
 
     fn lift(path: &[PathPoint]) -> Option<LiftType> {
@@ -221,14 +213,16 @@ mod tests {
     fn a_rise_until_the_top_edge_hides_the_plate_says_nothing() {
         let from_the_bottom = [(1.5, 300.0), (1.5, 20.0), (1.0, 20.0)];
         assert_eq!(lift(&path(300.0, &from_the_bottom)), None);
+        // Seen on a recorded squat: a little further down before the way up.
+        let deeper = [(1.5, 300.0), (0.5, 340.0), (1.5, 20.0), (1.0, 20.0)];
+        assert_eq!(lift(&path(300.0, &deeper)), None);
     }
 
     #[test]
     fn no_plate_size_or_no_rep_is_no_answer() {
-        let config = LiftClassifierConfig::default_config();
         let squat = path(200.0, &reps(190.0, 3));
         for plate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(lift_from_path(&squat, plate, &config), None);
+            assert_eq!(lift_from_path(&squat, plate), None);
         }
         assert_eq!(lift(&path(200.0, &[(5.0, 200.0)])), None);
         assert_eq!(lift(&[]), None);
