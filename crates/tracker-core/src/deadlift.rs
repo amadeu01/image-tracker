@@ -5,6 +5,7 @@ use crate::rep::{
     label_runs, run_displacement, Phase, PhaseOrder, Rep, RepSegmentationConfig, Run,
 };
 use crate::velocity::VelocitySample;
+use std::ops::RangeInclusive;
 
 pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
     if velocity.len() < 2 {
@@ -12,7 +13,7 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
     }
     let runs = label_runs(velocity, config);
     let height = heights(velocity);
-    let mut reps = Vec::new();
+    let mut pulls: Vec<Pull> = Vec::new();
     // Travel of the last counted rep's lowering: the descent an unfinished
     // pull is measured against.
     let mut last_lowering = None;
@@ -55,31 +56,84 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
             && pull_travel >= config.min_displacement()
             && (at_data_end || lowering_travel >= config.min_displacement());
         if qualifies {
-            let (turn, end) = if lowering.iter().any(|r| r.phase == Phase::Descending) {
+            let (turn, (end, came_back)) = if lowering.iter().any(|r| r.phase == Phase::Descending)
+            {
                 let turn = if lowering[0].phase == Phase::Idle {
                     // Idle pause between pull and lowering: its midpoint.
                     (lowering[0].start + lowering[0].end) / 2
                 } else {
                     runs[p].end
                 };
-                let end = rep_end(velocity, &height, start, runs[p].end, lowering);
-                (turn, end.0)
+                (
+                    turn,
+                    rep_end(velocity, &height, start, runs[p].end, lowering),
+                )
             } else {
-                (runs[p].end, runs[p].end)
+                (runs[p].end, (runs[p].end, false))
             };
             last_lowering = Some(lowering_travel);
-            reps.push(Rep {
+            let rep = Rep {
                 order: PhaseOrder::ConcentricFirst,
                 eccentric_start: start,
                 bottom: turn,
                 concentric_start: start,
                 concentric_stop: runs[p].end,
                 concentric_end: end,
+            };
+            pulls.push(Pull {
+                rep,
+                rise: pull_travel,
+                came_back,
             });
         }
         i = q + 1;
     }
-    reps
+    true_pulls(velocity, pulls)
+}
+
+/// A pull that has passed the movement gate.
+struct Pull {
+    rep: Rep,
+    rise: f64,
+    came_back: bool,
+}
+
+/// A small hop that starts this soon after a rep is the bar bouncing.
+const BOUNCE_SECONDS: f64 = 1.0;
+
+/// A pull is a rep only when its height is within these shares of the usual
+/// one.
+const USUAL_HEIGHT: RangeInclusive<f64> = 0.5..=1.5;
+
+/// Drops bounces, then false pulls (setup noise, the phone being moved): the
+/// usual height is the median of the pulls that came back to the floor, the
+/// higher middle one of an even number, because what does not belong is mostly
+/// small. When none came back, nothing is thrown away.
+fn true_pulls(velocity: &[VelocitySample], pulls: Vec<Pull>) -> Vec<Rep> {
+    let mut kept: Vec<Pull> = Vec::new();
+    let mut last_end: Option<f64> = None;
+    for pull in pulls {
+        let start = velocity[pull.rep.start_frame_index()].t_seconds;
+        let bounce = last_end.is_some_and(|end| start - end < BOUNCE_SECONDS)
+            && kept
+                .last()
+                .is_some_and(|rep| pull.rise < NEW_PULL_DROP * rep.rise);
+        last_end = Some(velocity[pull.rep.end_index()].t_seconds);
+        if !bounce {
+            kept.push(pull);
+        }
+    }
+    let mut returned: Vec<f64> = kept
+        .iter()
+        .filter(|p| p.came_back)
+        .map(|p| p.rise)
+        .collect();
+    returned.sort_by(f64::total_cmp);
+    let usual = returned.get(returned.len() / 2);
+    kept.iter()
+        .filter(|p| usual.is_none_or(|u| USUAL_HEIGHT.contains(&(p.rise / u))))
+        .map(|p| p.rep)
+        .collect()
 }
 
 /// The bar counts as on the floor while it is within this share of the pull's
@@ -407,7 +461,7 @@ mod tests {
             &[
                 (1.0, 500.0),
                 (1.0, 200.0),
-                (1.0, 400.0), // down two thirds of the way
+                (1.0, 430.0), // down three quarters of the way
                 (1.0, 200.0),
                 (1.5, 500.0),
                 (1.0, 500.0),
@@ -485,5 +539,55 @@ mod tests {
         let r = pulled(&[(1.5, 500.0), (10.0, 560.0), (10.0, 470.0)]);
         assert_eq!(r.len(), 1);
         assert_near(r[0].1, 3.85);
+    }
+
+    #[test]
+    fn touch_and_go_pulls_are_one_rep_each() {
+        let r = pulled(&[(1.0, 490.0), (1.0, 200.0), (1.0, 500.0), (1.0, 500.0)]);
+        assert_eq!(r.len(), 2, "{r:?}");
+    }
+
+    #[test]
+    fn a_dropped_bar_that_bounces_adds_no_rep() {
+        // Two bounces after the drop, both over the 40 px gate.
+        let r = pulled(&[
+            (0.6, 500.0),
+            (0.3, 390.0),
+            (0.3, 500.0),
+            (0.3, 420.0),
+            (0.3, 500.0),
+            (1.0, 500.0),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
+
+    #[test]
+    fn a_small_movement_of_the_phone_after_the_set_is_not_a_pull() {
+        let r = pulled(&[(1.5, 500.0), (3.0, 500.0), (0.5, 380.0), (0.5, 540.0)]);
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
+
+    #[test]
+    fn a_phone_movement_larger_than_the_pull_is_not_a_pull() {
+        let r = pulled(&[(1.5, 500.0), (3.0, 500.0), (1.0, -100.0), (1.0, -100.0)]);
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
+
+    #[test]
+    fn nothing_is_thrown_away_when_no_pull_came_back_to_the_floor() {
+        // Both pulls are lowered only two thirds of the way, one half as big.
+        let v = path(
+            500.0,
+            &[
+                (1.0, 500.0),
+                (1.0, 200.0),
+                (1.0, 400.0),
+                (1.5, 400.0),
+                (0.5, 280.0),
+                (0.5, 360.0),
+                (1.5, 360.0),
+            ],
+        );
+        assert_eq!(reps(&v).len(), 2);
     }
 }
