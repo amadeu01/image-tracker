@@ -320,36 +320,25 @@ fn first_rep(movements: &[Movement]) -> Option<&Movement> {
         })
 }
 
-/// Whether both movements go between the same two places: another rep of the
-/// same bar, or another ring of the same plate, and no rival.
+/// Whether both movements go between the same two places, in either direction:
+/// another rep of the same bar, or another ring of the same plate, and no rival.
 fn same_place(a: &Movement, b: &Movement) -> bool {
-    let ends = |m: &Movement| {
-        let (from, to) = (m.from.center, m.to.center);
-        if from.y < to.y {
-            (from, to)
-        } else {
-            (to, from)
-        }
-    };
-    let ((top_a, bottom_a), (top_b, bottom_b)) = (ends(a), ends(b));
-    dist_plates(top_a, top_b, b.diameter_px) < 1.0
-        && dist_plates(bottom_a, bottom_b, b.diameter_px) < 1.0
+    let near = |p: &Linked, q: &Linked| dist_plates(p.center, q.center, b.diameter_px) < 1.0;
+    (near(&a.from, &b.from) && near(&a.to, &b.to)) || (near(&a.from, &b.to) && near(&a.to, &b.from))
 }
 
-/// `track` from where the object of `movement` is first seen: back from the
-/// movement without a jump, and then on to the first stable sample.
+/// `track` from where its object at `moves_at` is first seen: back from there
+/// without a jump, and then on to the first stable sample.
 fn from_first_sight<'a>(
     track: &'a [Linked],
-    movement: &Movement,
+    moves_at: usize,
+    diameter_px: f64,
     limits: &ClipLimits,
 ) -> &'a [Linked] {
-    let moves_at = track.partition_point(|p| p.sample < movement.from.sample);
     let without_a_jump = track[..=moves_at]
         .windows(2)
         .rev()
-        .take_while(|w| {
-            dist_plates(w[0].center, w[1].center, movement.diameter_px) <= MAX_JUMP_PLATES
-        })
+        .take_while(|w| dist_plates(w[0].center, w[1].center, diameter_px) <= MAX_JUMP_PLATES)
         .count();
     let seen = &track[moves_at - without_a_jump..];
     let stable = first_stable(seen, limits).unwrap_or(0);
@@ -417,10 +406,9 @@ fn start_of_set(
     limits: &ClipLimits,
 ) -> Linked {
     let mut way = followed_back(samples, &rep.from, limits);
-    let before = way.len() - 1;
     // Whether the plate is found steadily shows only with what comes after.
     way.extend(track.iter().filter(|p| p.sample > rep.from.sample));
-    way.drain(..first_stable(&way, limits).unwrap_or(0).min(before));
+    way.drain(..first_stable(&way, limits).unwrap_or(0));
     if way[0].sample > track[0].sample {
         way = track.to_vec();
     }
@@ -457,8 +445,10 @@ pub fn propose_seed(samples: &[FrameDetections], frames_per_second: f64) -> Opti
 
     // Occlusions are bridged only now: strokes must not contain a bridge.
     let bridged = merge_tracks(tracks, limits);
-    let whole = bridged.iter().find(|t| t.contains(&rep.from))?;
-    let track = from_first_sight(whole, rep, limits);
+    let (whole, moves_at) = bridged
+        .iter()
+        .find_map(|t| Some((t, t.iter().position(|p| *p == rep.from)?)))?;
+    let track = from_first_sight(whole, moves_at, rep.diameter_px, limits);
     let sleeve = use_sleeve(track);
     let points: Vec<TrackPoint> = track
         .iter()
@@ -1317,6 +1307,37 @@ mod tests {
     }
 
     #[test]
+    fn after_it_was_hidden_the_bar_is_the_circle_that_fits_best() {
+        // The pull has begun by then and the plate looks 3 % larger. Another
+        // one, of just the size before, is put down three plates away.
+        let mut bar = plate_at(0.0, &heights(&[(14, 0.0), (5, 0.4), (16, 2.2)]));
+        for circle in bar[19..].iter_mut().flatten() {
+            circle.radius_px *= 1.03;
+        }
+        let other = hidden(plate_at(3.0, &[0.0; 36]), 0..19);
+        let p = propose_seed(&clip(&[hidden(bar, 15..19), other]), FPS).unwrap();
+        assert_eq!(p.lift.lift, LiftType::Deadlift, "{p:?}");
+    }
+
+    #[test]
+    fn a_plate_seen_elsewhere_after_the_bar_is_gone_is_not_the_bar() {
+        let bar = plate_at(0.0, &heights(&[(14, 0.0), (20, 2.2)]));
+        let other = hidden(plate_at(5.0, &[-1.0; 60]), 0..39);
+        let p = propose_seed(&clip(&[bar, other]), FPS).unwrap();
+        assert_eq!(p.lift.lift, LiftType::Deadlift, "{p:?}");
+    }
+
+    #[test]
+    fn a_bar_going_up_is_a_deadlift_only_after_a_second_at_rest() {
+        // Otherwise it may be a squat seen from its lowest point on.
+        for (rest, lift) in [(3, LiftType::Unknown), (8, LiftType::Deadlift)] {
+            let bar = plate_at(0.0, &heights(&[(rest, 0.0), (22, 2.2)]));
+            let p = propose_seed(&clip(&[bar]), FPS).unwrap();
+            assert_eq!(p.lift.lift, lift, "{rest} samples: {p:?}");
+        }
+    }
+
+    #[test]
     fn a_hub_seen_now_and_then_is_not_the_bar_but_one_seen_nearly_always_is() {
         for (hub_missing_in, dx) in [(2, 0.0), (6, 7.0)] {
             let mut circle = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0)]));
@@ -1347,10 +1368,11 @@ mod tests {
         assert_eq!((p.frame_index, p.position.x), (10 * 4, 300.0));
     }
 
-    /// A bar carried in from the side, held for some samples and squatted.
-    fn walk_and_squat(held: usize, size_at_first: f64) -> Vec<FrameDetections> {
+    /// A bar carried in from the side, moved as in `before`, and squatted.
+    fn walk_and_squat(before: &[(usize, f64)], size_at_first: f64) -> Vec<FrameDetections> {
         let walk = 12;
-        let mut circle = plate_at(0.0, &heights(&[(walk + held, 0.0), (10, -1.5), (10, 0.0)]));
+        let moves = [&[(walk, 0.0)], before, &[(10, -1.5), (10, 0.0)]].concat();
+        let mut circle = plate_at(0.0, &heights(&moves));
         for (k, c) in circle.iter_mut().flatten().enumerate() {
             let to_go = 1.0 - (k as f64 / walk as f64).min(1.0);
             c.center.x += 4.0 * D * to_go;
@@ -1362,17 +1384,19 @@ mod tests {
     #[test]
     fn a_short_halt_is_no_rest_to_start_from() {
         // 0.9 s: the bar is followed from where it came in.
-        let p = propose_seed(&walk_and_squat(6, 1.0), FPS).unwrap();
+        let p = propose_seed(&walk_and_squat(&[(6, 0.0)], 1.0), FPS).unwrap();
         assert_eq!((p.frame_index, p.position.x), (0, 300.0 + 4.0 * D));
         // 1.5 s: it starts where the bar came to stand.
-        let p = propose_seed(&walk_and_squat(10, 1.0), FPS).unwrap();
+        let p = propose_seed(&walk_and_squat(&[(10, 0.0)], 1.0), FPS).unwrap();
         assert_eq!((p.frame_index, p.position.x), (12 * 4, 300.0));
     }
 
     #[test]
     fn a_plate_that_grows_as_it_comes_closer_is_followed_from_its_first_picture() {
-        let p = propose_seed(&walk_and_squat(0, 0.75), FPS).unwrap();
-        assert_eq!((p.frame_index, p.position.x), (0, 300.0 + 4.0 * D));
+        for before in [&[][..], &[(3, -0.6), (3, 0.0)]] {
+            let p = propose_seed(&walk_and_squat(before, 0.75), FPS).unwrap();
+            assert_eq!((p.frame_index, p.position.x), (0, 300.0 + 4.0 * D));
+        }
     }
 
     #[test]
@@ -1396,9 +1420,11 @@ mod tests {
 
     #[test]
     fn the_plate_beside_the_bar_is_not_taken_for_it_where_the_bar_is_hidden() {
-        let bar = plate_at(0.0, &heights(&[(13, 0.0), (20, 2.0)]));
-        let beside = plate_at(0.6, &heights(&[(33, 0.0)]));
-        let p = propose_seed(&clip(&[hidden(bar, [10]), beside]), FPS).unwrap();
+        // A shorter rep comes before the one that the bar is found by.
+        let bar = heights(&[(10, 0.0), (10, 1.4), (10, 0.0), (10, 0.0), (20, 2.0)]);
+        let beside = plate_at(0.6, &vec![0.0; bar.len()]);
+        let bar = hidden(plate_at(0.0, &bar), [6]);
+        let p = propose_seed(&clip(&[bar, beside]), FPS).unwrap();
         assert_eq!((p.frame_index, p.position.x), (0, 300.0));
     }
 
