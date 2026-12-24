@@ -94,9 +94,12 @@ for i in "${!pids[@]}"; do
     if [ "$ok" -eq 1 ]; then echo "ok   $name"; fi
 done
 # A fixed string, not a pattern: a path may hold characters a pattern reads.
+# Not just "$OUT/", which this script's own argument may contain.
 commands="$(ps -axww -o command=)"
-if grep -qF -- "$OUT/" <<<"$commands"; then
-    fail all "a process still works on $OUT"
-fi
+for name in "${names[@]}"; do
+    if grep -qF -- "$OUT/$name/video/" <<<"$commands"; then
+        fail "$name" "a process still works on $OUT/$name/video"
+    fi
+done
 echo "screenshots and logs: $OUT"
 exit "$failed"

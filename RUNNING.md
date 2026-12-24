@@ -261,7 +261,7 @@ the overlay export. Each runs on its own copy of the first 20 s of a
 `test_videos/` clip with its own `HOME`, so your exports and settings are left
 alone. It takes about 40 s once built, exits non-zero if any script fails, and
 leaves screenshots and logs under `target/gui-e2e/<script>/`. Look at the
-screenshots: a script only checks that some text appeared.
+screenshots too: a script checks texts and numbers, not how the window looks.
 
 It needs `ffmpeg` on your `PATH` and a display that is awake and unlocked, so it
 is run by hand and is not part of CI. The output folder is rewritten by every
