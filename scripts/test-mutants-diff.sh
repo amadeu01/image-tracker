@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests how scripts/mutants-diff.sh decides, without mutating anything: a stub
-# `cargo` writes the results a run would give, one set for the change and one
-# for the base.
+# `cargo` writes the results a run would give: one set for the changed lines,
+# one for the whole files of the change and one for the whole files of the base.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mutants-diff.sh"
@@ -22,6 +22,7 @@ out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) results=base; shift ;;
+    --file) [ "$results" = base ] || results=whole; shift ;;
     --output) out="$2"; shift ;;
   esac
   shift
@@ -45,14 +46,17 @@ echo 'fn a() { 1 + 1; }' >"$f"
 
 export STUB="$WORK/stub"
 FAILURES=0
-# case_ <name> <expected exit> <head status> <head missed> <base missed>
+# case_ <name> <expected exit> <status> <missed in the changed lines> \
+#   <missed on the base> [<missed in the whole files now, if not the same>]
 case_() {
   rm -rf "$STUB" target
   mkdir -p "$STUB"
   echo "$3" >"$STUB/head.status"
   echo 2 >"$STUB/base.status"
+  echo "$3" >"$STUB/whole.status"
   printf '%b' "$4" >"$STUB/head.missed"
   printf '%b' "$5" >"$STUB/base.missed"
+  printf '%b' "${6-$4}" >"$STUB/whole.missed"
   : >"$STUB/timeout"
   local status=0
   PATH="$WORK/bin:$PATH" scripts/mutants-diff.sh core base >"$WORK/out.txt" 2>&1 || status=$?
@@ -71,6 +75,15 @@ case_ "nothing missed" 0 0 "" ""
 case_ "an old miss that moved to another line" 0 2 "$(m 9 a)" "$(m 3 a)"
 case_ "a miss in another function is new" 2 2 "$(m 9 b)" "$(m 3 a)"
 case_ "a second miss of the same kind is new" 2 2 "$(m 3 a)$(m 9 a)" "$(m 3 a)"
+# The change is mutated on its lines, the base on whole files: the old miss on
+# an unchanged line must not stand in for the new one.
+case_ "a new miss of the same kind as an old one on an unchanged line" 2 2 \
+  "$(m 9 a)" "$(m 3 a)" "$(m 3 a)$(m 9 a)"
+case_ "a new miss says that a rename or a move looks the same" 2 2 "$(m 9 b)" "$(m 3 a)"
+if ! grep -q 'renamed function or a' "$WORK/out.txt"; then
+  echo "  FAIL: the message does not name renames and moves"
+  FAILURES=$((FAILURES + 1))
+fi
 case_ "a timeout does not fail" 0 3 "" ""
 case_ "a broken run fails" 4 4 "" ""
 # The base is mutated once, then read from the cache.
@@ -80,6 +93,14 @@ if [ "$(grep -c base "$STUB/runs")" -eq 1 ]; then
   echo "  ok: the base result is cached"
 else
   echo "  FAIL: the base was mutated again"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# A file that is mutated whole already is not mutated a second time.
+printf 'fn a() {}\n#[cfg(test)]\nmod tests {}\n' >"$f"
+case_ "a change of tests" 2 2 "$(m 9 b)" "$(m 3 a)"
+if grep -q whole "$STUB/runs"; then
+  echo "  FAIL: the whole file was mutated twice"
   FAILURES=$((FAILURES + 1))
 fi
 

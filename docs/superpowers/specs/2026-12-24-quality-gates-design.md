@@ -46,8 +46,10 @@ next agent must be able to check it.
    but did not name an option.) When a pull request changes tests of the core, the
    whole matching source file is mutated, because a weakened test shows up only
    there.
-   - *Already missed on the base*: the same files are mutated on the base commit,
-     and the results are cached by that commit. Misses are matched by file,
+   - *Already missed on the base*: when a mutant is missed, the whole files with a
+     miss are mutated, both as they are now and as they are on the base commit, so
+     that like is compared with like: comparing changed lines with whole files hid
+     new misses behind old ones. The base results are cached by that commit. Misses are matched by file,
      function and replacement, not by line number, and duplicates are counted.
      Why: the first full run found hundreds of old misses, so a file rule without
      this would fail every pull request that touches a core test, for gaps it did

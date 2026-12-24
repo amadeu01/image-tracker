@@ -11,10 +11,12 @@
 # it left BASE. When the tests of a tracker-core file change, the whole of that
 # file, because a weakened test shows up only there.
 #
-# For `core`, a mutant fails the run only if the change made it a miss. The same
-# files are mutated as they are on the base, and what is already missed there is
-# taken off, matching by file, function and replacement (not by line number) and
-# counting duplicates. The base results are kept in target/mutants-base/<commit>,
+# For `core`, a mutant fails the run only if the change made it a miss. When
+# anything is missed, the files with a miss are mutated whole, both as they are
+# now and as they are on the base, and what was missed on the base is taken off,
+# matching by file, function and replacement (not by line number) and counting
+# duplicates. A renamed function or a moved file therefore makes its old misses
+# look new: the run fails and says so. The base results are kept in target/mutants-base/<commit>,
 # so they are worked out once per base. There is no committed list of known
 # misses: it would be a list of exceptions.
 #
@@ -46,11 +48,12 @@ BASE="$(git merge-base "${2:-origin/main}" HEAD)"
 CRATE="crates/$PACKAGE"
 
 # Changed and new Rust files of the crate that still exist.
+# `&&`: a failure of the first command inside `$(...)` would otherwise be lost.
 changed="$(
   {
     git -c core.quotePath=false diff --name-only --no-renames --diff-filter=d \
-      "$BASE" -- "$CRATE"
-    git -c core.quotePath=false ls-files --others --exclude-standard -- "$CRATE"
+      "$BASE" -- "$CRATE" &&
+      git -c core.quotePath=false ls-files --others --exclude-standard -- "$CRATE"
   } | { grep '\.rs$' || true; } | sort -u
 )"
 if [ -z "$changed" ]; then
@@ -84,13 +87,17 @@ whole_file() {
 }
 
 : >"$DIFF"
+# The files that are mutated whole already.
+: >"$OUT/whole.txt"
 while IFS= read -r file; do
   old="$(git show "$BASE:$file" 2>/dev/null || true)"
   if [ -z "$old" ]; then
+    echo "$file" >>"$OUT/whole.txt"
     whole_file "$file" >>"$DIFF"
   elif [ "$1" = core ] &&
     [ "$(printf '%s\n' "$old" | test_part)" != "$(test_part <"$file")" ]; then
     echo "Tests changed in $file: mutating the whole file."
+    echo "$file" >>"$OUT/whole.txt"
     whole_file "$file" >>"$DIFF"
   else
     git -c core.quotePath=false diff --no-ext-diff --no-renames \
@@ -131,10 +138,31 @@ if [ ! -s "$MISSED" ]; then
   exit 0
 fi
 
-# What the base already misses in the files with a miss now.
+files="$(cut -d: -f1 "$MISSED" | sort -u)"
+
+# Whole is compared with whole: a new miss on a changed line must not be hidden
+# by an old one of the same kind on a line that did not change.
+args=()
+partly=false
+while IFS= read -r file; do
+  args+=(--file "$file")
+  grep -qxF -- "$file" "$OUT/whole.txt" || partly=true
+done <<<"$files"
+if [ "$partly" = true ]; then
+  echo "Mutating the whole of the files with a miss."
+  whole_status=0
+  cargo mutants --package "$PACKAGE" "${args[@]}" \
+    --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/whole-run" || whole_status=$?
+  if ! finished "$whole_status"; then
+    echo "cargo mutants failed on the whole files (exit $whole_status)."
+    exit "$whole_status"
+  fi
+  MISSED="$OUT/whole-run/mutants.out/missed.txt"
+fi
+
+# What the base already misses in those files.
 CACHE="$PWD/target/mutants-base/$BASE"
 mkdir -p "$CACHE"
-files="$(cut -d: -f1 "$MISSED" | sort -u)"
 todo=()
 while IFS= read -r file; do
   if git cat-file -e "$BASE:$file" 2>/dev/null &&
@@ -173,10 +201,11 @@ while IFS= read -r file; do
   fi
 done <<<"$files"
 
-# `comm` pairs lines one to one, so a second miss of the same kind is new.
-LC_ALL=C comm -23 \
-  <(key <"$MISSED" | LC_ALL=C sort) \
-  <(key <"$OUT/base-missed.txt" | LC_ALL=C sort) >"$OUT/new-keys.txt"
+# `comm` pairs lines one to one, so a second miss of the same kind is new. The
+# sorted lists go to files: a failure inside `<(...)` would be lost.
+key <"$MISSED" | LC_ALL=C sort >"$OUT/now-keys.txt"
+key <"$OUT/base-missed.txt" | LC_ALL=C sort >"$OUT/base-keys.txt"
+LC_ALL=C comm -23 "$OUT/now-keys.txt" "$OUT/base-keys.txt" >"$OUT/new-keys.txt"
 # The lines of this run that carry a new key, with their line numbers.
 awk 'NR == FNR { new[$0] = 1; next }
      { k = $0; sub(/:[0-9]+:[0-9]+:/, ":", k); if (k in new) print }' \
@@ -189,5 +218,8 @@ if [ "$new" -ne 0 ]; then
   cat "$OUT/new-missed.txt"
   echo "Add a test of the behaviour for each new one. A line can appear more than"
   echo "once when the base already missed some mutants of the same kind."
+  echo "Misses are matched by file and function name, so a renamed function or a"
+  echo "moved file makes old ones look new. If that is the reason, say so in the"
+  echo "pull request, with the names before and after: the owner decides."
   exit 2
 fi
