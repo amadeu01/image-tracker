@@ -36,3 +36,8 @@ tracker-app-*.partial.json
 
 # Written by `cargo test` (overlay export test); not a source file
 /crates/tracker-app/x.overlay.mp4
+
+# Written by the app next to the test clips when you try it on them
+/test_videos/*.json
+/test_videos/*.overlay.mp4
+/test_videos/*.rep[0-9]*.mp4
