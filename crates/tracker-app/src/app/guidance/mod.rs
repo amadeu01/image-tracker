@@ -83,7 +83,7 @@ pub enum GuidanceAction {
     /// Write the data files again.
     UpdateFiles,
     KeepLift,
-    /// Ask for the bar on the picture on screen.
+    /// Ask for the bar on the picture where the run started.
     StartAgain,
     /// Ask for the bar on the first picture.
     StartEarlier,

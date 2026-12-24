@@ -426,9 +426,12 @@ fn the_buttons_about_results() {
     let mut app = click(app, "Go to the first one");
     assert_eq!(state(&mut app).current_frame(), 5);
 
-    let mut app = squats();
+    let mut app = with_bar(40);
+    finish_run(state(&mut app), two_rep_bar_path());
     state(&mut app).results_mut().as_mut().unwrap().reps.clear();
+    state(&mut app).set_frame(299);
     let mut app = click(app, "Start again");
+    assert_eq!(state(&mut app).current_frame(), 40, "where it started");
     assert_eq!(mode(&mut app), Mode::PlacingSeed);
     assert!(
         state(&mut app).results().is_some(),

@@ -102,7 +102,7 @@ fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
     let mut card = Guidance::new(
         Kind::CheckThis,
         "No reps found",
-        "Look at the line. If it isn't on your bar, start again from there.",
+        "Look at the line. If it isn't on your bar, start again.",
     )
     .button("Start again", GuidanceAction::StartAgain);
     card.technical = no_speeds;

@@ -149,7 +149,7 @@ fn no_reps() {
         &app,
         Kind::CheckThis,
         "No reps found",
-        "Look at the line. If it isn't on your bar, start again from there.",
+        "Look at the line. If it isn't on your bar, start again.",
         &["Start again"],
     );
 }

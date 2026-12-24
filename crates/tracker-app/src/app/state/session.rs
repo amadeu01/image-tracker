@@ -146,12 +146,16 @@ impl AppState {
         armed && self.can_place_seed()
     }
 
-    /// Asks for the bar on the picture on screen. Results stay until the next
-    /// run starts.
+    /// Asks for the bar on the picture where the run on screen started.
+    /// Results stay until the next run starts.
     pub fn start_again(&mut self) {
-        if self.can_place_seed() {
-            self.mode = Mode::PlacingSeed;
+        if !self.can_place_seed() {
+            return;
         }
+        if let Some(from) = self.run_start.as_ref().map(|s| s.seed.frame_index) {
+            self.scrub_frame(from as i64);
+        }
+        self.mode = Mode::PlacingSeed;
     }
 
     /// Asks for the bar once more; it stays where it is until the click.
