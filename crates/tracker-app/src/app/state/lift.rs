@@ -785,6 +785,33 @@ mod tests {
     }
 
     #[test]
+    fn a_click_that_corrects_the_earlier_bar_keeps_what_the_app_knows() {
+        let mut state = late_squat(&TempVideo::new("corrected-earlier"));
+        state.start_earlier();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        // Each within a plate of the bar there is, if not of the first click.
+        for x in [560.0, 620.0] {
+            state.toggle_placing_seed();
+            assert!(state.place_seed(Point::new(x, 500.0)));
+            assert_eq!(state.lift(), LiftType::Squat, "at {x}");
+        }
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(LiftType::Squat).unwrap();
+        assert_eq!(info.detected_plate_px, Some(80.0));
+
+        // Another picture, or too far away: any bar.
+        for (frame, x) in [(1, 620.0), (0, 701.0)] {
+            let mut state = late_squat(&TempVideo::new("another-bar"));
+            state.start_earlier();
+            assert!(state.place_seed(Point::new(620.0, 500.0)));
+            state.set_frame(frame);
+            state.toggle_placing_seed();
+            assert!(state.place_seed(Point::new(x, 500.0)));
+            assert_eq!(state.lift(), LiftType::Unknown, "{frame} at {x}");
+        }
+    }
+
+    #[test]
     fn a_new_search_ends_starting_earlier() {
         let video = TempVideo::new("search-after-earlier");
         let mut state = late_squat(&video);

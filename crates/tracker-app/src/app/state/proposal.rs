@@ -314,17 +314,23 @@ impl AppState {
     }
 
     /// What the app knows of the bar it proposed, if a seed click at
-    /// `position` only corrects that bar, confirmed or not: on the same frame,
-    /// within one proposed plate diameter.
+    /// `position` only corrects that bar: on the same frame, within one
+    /// proposed plate diameter of where it was proposed or is now.
     pub(super) fn answer_kept_by_correction(
         &self,
         position: tracker_core::Point,
     ) -> Option<AppAnswer> {
-        let pending = self.proposal.as_ref().map(AppAnswer::of);
-        let answer = pending.or_else(|| self.app_answer.clone())?;
-        let bar = answer.proposed;
-        let away = (position.x - bar.position.x).hypot(position.y - bar.position.y);
-        (self.current_frame == bar.frame_index && away <= answer.plate_px).then_some(answer)
+        let (answer, now) = match &self.proposal {
+            // The Seed there may be is not the bar of this proposal.
+            Some(pending) => (AppAnswer::of(pending), None),
+            None => (self.app_answer.clone()?, self.seed),
+        };
+        let corrects = |bar: Seed| {
+            let away = (position.x - bar.position.x).hypot(position.y - bar.position.y);
+            self.current_frame == bar.frame_index && away <= answer.plate_px
+        };
+        let kept = corrects(answer.proposed) || now.is_some_and(corrects);
+        kept.then_some(answer)
     }
 
     /// Drops everything automatic: cancels a running pre-pass, forgets any
