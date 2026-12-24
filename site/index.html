@@ -26,7 +26,7 @@
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="guide.html">Guide</a>
-        <a href="#demo">Interactive UI</a>
+        <a href="#app">The app</a>
         <a href="#features">Capabilities</a>
         <a href="#correctness">Ground Truth</a>
         <a href="#architecture">Architecture</a>
@@ -60,6 +60,9 @@
           <a class="btn btn-primary" href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">
             Download Latest Release (macOS &amp; Linux)
           </a>
+          <a class="btn" href="guide.html">
+            How to use it: guide with pictures and videos
+          </a>
           <a class="btn" href="#cli">
             <code>cargo install --path crates/tracker-app</code>
           </a>
@@ -89,11 +92,52 @@
       </div>
     </section>
 
+    <!-- Real app screens -->
+    <section id="app" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">The app</div>
+          <h2>From a phone clip to your numbers in four screens</h2>
+          <p>These are real screens. People and the gym are pixelated for privacy. Click one to open that step in the guide, with a video. Finding the bar and naming the lift are newer than the v0.7.0 download: <a href="guide.html#install">build from source</a> to get them.</p>
+        </div>
+
+        <div class="shot-grid">
+          <a class="shot-card" href="guide.html#find-bar">
+            <img src="assets/video/guide-find.jpg" width="1280" height="820" loading="lazy" alt="The app window with a yellow ring on the plate and the buttons Confirm and Not the bar">
+            <h3>1. Find the bar</h3>
+            <p>The app looks for the plate, puts a ring on it and names the lift. You confirm, or click the bar yourself.</p>
+          </a>
+          <a class="shot-card" href="guide.html#calibrate">
+            <img src="assets/video/guide-calibrate.jpg" width="1280" height="820" loading="lazy" alt="The app window while the edges of a plate are clicked, with a magnifier at the pointer">
+            <h3>2. Calibrate</h3>
+            <p>Two clicks on the edges of a plate turn pixels into metres.</p>
+          </a>
+          <a class="shot-card" href="guide.html#track">
+            <img src="assets/video/guide-track.jpg" width="1280" height="820" loading="lazy" alt="The app window during tracking, with the rep count, the phase and the current speed">
+            <h3>3. Track</h3>
+            <p>The Live panel counts reps and shows the speed while the app follows the bar.</p>
+          </a>
+          <a class="shot-card" href="guide.html#results-screen">
+            <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The app window after tracking, with the bar path over the video, the rep table and the velocity chart">
+            <h3>4. Read the results</h3>
+            <p>Reps, set time, velocity loss, a table and a chart. The files are saved next to your video.</p>
+          </a>
+        </div>
+
+        <div class="shot-links">
+          <a class="btn btn-primary" href="guide.html#first-video">App manual</a>
+          <a class="btn" href="guide.html#cli">Command line manual</a>
+          <a class="btn" href="guide.html#lifts">Squat, deadlift, bench press</a>
+          <a class="btn" href="guide.html#troubleshooting">Troubleshooting</a>
+        </div>
+      </div>
+    </section>
+
     <!-- Interactive App Preview -->
     <section id="demo" class="sim-section">
       <div class="container">
         <div class="sim-caption-bar">
-          <span><strong>Interactive Preview</strong> — Modeled directly on <code>tracker-app</code>'s dark VBT workspace. Click any rep row, chart dot, or timeline segment.</span>
+          <span><strong>Interactive demo</strong> — A drawing of the Results screen with made-up numbers. The real screens are above. Click any rep row, chart dot, or timeline segment.</span>
           <div class="threshold-control">
             <label for="threshold-slider">Stop-set VL target:</label>
             <input id="threshold-slider" type="range" min="10" max="35" step="5" value="20">
@@ -599,11 +643,38 @@ tracker-app advise lift.mp4 --top-n 3</code></pre>
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Documentation</div>
-          <h2>Deep-dive engineering &amp; sports-science docs</h2>
-          <p>Every design decision, failure mode, mathematical proof, and VBT citation is written down in the repository.</p>
+          <h2>Manuals and engineering docs</h2>
+          <p>Start with the manuals to use the app. The other documents explain how it works inside.</p>
         </div>
 
         <div class="docs-grid">
+          <a class="doc-link-card" href="guide.html#first-video">
+            <div>
+              <div class="doc-path">Guide</div>
+              <h3>App Manual</h3>
+              <p>Open a video, find the bar, calibrate, track and read the results. With pictures and videos.</p>
+            </div>
+            <span class="doc-arrow">Open →</span>
+          </a>
+
+          <a class="doc-link-card" href="guide.html#cli">
+            <div>
+              <div class="doc-path">Guide</div>
+              <h3>Command Line Manual</h3>
+              <p>Every command with an example and its output: track, compare, grade and advise.</p>
+            </div>
+            <span class="doc-arrow">Open →</span>
+          </a>
+
+          <a class="doc-link-card" href="guide.html#troubleshooting">
+            <div>
+              <div class="doc-path">Guide</div>
+              <h3>Troubleshooting</h3>
+              <p>No bar found, wrong lift, missing reps, speeds in px/s, a button that is grey, and more.</p>
+            </div>
+            <span class="doc-arrow">Open →</span>
+          </a>
+
           <a class="doc-link-card" href="https://github.com/amadeu01/image-tracker/blob/main/docs/code-map.md" target="_blank" rel="noopener">
             <div>
               <div class="doc-path">docs/code-map.md</div>
