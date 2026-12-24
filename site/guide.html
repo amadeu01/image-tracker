@@ -116,10 +116,19 @@ cargo build --release
 <li>When it finds one, it jumps to the frame where it saw the bar, puts a ring on it, and the banner says <code>Proposed bar (confidence 89%). Confirm only if this is the bar.</code> (with your own number). Under that are the lift it thinks it is, <strong>Confirm</strong> and <strong>Not the bar</strong>.</li>
 <li><strong>Confirm</strong> makes the ring your Seed. Then calibrate and press <strong>Track</strong>.</li>
 <li>If you were doing something else while it searched, the app leaves your picture alone. The banner says <code>The app found a bar. Look at it before you confirm.</code> Press <strong>Show the bar</strong> to jump there. <strong>Confirm</strong> only appears while the ring is in sight, so you never confirm a bar you have not seen. Moving to another frame, or zooming the ring out of view, hides it again.</li>
-<li><strong>Not the bar</strong> throws the proposal away. Then click the bar yourself.</li>
+<li><strong>Not the bar</strong> throws the proposal away. The app is then ready for your click: the button at the top reads <strong>Placing Seed</strong>. Go to the frame you want and click your bar.</li>
 <li>When it finds nothing, the banner says <code>Could not find the bar automatically &mdash; click on the bar end to seed manually</code>.</li>
 </ul>
 <p>Only a plate that moves up or down can be found. Look at the ring before you confirm: it should be on the end of <em>your</em> bar.</p>
+<p>The three videos in this part show a deadlift clip. We pixelated the person and the gym before the app opened it, so here the app read the pixelated picture. Only the plates and the bar are sharp. The mouse pointer is drawn in.</p>
+<!-- VIDEO: find -->
+<figure class="video-slot" id="video-find">
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-find.jpg" aria-label="The app finds the bar in a deadlift clip">
+    <source src="assets/video/guide-find.mp4" type="video/mp4">
+    <a href="assets/video/guide-find.mp4">Download the video</a>
+  </video>
+  <figcaption>23 seconds. The app searches, then puts a ring on the plate and names a deadlift. Confirm makes it the Seed, Track follows it, and the results show one rep. Counting starts at the frame with the ring, so earlier reps are left out.</figcaption>
+</figure>
 <h3 id="choose-lift">Choosing or correcting the lift <a class="anchor" href="#choose-lift" aria-label="Link to section: Choosing or correcting the lift">#</a></h3>
 <p>Choose <strong>Squat</strong>, <strong>Bench press</strong> or <strong>Deadlift</strong> in the <strong>Lift</strong> card at the top of the side panel. With the proposed bar in sight, the same buttons are in the banner. Use the mouse, or <kbd>Tab</kbd> and <kbd>Enter</kbd>.</p>
 <ul>
@@ -129,8 +138,24 @@ cargo build --release
 <li>After you track from a confirmed proposal, the app may name the lift again from the whole path. It never replaces your choice.</li>
 <li>On the command line, write <code>--lift squat</code>, <code>bench</code> or <code>deadlift</code>. Capitals do not matter, so <code>--lift Squat</code> works too.</li>
 </ul>
+<!-- VIDEO: choose -->
+<figure class="video-slot" id="video-choose">
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-choose.jpg" aria-label="Choosing the lift by hand">
+    <source src="assets/video/guide-choose.mp4" type="video/mp4">
+    <a href="assets/video/guide-choose.mp4">Download the video</a>
+  </video>
+  <figcaption>8 seconds. We pressed Not the bar just before this, so the app is waiting for a click. One click on the plate places the Seed. The Lift card says Not chosen, and one click on Deadlift fixes that.</figcaption>
+</figure>
 <p><strong>Changing it after tracking:</strong> pick another lift on the results screen. The reps are counted again at once. You do not need to track again. You cannot change it while a job is running.</p>
-<p><strong>Files are then out of date.</strong> The app says <code>The lift changed after these files were written.</code> Press <strong>Rewrite CSV/JSON</strong> for the data files. The overlay video keeps its old rep marks until you press <strong>Re-track</strong>.</p>
+<p><strong>Files are then out of date.</strong> The app says <code>The lift changed after these files were written.</code> Press <strong>Rewrite CSV/JSON</strong> for the data files. The overlay video keeps its old rep marks until you press <strong>Re-track</strong>, and the app says so: <code>The overlay video still uses the earlier lift, so its rep marks can differ. Re-track to update it.</code></p>
+<!-- VIDEO: change -->
+<figure class="video-slot" id="video-change">
+  <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-change.jpg" aria-label="Changing the lift after tracking">
+    <source src="assets/video/guide-change.mp4" type="video/mp4">
+    <a href="assets/video/guide-change.mp4">Download the video</a>
+  </video>
+  <figcaption>14 seconds. The deadlift is switched to Squat on purpose: no reps are found, and the app says the path looks like a Deadlift. Rewrite CSV/JSON updates the data files. Back on Deadlift the rep returns, and the files are rewritten again.</figcaption>
+</figure>
 <h3 id="lift-squat">Squat <a class="anchor" href="#lift-squat" aria-label="Link to section: Squat">#</a></h3>
 <p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the lowest point to the highest, standing tall included.</p>
 <p><strong>The app by itself:</strong> finds the bar. It names a squat when the bar goes down and comes back up by at least one plate width. With less travel it asks: squat or bench press.</p>
@@ -171,7 +196,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p>The <strong>Seed</strong> is the spot the app follows.</p>
 <p><strong>If the app proposes a bar</strong> (see <a href="#find-bar">The app finds the bar</a>; press <strong>Show the bar</strong> if the banner offers it), check that the ring is on your bar and that the lift is right. Then press <strong>Confirm</strong> and go to step 3.</p>
 <p><strong>To place the Seed yourself</strong>, when there is no proposal or it is wrong, first choose a frame. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>. Pick a frame just before your first rep, after you have walked out of the rack.</p>
-<p>Press <strong>Place Seed</strong> or the <kbd>S</kbd> key. Click where the bar sleeve comes out of the plate.</p>
+<p>Press <strong>Place Seed</strong> or the <kbd>S</kbd> key. If the button already reads <strong>Placing Seed</strong>, as it does after <strong>Not the bar</strong>, leave it: pressing it again switches it off. Click where the bar sleeve comes out of the plate.</p>
 <p><strong>The screen:</strong> a magnifier follows your mouse so you can aim. A box shows the small patch of picture the app will look for. Scroll to make the box bigger or smaller.</p>
 <p><strong>After the click:</strong> the Status card shows the position and which tracker the app suggests. Choose the lift in the Lift card: a Seed you place yourself comes with no lift name.</p>
 <!-- VIDEO: seed -->
@@ -180,7 +205,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
     <source src="assets/video/guide-seed.mp4" type="video/mp4">
     <a href="assets/video/guide-seed.mp4">Download the video</a>
   </video>
-  <figcaption>9 seconds. Frame 300 is typed into the frame box. Then Place Seed: the magnifier shows the plate hub, one click places the Seed, and the side panel shows its position and the suggested tracker.</figcaption>
+  <figcaption>13 seconds. The app proposes the right bar here. We press Not the bar only to show how to place the Seed yourself. Frame 300 is typed into the frame box, the magnifier shows the plate hub, one click places the Seed, and Squat is chosen in the Lift card.</figcaption>
 </figure>
 <h3 id="calibrate">3. Calibrate (recommended) <a class="anchor" href="#calibrate" aria-label="Link to section: 3. Calibrate (recommended)">#</a></h3>
 <p><strong>Calibration</strong> tells the app how big a pixel is in real life. Without it, speeds are in pixels per second and are hard to compare.</p>
@@ -210,7 +235,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
     <source src="assets/video/guide-track.mp4" type="video/mp4">
     <a href="assets/video/guide-track.mp4">Download the video</a>
   </video>
-  <figcaption>7 seconds, the first four reps. Press Track and the Live panel counts the reps and lists their speeds. The picture sometimes trails the marker while it decodes.</figcaption>
+  <figcaption>9 seconds, the first four reps. Press Track and the Live panel counts the reps and lists their speeds. The picture sometimes trails the marker while it decodes.</figcaption>
 </figure>
 <h3 id="results-screen">5. Look at the results <a class="anchor" href="#results-screen" aria-label="Link to section: 5. Look at the results">#</a></h3>
 <p><strong>The screen</strong> switches to <strong>Results</strong>. From top to bottom in the side panel: the Lift card, any notes about the run, three big numbers, the rep table, a chart, a Quality block and the list of saved files. Under the video, each rep is a block on the timeline.</p>
@@ -235,7 +260,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
     <source src="assets/video/guide-results.mp4" type="video/mp4">
     <a href="assets/video/guide-results.mp4">Download the video</a>
   </video>
-  <figcaption>11 seconds. A calibrated run of 8 reps, on a copy of the clip cut at 42 seconds. A click on rep 2, Space to loop it, Space again to stop, then Full Path to show every rep.</figcaption>
+  <figcaption>12 seconds. A calibrated run of 8 reps, on a copy of the clip cut at 42 seconds. A click on rep 2, Space to loop it, Space again to stop, then Full Path to show every rep.</figcaption>
 </figure>
 <h2 id="results">Reading the results <a class="anchor" href="#results" aria-label="Link to section: Reading the results">#</a></h2>
 <p>The app draws the <strong>Bar Path</strong>: where the bar was in every frame. All the numbers come from that path. A <strong>Rep</strong> is one trip down and back up.</p>
@@ -321,7 +346,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
     <source src="assets/video/guide-reseed.mp4" type="video/mp4">
     <a href="assets/video/guide-reseed.mp4">Download the video</a>
   </video>
-  <figcaption>12 seconds. We painted a grey box over the plate to force a loss. With auto-resume unticked, tracking stops. The plate is still behind the box here, so we click where we know it is, then press Resume. With your own video, if you cannot see the bar on that frame, press Continue instead.</figcaption>
+  <figcaption>13 seconds. We painted a grey box over the plate to force a loss. With auto-resume unticked, tracking stops. The plate is still behind the box here, so we click where we know it is, then press Resume. With your own video, if you cannot see the bar on that frame, press Continue instead.</figcaption>
 </figure>
 <h3 id="retrack">Re-track and New session <a class="anchor" href="#retrack" aria-label="Link to section: Re-track and New session">#</a></h3>
 <p><strong>Re-track</strong> runs again from your first Seed with the same Calibration. Use it after you change a setting or calibrate late. It replaces the saved files.</p>
