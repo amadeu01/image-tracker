@@ -63,14 +63,20 @@ impl AppState {
         }
     }
 
-    /// "Proposed bar . Squat . confidence 87%" for the pending proposal, with
-    /// the person's lift if they chose one; an unknown lift reads "Not chosen".
+    /// "Proposed bar (confidence 87%) . Lift: Squat" for the pending proposal.
+    /// The confidence is the search's in the bar it found, so it stands next
+    /// to the bar and never next to a lift the person chose.
     pub fn proposal_headline(&self) -> Option<String> {
         let p = self.proposal.as_ref()?;
+        let chosen = if self.chosen_lift.is_some() {
+            ", chosen by you"
+        } else {
+            ""
+        };
         Some(format!(
-            "Proposed bar \u{b7} {} \u{b7} confidence {:.0}%",
+            "Proposed bar (confidence {:.0}%) \u{b7} Lift: {}{chosen}",
+            p.confidence * 100.0,
             lift_label(self.shown_lift()),
-            p.confidence * 100.0
         ))
     }
 
@@ -86,7 +92,7 @@ impl AppState {
                 .counting_start_at(p.frame_index)
                 .map_or_else(String::new, |note| format!(" {note}"));
             if self.chosen_lift.is_some() {
-                return Some(format!("{headline} \u{2014} chosen by you.{from}"));
+                return Some(format!("{headline}.{from}"));
             }
             let ask = if p.lift.lift == LiftType::Unknown {
                 let question = lift_question(p.lift.hint);
@@ -500,6 +506,16 @@ mod tests {
     }
 
     #[test]
+    fn the_confidence_is_said_of_the_bar_and_not_of_the_persons_lift() {
+        let mut state = state_with_proposal(LiftType::Squat);
+        state.choose_lift(LiftType::Bench);
+        assert_eq!(
+            state.proposal_headline().unwrap(),
+            "Proposed bar (confidence 87%) \u{b7} Lift: Bench press, chosen by you"
+        );
+    }
+
+    #[test]
     fn cancel_prepass_returns_to_idle_and_stops_the_worker() {
         let (mut state, _tx, cancel) = state_finding_bar();
         state.cancel_prepass();
@@ -779,7 +795,7 @@ mod tests {
     fn proposal_banner_names_lift_confidence_and_reason() {
         let state = state_with_proposal(LiftType::Squat);
         let text = state.banner_text();
-        assert!(text.starts_with("Proposed bar \u{b7} Squat \u{b7} confidence 87%"));
+        assert!(text.starts_with("Proposed bar (confidence 87%) \u{b7} Lift: Squat"));
         assert!(text.contains("test reason"));
     }
 
