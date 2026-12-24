@@ -68,6 +68,9 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
                     lift_control::radios(ui, state);
                     lift_control::bench_note(ui, state);
                     ui.separator();
+                    if state.proposal_is_elsewhere() && ui.button("Show the bar").clicked() {
+                        state.show_proposal();
+                    }
                     if ui.button("Confirm").clicked() {
                         action = Some(BannerAction::ConfirmProposal);
                     }

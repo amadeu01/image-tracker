@@ -146,6 +146,7 @@ impl AppState {
     /// Toggle between `ViewOnly` and `PlacingSeed`. Never arms
     /// `PlacingSeed` while a seed click would be refused.
     pub fn toggle_placing_seed(&mut self) {
+        self.acted_since_search = true;
         self.mode = match self.mode {
             Mode::PlacingSeed => Mode::ViewOnly,
             _ if self.can_place_seed() => Mode::PlacingSeed,
@@ -158,6 +159,7 @@ impl AppState {
     /// starts a fresh pair (no first point yet) and defaults the known
     /// length to `DEFAULT_CALIBRATION_LENGTH_METERS` (450mm plate).
     pub fn toggle_calibrating(&mut self) {
+        self.acted_since_search = true;
         self.mode = match self.mode {
             Mode::Calibrating { .. } => Mode::ViewOnly,
             _ => Mode::Calibrating {
@@ -342,6 +344,7 @@ impl AppState {
     /// valid range and disarms any active rep-clip loop so the playhead doesn't
     /// immediately snap back on the next frame.
     pub fn scrub_frame(&mut self, requested: i64) {
+        self.acted_since_search = true;
         self.rep_clip = None;
         self.set_frame(requested);
     }

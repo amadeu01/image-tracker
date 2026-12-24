@@ -196,6 +196,10 @@ pub struct AppState {
     /// The bar the pre-pass proposed, until the user confirms it (becomes the
     /// `seed`) or rejects it. A proposal is never a Seed: nothing may start
     /// tracking from it.
+    /// Set when the person moves the picture, arms a click or chooses a lift;
+    /// cleared when a bar search starts.
+    acted_since_search: bool,
+    search_started_on: u64,
     proposal: Option<tracker_core::SeedProposal>,
     /// The lift the user confirmed along with a proposal; `Unknown` for a
     /// manually placed seed or an unrecognised lift. Feeds rep segmentation.
@@ -318,6 +322,8 @@ impl AppState {
             bar_path: None,
             results: None,
             suggested_tracker: None,
+            acted_since_search: false,
+            search_started_on: 0,
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
             chosen_lift: None,
@@ -452,8 +458,16 @@ impl AppState {
             Phase::Review | Phase::Idle => {}
         }
         if let Some(text) = self.prepass_banner_text() {
+            if self.proposal.is_some() && self.mode != Mode::ViewOnly {
+                return format!("{text} {}", self.mode_banner_text());
+            }
             return text;
         }
+        self.mode_banner_text()
+    }
+
+    /// What a click on the video does now.
+    fn mode_banner_text(&self) -> String {
         match self.mode {
             Mode::PlacingSeed => {
                 "Click the barbell — ideally the plate hub / marker. The tracker will follow it."

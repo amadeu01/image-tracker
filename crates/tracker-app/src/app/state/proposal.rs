@@ -63,6 +63,21 @@ impl AppState {
         }
     }
 
+    /// Whether the pending proposal was found on another frame than the one
+    /// on screen.
+    pub fn proposal_is_elsewhere(&self) -> bool {
+        self.proposal
+            .as_ref()
+            .is_some_and(|p| p.frame_index != self.current_frame)
+    }
+
+    /// Jumps to the frame the pending proposal was found on.
+    pub fn show_proposal(&mut self) {
+        if let Some(frame) = self.proposal.as_ref().map(|p| p.frame_index) {
+            self.scrub_frame(frame as i64);
+        }
+    }
+
     /// "Proposed bar (confidence 87%) . Lift: Squat" for the pending proposal.
     /// The confidence is the search's in the bar it found, so it stands next
     /// to the bar and never next to a lift the person chose.
@@ -88,9 +103,12 @@ impl AppState {
         }
         if let Some(headline) = self.proposal_headline() {
             let p = self.proposal.as_ref()?;
-            let from = self
+            let mut from = self
                 .counting_start_at(p.frame_index)
                 .map_or_else(String::new, |note| format!(" {note}"));
+            if self.proposal_is_elsewhere() {
+                from.push_str(" Press Show the bar to see it.");
+            }
             if self.chosen_lift.is_some() {
                 return Some(format!("{headline}.{from}"));
             }
@@ -155,6 +173,8 @@ impl AppState {
     /// drive the job with a hand-built channel instead of ffmpeg.
     pub(super) fn attach_prepass(&mut self, handle: PrepassHandle) {
         self.prepass_notice = None;
+        self.acted_since_search = false;
+        self.search_started_on = self.current_frame;
         self.job = Job::FindingBar {
             handle,
             progress: None,
@@ -219,7 +239,14 @@ impl AppState {
                         lift_label(p.lift.lift)
                     ),
                 );
-                self.set_frame(p.frame_index as i64);
+                // The picture only moves on its own for a person who has not
+                // touched it since the search began.
+                if !self.acted_since_search
+                    && self.current_frame == self.search_started_on
+                    && self.mode == Mode::ViewOnly
+                {
+                    self.set_frame(p.frame_index as i64);
+                }
                 self.proposal = Some(p);
             }
             Ok(None) => self.fall_back_to_manual("no moving plate found"),
@@ -513,6 +540,51 @@ mod tests {
             state.proposal_headline().unwrap(),
             "Proposed bar (confidence 87%) \u{b7} Lift: Bench press, chosen by you"
         );
+    }
+
+    #[test]
+    fn a_late_proposal_leaves_the_picture_of_a_person_who_has_done_something() {
+        let acts: [(&str, fn(&mut AppState)); 4] = [
+            ("scrubbed", |s| s.scrub_frame(20)),
+            ("scrubbed and came back", |s| {
+                s.scrub_frame(20);
+                s.scrub_frame(0);
+            }),
+            ("placing a seed", AppState::toggle_placing_seed),
+            ("calibrating", AppState::toggle_calibrating),
+        ];
+        for (what, act) in acts {
+            let (mut state, tx, _) = state_finding_bar();
+            act(&mut state);
+            let (frame, mode) = (state.current_frame(), state.mode());
+            tx.send(PrepassMessage::Done(Ok(Some(proposal(LiftType::Squat)))))
+                .unwrap();
+            assert!(state.poll_prepass());
+
+            assert_eq!(
+                (state.current_frame(), state.mode()),
+                (frame, mode),
+                "{what}"
+            );
+            assert!(state.proposal_is_elsewhere(), "{what}");
+            let banner = state.banner_text();
+            assert!(banner.contains("Show the bar"), "{what}: {banner}");
+            if mode != Mode::ViewOnly {
+                assert!(banner.contains("Click"), "{what}: {banner}");
+            }
+
+            state.show_proposal();
+            assert_eq!(state.current_frame(), 7, "{what}");
+            assert!(!state.proposal_is_elsewhere(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_proposal_moves_the_picture_of_a_person_who_has_done_nothing() {
+        let state = state_with_proposal(LiftType::Squat);
+        assert_eq!(state.current_frame(), 7);
+        assert!(!state.proposal_is_elsewhere());
+        assert!(!state.banner_text().contains("Show the bar"));
     }
 
     #[test]

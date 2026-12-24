@@ -105,6 +105,7 @@ impl AppState {
             return;
         }
         self.chosen_lift = Some(lift);
+        self.acted_since_search = true;
         tracing::info!(?lift, "lift chosen");
         self.push_event(
             EventLevel::Info,
