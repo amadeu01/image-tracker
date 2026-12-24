@@ -203,6 +203,9 @@ impl Driver {
             Command::WaitFile(part) => self.file_beside_the_video(part),
             Command::WaitPicture => self.picture.is_some() && self.picture_is_current(),
             Command::Stat(label, value) => self.stat_reads(label, value),
+            Command::OnPicture(text) => self.picture.is_some_and(|picture| {
+                self.find(text).iter().any(|r| picture.contains(r.center()))
+            }),
             Command::Still(seconds) => self.still(*seconds)?,
             Command::Settle(seconds) => self.settle(*seconds)?,
             Command::Advances(count, first, last) => self.advances(*count, *first, *last)?,

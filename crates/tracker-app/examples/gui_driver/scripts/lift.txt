@@ -2,6 +2,11 @@
 # counted again and the files are marked, then rewritten.
 waitfor Place Seed
 waitpicture
+# The bar the app proposes is marked in the picture.
+waitfor Confirm
+waitpicture
+onpicture Proposed bar
+shot 0-proposal
 waitfor Not chosen
 shot 1-not-chosen
 click Bench press

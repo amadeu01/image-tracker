@@ -212,23 +212,6 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 }
                             } else if placing_seed {
                                 state.place_seed(image_px);
-                                // Proposed bar (not yet a Seed): a ring the size of the proposed
-                                // plate plus a label, only on the frame it was found on.
-                                if let (Some(p), Some(headline)) =
-                                    (state.proposal(), state.proposal_headline())
-                                {
-                                    if p.frame_index == state.current_frame() {
-                                        draw_proposal_marker(
-                                            &painter,
-                                            image_rect,
-                                            tex_size,
-                                            p.position,
-                                            p.plate_diameter_px / 2.0,
-                                            &format!("{headline}\n{}", p.lift.reason),
-                                        );
-                                    }
-                                }
-
                                 if let Some(seed) = state.seed() {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
                                         let kind = tracker_core::suggest_tracker(
@@ -294,6 +277,21 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                             &chrome,
                         );
                     }
+                }
+            }
+
+            // Proposed bar (not yet a Seed): a ring the size of the proposed
+            // plate plus a label, only on the frame it was found on.
+            if let (Some(p), Some(headline)) = (state.proposal(), state.proposal_headline()) {
+                if p.frame_index == state.current_frame() {
+                    draw_proposal_marker(
+                        &painter,
+                        image_rect,
+                        tex_size,
+                        p.position,
+                        p.plate_diameter_px / 2.0,
+                        &headline,
+                    );
                 }
             }
 
@@ -806,6 +804,24 @@ mod tests {
             a.x + 120.0 <= center.x - 20.0,
             "label ends left of the ring"
         );
+    }
+
+    #[test]
+    fn the_label_never_covers_the_ring_or_its_crosshair() {
+        // Too wide for either side of the ring, at the edges and the middle.
+        let size = egui::vec2(350.0, 30.0);
+        for center in [
+            egui::pos2(390.0, 300.0),
+            egui::pos2(10.0, 300.0),
+            egui::pos2(200.0, 10.0),
+            egui::pos2(200.0, 690.0),
+        ] {
+            let a = label_anchor(center, 20.0, size, panel());
+            let label = egui::Align2::LEFT_CENTER.anchor_size(a, size);
+            let ring = egui::Rect::from_center_size(center, egui::vec2(40.0, 40.0));
+            assert!(!label.intersects(ring), "{center:?}: {label:?}");
+            assert!(panel().contains_rect(label), "{center:?}: {label:?}");
+        }
     }
 
     #[test]

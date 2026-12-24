@@ -14,6 +14,8 @@ pub enum Command {
     WaitGone(String),
     /// Wait until the picture shows the current frame.
     WaitPicture,
+    /// Wait until text containing this is painted on the video picture.
+    OnPicture(String),
     /// Wait until the value card under this label reads exactly this.
     Stat(String, String),
     /// For this many seconds, neither the frame nor the tracked frame count
@@ -112,6 +114,7 @@ fn command(source: &str) -> Result<Command, String> {
         "waitfor" => Ok(Command::WaitFor(text()?)),
         "waitgone" => Ok(Command::WaitGone(text()?)),
         "waitpicture" => alone(Command::WaitPicture),
+        "onpicture" => Ok(Command::OnPicture(text()?)),
         "stat" => text()?
             .split_once(" = ")
             .map(|(label, value)| Command::Stat(label.trim().into(), value.trim().into()))
