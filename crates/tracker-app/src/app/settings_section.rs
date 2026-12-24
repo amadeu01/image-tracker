@@ -11,6 +11,8 @@
 
 use eframe::egui;
 
+use super::tab_focus::greyable;
+
 use super::palette::{self, StatusKind};
 use super::state::AppState;
 use super::theme;
@@ -208,28 +210,36 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut state.settings_mut().gaussian_enabled, "Gaussian blur")
                         .on_hover_text(education::TIP_GAUSSIAN);
-                    ui.add_enabled(
-                        state.settings().gaussian_enabled,
-                        egui::DragValue::new(&mut state.settings_mut().gaussian_sigma)
-                            .speed(0.05)
-                            .range(0.5..=5.0)
-                            .prefix("σ="),
-                    )
-                    .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    // A greyed number box would swallow Tab: say the value.
+                    if state.settings().gaussian_enabled {
+                        ui.add(
+                            egui::DragValue::new(&mut state.settings_mut().gaussian_sigma)
+                                .speed(0.05)
+                                .range(0.5..=5.0)
+                                .prefix("σ="),
+                        )
+                        .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    } else {
+                        ui.weak(format!("σ={}", state.settings().gaussian_sigma))
+                            .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut state.settings_mut().median_enabled, "Median filter")
                         .on_hover_text(education::TIP_MEDIAN);
-                    ui.add_enabled_ui(state.settings().median_enabled, |ui| {
+                    if state.settings().median_enabled {
                         egui::ComboBox::from_id_salt("median_k_combo")
                             .selected_text(format!("k={}", state.settings().median_k))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.settings_mut().median_k, 3, "k=3");
                                 ui.selectable_value(&mut state.settings_mut().median_k, 5, "k=5");
-                            });
-                    })
-                    .response
-                    .on_hover_text(education::TIP_MEDIAN_K);
+                            })
+                            .response
+                            .on_hover_text(education::TIP_MEDIAN_K);
+                    } else {
+                        ui.weak(format!("k={}", state.settings().median_k))
+                            .on_hover_text(education::TIP_MEDIAN_K);
+                    }
                 });
 
                 ui.add_space(6.0);
@@ -364,8 +374,7 @@ fn explainer_section(ui: &mut egui::Ui) {
 pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         let enabled = state.can_test_strategies();
-        let button = ui
-            .add_enabled(enabled, egui::Button::new("Test strategies"))
+        let button = greyable(ui, enabled, egui::Button::new("Test strategies"))
             .on_hover_text(education::tip_test_strategies());
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.start_strategy_benchmark();
@@ -430,8 +439,7 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
         return;
     };
     ui.horizontal(|ui| {
-        let button = ui
-            .add_enabled(state.is_idle(), egui::Button::new("Apply winner"))
+        let button = greyable(ui, state.is_idle(), egui::Button::new("Apply winner"))
             .on_hover_text(education::TIP_APPLY_WINNER);
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.apply_benchmark_winner();

@@ -5,6 +5,7 @@ use eframe::egui;
 
 use super::palette::{self, StatusKind};
 use super::state::{AppState, Changed};
+use super::tab_focus::greyable;
 use super::toolbar::say_why_it_waits;
 
 fn overlay_note(changed: Changed) -> &'static str {
@@ -51,15 +52,15 @@ pub(super) fn show(ui: &mut egui::Ui, state: &mut AppState) {
             _ => "A rewrite failed, so these files may not match each other.".to_string(),
         };
         ui.colored_label(color, note);
-        let button = ui
-            .add_enabled(
-                state.can_rewrite_data_files(),
-                egui::Button::new("Rewrite CSV/JSON"),
-            )
-            .on_hover_text(
-                "write the CSV, JSON and reps files again with the current calibration and \
+        let button = greyable(
+            ui,
+            state.can_rewrite_data_files(),
+            egui::Button::new("Rewrite CSV/JSON"),
+        )
+        .on_hover_text(
+            "write the CSV, JSON and reps files again with the current calibration and \
                  lift (the overlay video stays as it is)",
-            );
+        );
         if say_why_it_waits(button, state).clicked() {
             state.start_data_rewrite();
         }

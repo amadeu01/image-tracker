@@ -24,6 +24,7 @@ mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
+mod tab_focus;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;

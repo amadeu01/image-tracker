@@ -8,7 +8,6 @@ use tracker_core::LiftType;
 use super::palette::{self, StatusKind};
 use super::side_panel::{section_card, section_label};
 use super::state::AppState;
-use super::toolbar::say_why_it_waits;
 use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE, LIFTS};
 
 /// The side panel's "Lift" card.
@@ -31,13 +30,27 @@ pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState) {
 pub(super) fn radios(ui: &mut egui::Ui, state: &mut AppState) {
     for lift in LIFTS {
         let button = egui::RadioButton::new(state.shown_lift() == lift, lift_label(lift));
-        let response = ui.add_enabled(state.can_choose_lift(), button);
+        // A greyed radio button would swallow Tab, so while a job runs it is
+        // only faded; `choose_lift` refuses.
+        let can_choose = state.can_choose_lift();
+        let response = ui
+            .scope(|ui| {
+                if !can_choose {
+                    ui.multiply_opacity(0.5);
+                }
+                ui.add(button)
+            })
+            .inner;
         let response = if lift == LiftType::Bench {
             response.on_hover_text(BENCH_NOTE)
         } else {
             response
         };
-        if say_why_it_waits(response, state).clicked() {
+        let response = match state.busy_hint() {
+            Some(why) if !can_choose => response.on_hover_text(why),
+            _ => response,
+        };
+        if response.clicked() {
             state.choose_lift(lift);
         }
     }

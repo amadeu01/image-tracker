@@ -4,6 +4,8 @@
 
 use eframe::egui;
 
+use super::tab_focus::greyable;
+
 use super::icons::{self, Icon};
 use super::palette::{self, StatusKind};
 use super::state::{format_clip_time, AppState};
@@ -192,8 +194,11 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             let target_slider_w = (ui.available_width() - fixed_w).max(100.0);
 
             ui.add_enabled_ui(can_scrub, |ui| {
-                if ui
-                    .add_sized(button_size, egui::Button::new("<< prev"))
+                let step = |ui: &mut egui::Ui, label| {
+                    let button = egui::Button::new(label).min_size(button_size);
+                    greyable(ui, can_scrub, button)
+                };
+                if step(ui, "<< prev")
                     .on_hover_text("previous frame (Left arrow)")
                     .clicked()
                 {
@@ -209,8 +214,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                 if slider.changed() {
                     state.scrub_frame(frame_val as i64);
                 }
-                if ui
-                    .add_sized(button_size, egui::Button::new("next >>"))
+                if step(ui, "next >>")
                     .on_hover_text("next frame (Right arrow)")
                     .clicked()
                 {
