@@ -69,7 +69,7 @@
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
 <li>A recorded video of your set. The app works on files, not on a live camera.</li>
-<li><code>ffmpeg</code> and <code>ffprobe</code> installed. On macOS: <code>brew install ffmpeg</code>. On Ubuntu or Debian: <code>sudo apt install ffmpeg</code>.</li>
+<li><code>ffmpeg</code> and <code>ffprobe</code> installed. On macOS, with <a href="https://brew.sh">Homebrew</a>: <code>brew install ffmpeg</code>. On Ubuntu or Debian: <code>sudo apt install ffmpeg</code>.</li>
 <li>The app itself. See <a href="#install">Install the app</a>. The open dialog accepts mp4, mov, mkv, avi and webm files.</li>
 <li>Write access to the folder that holds the video. The app saves its results there.</li>
 </ul>
@@ -169,7 +169,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <li>Pinch, or hold <kbd>Ctrl</kbd> / <kbd>&#8984;</kbd> and scroll, to zoom. Press <kbd>0</kbd> to fit again.</li>
 </ul>
 <p>The files are saved by themselves, next to your video. For <code>squat.mp4</code> you get <code>squat.csv</code>, <code>squat.json</code>, <code>squat.reps.csv</code>, <code>squat.reps.json</code> and <code>squat.overlay.mp4</code> (your video with the path drawn on it). Wait until the banner stops saying it is exporting before you close the app.</p>
-<p>To get one short video per rep, press <strong>Export all rep clips</strong>. Tick <strong>Burn bar-path overlay into clips</strong> first if you want the path drawn on them.</p>
+<p>To get one short video per rep, press <strong>Export all rep clips</strong>. They are saved next to your video too. Tick <strong>Burn bar-path overlay into clips</strong> first if you want the path drawn on them.</p>
 <!-- VIDEO: results -->
 <figure class="video-slot" id="video-results">
   <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-results.jpg" aria-label="Looking at the results">
@@ -216,7 +216,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 </ul>
 <p>No gaps does not prove the path is right. The app can follow the wrong thing and be sure of it.</p>
 <h3 id="check">Check the results against the video <a class="anchor" href="#check" aria-label="Link to section: Check the results against the video">#</a></h3>
-<p>Always watch the overlay, or loop each rep. Here is a real example. It comes from the test clip <code>test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4</code>, the whole clip. It is not the clip in the results video above, where all 8 reps are real.</p>
+<p>Always watch the overlay, or loop each rep. Here is a real example. It is a set we filmed for testing, not the one in the results video above, where all 8 reps are real.</p>
 <div class="callout-box">
 <p>The app reports <strong>8 reps</strong>. The set was really <strong>7 full reps and a try at an 8th</strong>.</p>
 <ul>
@@ -271,12 +271,13 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h2 id="cli">Command line <a class="anchor" href="#cli" aria-label="Link to section: Command line">#</a></h2>
 <p>The same engine runs without a window. There are four subcommands: <code>track</code>, <code>compare</code>, <code>grade</code> and <code>advise</code>.</p>
 <h3 id="cli-setup">Setup <a class="anchor" href="#cli-setup" aria-label="Link to section: Setup">#</a></h3>
-<p>The examples run in a folder that holds copies of the repository&rsquo;s test clips. Run them from the repository root:</p>
+<p>Install the command from the repository root. Then make a folder for a copy of your video, here called <code>squat.mp4</code>:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>cargo install --path crates/tracker-app
 mkdir try
-cp test_videos/*.mp4 try/
+cp path/to/your-video.mp4 try/squat.mp4
 cd try</code></pre></div>
-<p>Every run first prints a version line and the path of its log file, and writes log messages. The output below leaves those out. A Seed is a frame number (counted from 0) and a pixel position <code>X,Y</code>, measured from the top left of the picture as displayed, after rotation.</p>
+<p>Every run first prints a version line and the path of its log file, and writes log messages. The output below leaves those out. A Seed is a frame number (counted from 0) and a pixel position <code>X,Y</code>, measured from the top left of the picture as displayed, after rotation. To find them for your own video, open it in the app and place the Seed. The Status card shows the position and the frame.</p>
+<p>The outputs below are from two real sets we filmed, <code>squat.mp4</code> and <code>squat-2.mp4</code>. Your numbers will be different: use the Seed and the Calibration points of your own video.</p>
 <h3 id="cli-track">track <a class="anchor" href="#cli-track" aria-label="Link to section: track">#</a></h3>
 <p>Follow the bar, then write the data files and the overlay video.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track &lt;video&gt; --seed-frame N --seed X,Y --out &lt;dir&gt;
@@ -301,11 +302,11 @@ cd try</code></pre></div>
 <p><code>track</code> has no window to ask you, so it always resumes by itself from the last tracked position and counts the reseeds.</p>
 <h4>Example with Calibration (m/s)</h4>
 <p>The two points are the top and bottom edge of a 450 mm plate on frame 299.</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track "WhatsApp Video 2026-07-08 at 22.56.32.mp4" \
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track squat.mp4 \
   --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 \
-  --out out/v4</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.56.32.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/v4/WhatsApp Video 2026-07-08 at 22.56.32.csv / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.json / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.overlay.mp4
+  --out out/squat</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>squat.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/squat/squat.csv / out/squat/squat.json / out/squat/squat.overlay.mp4
 rep 0: depth=0.860m peak=0.966m/s mean=0.622m/s (0 interpolated sample(s) excluded)
 rep 1: depth=0.860m peak=1.006m/s mean=0.669m/s (0 interpolated sample(s) excluded)
 rep 2: depth=0.924m peak=1.006m/s mean=0.659m/s (0 interpolated sample(s) excluded)
@@ -314,12 +315,12 @@ rep 4: depth=0.897m peak=1.006m/s mean=0.637m/s (0 interpolated sample(s) exclud
 rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
 rep 6: depth=0.883m peak=0.805m/s mean=0.569m/s (0 interpolated sample(s) excluded)
 rep 7: depth=0.228m peak=1.449m/s mean=0.986m/s (0 interpolated sample(s) excluded)
-reps -&gt; out/v4/WhatsApp Video 2026-07-08 at 22.56.32.reps.csv / out/v4/WhatsApp Video 2026-07-08 at 22.56.32.reps.json</code></pre></div>
+reps -&gt; out/squat/squat.reps.csv / out/squat/squat.reps.json</code></pre></div>
 <p>Reps are numbered from 0 here and from 1 in the app. <code>rep 7</code> is not a lift: see <a href="#check">check the results</a>.</p>
 <h4>Example without Calibration (pixels)</h4>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track "WhatsApp Video 2026-07-08 at 22.55.51.mp4" \
-  --seed-frame 300 --seed 296,66 --out out/v3</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.55.51.mp4: 2828 points (2827 tracked, 1 interpolated), 12 gap(s), 11 reseed event(s) needed -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.csv / out/v3/WhatsApp Video 2026-07-08 at 22.55.51.json / out/v3/WhatsApp Video 2026-07-08 at 22.55.51.overlay.mp4
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track squat-2.mp4 \
+  --seed-frame 300 --seed 296,66 --out out/squat-2</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>squat-2.mp4: 2828 points (2827 tracked, 1 interpolated), 12 gap(s), 11 reseed event(s) needed -&gt; out/squat-2/squat-2.csv / out/squat-2/squat-2.json / out/squat-2/squat-2.overlay.mp4
 rep 0: depth=257.000px peak=360.000px/s mean=211.233px/s (0 interpolated sample(s) excluded)
 rep 1: depth=276.000px peak=360.000px/s mean=219.452px/s (0 interpolated sample(s) excluded)
 rep 2: depth=276.000px peak=354.000px/s mean=212.308px/s (0 interpolated sample(s) excluded)
@@ -328,7 +329,7 @@ rep 4: depth=274.000px peak=336.000px/s mean=202.963px/s (0 interpolated sample(
 rep 5: depth=292.000px peak=300.000px/s mean=185.870px/s (0 interpolated sample(s) excluded)
 rep 6: depth=282.000px peak=324.000px/s mean=181.319px/s (0 interpolated sample(s) excluded)
 rep 7: depth=286.000px peak=348.000px/s mean=178.750px/s (0 interpolated sample(s) excluded)
-reps -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.csv / out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.json</code></pre></div>
+reps -&gt; out/squat-2/squat-2.reps.csv / out/squat-2/squat-2.reps.json</code></pre></div>
 <h3 id="cli-outputs">Output files <a class="anchor" href="#cli-outputs" aria-label="Link to section: Output files">#</a></h3>
 <p><code>track</code> and the app write the same five files, named after the video. The app writes them next to the video; <code>track</code> writes them into <code>--out</code>. Existing files with the same name are replaced.</p>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead><tbody>
@@ -363,9 +364,9 @@ reps -&gt; out/v3/WhatsApp Video 2026-07-08 at 22.55.51.reps.csv / out/v3/WhatsA
     [--frames N] [--full] [--out results.json]
     [--export-overlays] [--out-dir &lt;dir&gt;]</code></pre></div>
 <p><code>--frames</code> defaults to 200. <code>--full</code> runs to the end of the video.</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app compare "WhatsApp Video 2026-07-08 at 22.55.51.mp4" \
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app compare squat-2.mp4 \
   --seed-frame 300 --seed 296,66 --out out/compare.json</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.55.51.mp4: strategy benchmark, seed frame 300 @ (296.0,66.0), 200 frame segment
+<div class="code-block-wrap"><pre tabindex="0"><code>squat-2.mp4: strategy benchmark, seed frame 300 @ (296.0,66.0), 200 frame segment
 strategy             tracked%  misses  gaps  reseeds   mean score jitter(px)
 none/template          100.0%       0     0        0 0.940 (correlation)       0.43
 [GATED] none/color     100.0%       0     0        0 0.663 (fill-fraction)       2.16
@@ -388,9 +389,9 @@ wrote out/compare.json</code></pre></div>
 <h3 id="cli-grade">grade <a class="anchor" href="#cli-grade" aria-label="Link to section: grade">#</a></h3>
 <p>Scores a point CSV against positions labelled by hand. This is the only check that does not trust the tracker.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade &lt;points.csv&gt; &lt;truth.csv&gt; [--plate-px N] [--tolerance-dia F]</code></pre></div>
-<p><code>--plate-px</code> is how wide the plate looks in pixels (default 134, right for the two portrait test clips). <code>--tolerance-dia</code> is how close counts as on the bar, as a fraction of the plate (default 0.1, or 45 mm on a 450 mm plate). After <code>track</code> on the calibrated example:</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade "out/v4/WhatsApp Video 2026-07-08 at 22.56.32.csv" ../groundtruth/v4.csv</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>accuracy vs ground truth (../groundtruth/v4.csv)
+<p><code>--plate-px</code> is how wide the plate looks in pixels (default 134, right for both example videos). <code>--tolerance-dia</code> is how close counts as on the bar, as a fraction of the plate (default 0.1, or 45 mm on a 450 mm plate). After <code>track</code> on the calibrated example, with positions labelled by hand in <code>squat-labels.csv</code>:</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app grade out/squat/squat.csv squat-labels.csv</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>accuracy vs ground truth (squat-labels.csv)
   scored frames        10
   unmatched labels     0
   mean error           3.3 px  (0.025 plate-dia)
@@ -401,13 +402,13 @@ wrote out/compare.json</code></pre></div>
   suspect while absent 0  (bar absent, low-confidence position)
   coasted while absent 0
   correctly absent     0</code></pre></div>
-<p>Only the labelled frames are scored: 10 here, not all 3453. On the other portrait clip (the uncalibrated v3 run), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
-<p>To grade your own clip, make a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>.</p>
+<p>Only the labelled frames are scored: 10 here, not all 3453. On the other example (<code>squat-2.mp4</code>), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
+<p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
 <p>Samples 10 frames and lists the marker colours that appear least in the scene.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise &lt;video&gt; [--top-n N]</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise "WhatsApp Video 2026-07-08 at 22.56.32.mp4"</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>WhatsApp Video 2026-07-08 at 22.56.32.mp4: sampled 10 frame(s), 1119428 scene pixel(s) counted
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app advise squat.mp4</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>squat.mp4: sampled 10 frame(s), 1119428 scene pixel(s) counted
 1. green (100°) -- scene presence 0.0%
 2. cyan (180°) -- scene presence 0.0%
 3. magenta (290°) -- scene presence 0.0%</code></pre></div>
@@ -450,10 +451,10 @@ wrote out/compare.json</code></pre></div>
 <dt>What to do</dt><dd>Cut the clip after your last rep and track the shorter file. Frame numbers at the start stay about the same when you only cut the end. In the app, <strong>Finish</strong> also stops at the point you press it.</dd>
 </dl>
 <p>We checked this on the example clip. Cutting it at 38 seconds gives 7 reps, no gaps and no reseeds:</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>ffmpeg -i "WhatsApp Video 2026-07-08 at 22.56.32.mp4" -t 38 -an -c:v libx264 -crf 18 v4-trimmed.mp4
-tracker-app track v4-trimmed.mp4 --seed-frame 299 --seed 243,120 \
-  --cal 234,88,234,222 --cal-length-m 0.45 --out out/v4-trimmed</code></pre></div>
-<div class="code-block-wrap"><pre tabindex="0"><code>v4-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/v4-trimmed/v4-trimmed.csv / out/v4-trimmed/v4-trimmed.json / out/v4-trimmed/v4-trimmed.overlay.mp4
+<div class="code-block-wrap"><pre tabindex="0"><code>ffmpeg -i squat.mp4 -t 38 -an -c:v libx264 -crf 18 squat-trimmed.mp4
+tracker-app track squat-trimmed.mp4 --seed-frame 299 --seed 243,120 \
+  --cal 234,88,234,222 --cal-length-m 0.45 --out out/squat-trimmed</code></pre></div>
+<div class="code-block-wrap"><pre tabindex="0"><code>squat-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/squat-trimmed/squat-trimmed.csv / out/squat-trimmed/squat-trimmed.json / out/squat-trimmed/squat-trimmed.overlay.mp4
 rep 0: depth=0.860m peak=0.926m/s mean=0.614m/s (0 interpolated sample(s) excluded)
 rep 1: depth=0.866m peak=1.006m/s mean=0.666m/s (0 interpolated sample(s) excluded)
 rep 2: depth=0.924m peak=1.006m/s mean=0.644m/s (0 interpolated sample(s) excluded)
@@ -461,7 +462,7 @@ rep 3: depth=0.880m peak=1.006m/s mean=0.628m/s (0 interpolated sample(s) exclud
 rep 4: depth=0.903m peak=1.006m/s mean=0.640m/s (0 interpolated sample(s) excluded)
 rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
 rep 6: depth=0.887m peak=0.805m/s mean=0.571m/s (0 interpolated sample(s) excluded)
-reps -&gt; out/v4-trimmed/v4-trimmed.reps.csv / out/v4-trimmed/v4-trimmed.reps.json</code></pre></div>
+reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-trimmed.reps.json</code></pre></div>
 <h3 id="t-missing">A failed or grinding rep is missing <a class="anchor" href="#t-missing" aria-label="Link to section: A failed or grinding rep is missing">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>You tried one more, and it is not in the table.</dd>
