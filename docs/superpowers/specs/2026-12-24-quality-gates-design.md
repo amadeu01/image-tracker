@@ -86,6 +86,12 @@ next agent must be able to check it.
 
 ## What still gets through
 
+- **`cfg!(test)`**, the macro: code can behave one way under test and another in
+  the program, and the list does not see it (it reads attributes).
+- **`process::exit` in a test** ends the test program with whatever code it is
+  given. With 0, the tests after it never run and the run counts as passed.
+- **An early `return` in a test** skips its assertions. They are still there to be
+  counted, so it shows only as a changed test.
 - **Mutants are matched without line numbers.** Fixing one old miss while adding
   another of the same kind in the same function still passes.
 - **A weaker test that keeps its number of assertions** is not counted by the
