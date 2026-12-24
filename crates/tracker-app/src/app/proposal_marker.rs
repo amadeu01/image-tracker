@@ -31,17 +31,15 @@ pub(super) fn draw_proposal_marker(
     );
     painter.circle_stroke(center, radius, egui::Stroke::new(2.5f32, color));
     draw_crosshair(painter, image_rect, image_native_size, center_px, color);
-    let galley = painter.layout_no_wrap(
+    let room = image_rect.intersect(painter.clip_rect());
+    // In a small window the label is wider than a portrait picture.
+    let galley = painter.layout(
         label.to_string(),
         egui::FontId::proportional(12.0),
         egui::Color32::WHITE,
+        room.width() - 2.0 * LABEL_PAD,
     );
-    let anchor = label_anchor(
-        center,
-        radius,
-        galley.size(),
-        image_rect.intersect(painter.clip_rect()),
-    );
+    let anchor = label_anchor(center, radius, galley.size(), room);
     let text_rect = egui::Align2::LEFT_CENTER.anchor_size(anchor, galley.size());
     painter.rect_filled(
         text_rect.expand(LABEL_PAD),
