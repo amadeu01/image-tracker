@@ -199,8 +199,8 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                                 app.early_click = Some(state.current_frame());
                             } else if placing_seed {
                                 state.set_mode(Mode::PlacingSeed);
-                                state.place_seed(image_px);
-                                if let Some(seed) = state.seed() {
+                                let placed = state.place_seed(image_px);
+                                if let Some(seed) = state.seed().filter(|_| placed) {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
                                         let kind = tracker_core::suggest_tracker(
                                             frame,

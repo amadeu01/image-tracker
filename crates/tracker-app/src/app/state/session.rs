@@ -279,8 +279,7 @@ impl AppState {
         // replaces the seed: it never changes which lift this is, so the
         // confirmed lift (and any proposal) must survive.
         if matches!(self.job, Job::Tracking { .. }) {
-            self.set_seed_at_current_frame(position);
-            return true;
+            return self.reseed(position);
         }
         // A manual seed always wins: stop any automatic search and forget any
         // proposal. A click is a correction of the proposal (so its lift
@@ -308,6 +307,20 @@ impl AppState {
                 ),
             );
         }
+        true
+    }
+
+    /// The click that a lost run waits for. The run goes on after the picture
+    /// it stopped at, so a click on another picture only shows that one.
+    fn reseed(&mut self, position: tracker_core::Point) -> bool {
+        self.mode = Mode::ViewOnly;
+        let lost_at = self.tracking_run.last_frame_index;
+        if let Some(lost_at) = lost_at.filter(|&f| f != self.current_frame) {
+            self.set_frame(lost_at as i64);
+            return false;
+        }
+        self.set_seed_at_current_frame(position);
+        self.resume_tracking();
         true
     }
 

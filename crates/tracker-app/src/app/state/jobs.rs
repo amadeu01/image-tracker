@@ -515,10 +515,9 @@ impl AppState {
     }
 
     /// Sends a reseed command to a paused tracking worker, using the
-    /// current Seed (which must already be placed on the frame the run
-    /// paused at — the UI only enables the Resume action once that's
-    /// true). No-op if there's no active worker awaiting reseed or no Seed.
-    pub fn resume_tracking(&mut self) {
+    /// current Seed, which `place_seed` has put on the frame the run paused
+    /// at. No-op if there's no active worker awaiting reseed or no Seed.
+    pub(super) fn resume_tracking(&mut self) {
         if !self.is_awaiting_reseed() {
             return;
         }
@@ -784,7 +783,6 @@ mod tests {
         state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
         reseed_at(&mut state, 6);
         state.note_seed_suggestion(tracker_core::TrackerKind::Template);
-        state.resume_tracking();
         assert_eq!(state.seed.unwrap().frame_index, 6, "marker on the click");
         state
     }
@@ -812,6 +810,27 @@ mod tests {
             state.suggested_tracker(),
             Some(tracker_core::TrackerKind::Color)
         );
+    }
+
+    #[test]
+    fn a_click_on_the_lost_bar_goes_on_at_once_on_its_own_picture_only() {
+        let mut state = state_with_active_run();
+        state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+        state.tracking_run.last_frame_index = Some(6);
+        let start = state.seed;
+
+        // The worker goes on after the picture it stopped at, so the bar's
+        // place on another one is of no use to it.
+        reseed_at(&mut state, 4);
+        assert!(state.is_awaiting_reseed());
+        assert_eq!(state.current_frame, 6, "shown, to click there");
+        assert_eq!(state.seed, start);
+
+        reseed_at(&mut state, 6);
+        assert!(!state.is_awaiting_reseed());
+        assert!(state.is_actively_tracking());
+        assert_eq!(state.mode, Mode::ViewOnly);
+        assert_eq!(state.seed.unwrap().frame_index, 6);
     }
 
     #[test]

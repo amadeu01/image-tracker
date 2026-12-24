@@ -385,6 +385,17 @@ fn the_buttons_about_a_run() {
 }
 
 #[test]
+fn a_click_on_the_lost_bar_goes_on_without_another_button() {
+    let mut app = with_bar(3);
+    let _run = lose_the_bar(&mut app, 230);
+    let mut window = Window::on(app, USUAL);
+    let bar = window.settle().picture.center();
+    let shown = window.click(bar);
+    assert!(state(&mut window.app).is_actively_tracking());
+    assert!(shown.shows("0 reps so far"));
+}
+
+#[test]
 fn the_buttons_about_results() {
     let mut app = squats();
     let path = with_gaps(&two_rep_bar_path(), &[5, 9]);

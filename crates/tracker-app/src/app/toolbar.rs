@@ -198,23 +198,11 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 ui.separator();
 
                 if paused {
-                    let ready = state
-                        .seed()
-                        .map(|s| Some(s.frame_index) == state.tracking_run().last_frame_index)
-                        .unwrap_or(false);
                     ui.colored_label(
                         palette::status_color(dark_mode, StatusKind::Warn),
                         "Reseed:",
                     )
-                    .on_hover_text("tracking paused: click a new seed on the frame, then Resume");
-                    if greyable(ui, ready, egui::Button::new("Resume"))
-                        .on_hover_text(
-                            "resume tracking from the new seed you just placed on the paused frame",
-                        )
-                        .clicked()
-                    {
-                        state.resume_tracking();
-                    }
+                    .on_hover_text("tracking paused: click the bar and tracking goes on from there");
                     let can_continue = state.can_continue_from_last_position();
                     if greyable(ui, can_continue, egui::Button::new("Continue"))
                         .on_hover_text(

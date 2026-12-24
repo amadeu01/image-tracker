@@ -48,6 +48,7 @@ impl TrackerApp {
             GuidanceAction::SetScale => state.can_edit_calibration(),
             GuidanceAction::Track => state.can_start_tracking(),
             GuidanceAction::StartAgain | GuidanceAction::StartEarlier => state.can_place_seed(),
+            GuidanceAction::SearchOn => state.can_continue_from_last_position(),
             GuidanceAction::SaveAgain => state.is_idle(),
             // There is no choosing yet.
             GuidanceAction::ChooseFolder => false,
