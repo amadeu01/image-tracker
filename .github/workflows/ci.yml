@@ -8,10 +8,43 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # What a pull request does to get around the rules, at the top of its summary
+  # (docs/superpowers/specs/2026-12-24-quality-gates-design.md, decision 7). The
+  # list is made by the script as it is on main, so that a pull request cannot
+  # edit what it is judged by. A pull request with anything on the list waits
+  # for the owner; the job itself passes.
+  exceptions:
+    name: ways around the rules
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: List exceptions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          script="$RUNNER_TEMP/list-exceptions.py"
+          if git cat-file -e origin/main:scripts/list-exceptions.py 2>/dev/null; then
+            git show origin/main:scripts/list-exceptions.py > "$script"
+          else
+            echo "> main has no copy of the script yet: this list is made by the pull request's own copy. Read the script too." >> "$GITHUB_STEP_SUMMARY"
+            cp scripts/list-exceptions.py "$script"
+          fi
+          python3 -I "$script" "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
     name: fmt / clippy / test / build
     runs-on: ubuntu-latest
@@ -41,6 +74,9 @@ jobs:
       - name: Check file sizes
         run: ./scripts/check-file-sizes.sh
 
+      - name: tracker-core has no dependencies
+        run: ./scripts/check-core-deps.sh
+
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -50,17 +86,22 @@ jobs:
       - name: cargo build --release
         run: cargo build --workspace --release
 
-      # The smoke job below runs only on pushes to main, so its accuracy gate
-      # is tested here, on every push and pull request.
+      # The smoke job below does not run on pushes to other branches, so its
+      # accuracy gate is tested here, on every push and pull request.
       - name: Test the smoke accuracy gate
         run: ./scripts/test-smoke-gate.sh
 
+      - name: Test the list of ways around the rules
+        run: ./scripts/test-list-exceptions.sh
+
   smoke:
-    name: smoke — accuracy vs ground truth (main only)
+    name: smoke — accuracy vs ground truth
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # On pull requests and on main: it is the only check that sees worse
+    # tracking on real video.
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
     steps:
       - name: Checkout
         uses: actions/checkout@v4

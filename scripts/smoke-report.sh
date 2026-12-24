@@ -26,7 +26,8 @@ cd "$REPO_ROOT"
 
 DATE="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%d-%H%M%S)"
-REPORT_DIR="$REPO_ROOT/docs/smoke"
+# SMOKE_REPORT_DIR keeps the report out of the tree (scripts/check.sh).
+REPORT_DIR="${SMOKE_REPORT_DIR:-$REPO_ROOT/docs/smoke}"
 REPORT_FILE="$REPORT_DIR/${STAMP}.md"
 mkdir -p "$REPORT_DIR"
 
