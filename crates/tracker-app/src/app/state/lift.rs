@@ -428,8 +428,9 @@ mod tests {
 
     #[test]
     fn the_plate_size_judges_the_live_count_the_results_and_a_recount_alike() {
-        // A plate no pull can reach leaves no deadlift rep anywhere.
-        for (plate, reps) in [(80.0, 1), (10_000.0, 0)] {
+        // A pull of 130 beside one of 221 is under 0.8 of a 170 px plate and
+        // over 0.8 of a 150 px one.
+        for (plate, reps) in [(170.0, 1), (150.0, 2)] {
             let video = TempVideo::new("lift-plate");
             let mut state = AppState::new(video.path.clone(), meta(Some(500)));
             let mut found = proposal(LiftType::Deadlift, None);
@@ -443,7 +444,7 @@ mod tests {
             };
             state.tracking_run = TrackingRunState::started();
             state.note_run_start(state.seed.expect("seeded"));
-            let bar_path = super::super::test_support::deadlift_bar_path();
+            let bar_path = pulls(&[221.0, 130.0]);
             for p in bar_path.points() {
                 state
                     .tracking_run
@@ -473,6 +474,29 @@ mod tests {
             state.choose_lift(LiftType::Deadlift);
             assert_eq!(state.results().unwrap().reps.len(), reps, "recount");
         }
+    }
+
+    /// A rest on the floor, then a pull and its lowering for each height.
+    fn pulls(heights: &[f64]) -> tracker_core::BarPath {
+        let floor = 600.0;
+        let mut ys = vec![floor; 45];
+        for &height in heights {
+            let up: Vec<f64> = (1..=30)
+                .map(|i| floor - height * f64::from(i) / 30.0)
+                .collect();
+            ys.extend(&up);
+            ys.extend([floor - height; 10]);
+            ys.extend(up.iter().rev());
+            ys.extend([floor; 45]);
+        }
+        let samples: Vec<_> = (0u64..)
+            .zip(ys)
+            .map(|(i, y)| {
+                super::super::test_support::sample(i, 100.0, y, tracker_core::Source::Tracked)
+            })
+            .collect();
+        let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+        tracker_core::BarPath::new(&samples, &[], timebase, 0)
     }
 
     #[test]
