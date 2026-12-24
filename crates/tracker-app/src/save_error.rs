@@ -13,6 +13,17 @@ pub enum SaveProblem {
     Other,
 }
 
+impl SaveProblem {
+    /// Why files were not saved: of several reasons, one that the person can
+    /// do something about.
+    pub fn behind(errors: &[SaveError]) -> Option<Self> {
+        let problems = || errors.iter().map(|e| e.problem);
+        problems()
+            .find(|p| *p != Self::Other)
+            .or_else(|| problems().next())
+    }
+}
+
 impl From<&io::Error> for SaveProblem {
     fn from(error: &io::Error) -> Self {
         match error.kind() {

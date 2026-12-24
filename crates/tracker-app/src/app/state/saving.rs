@@ -18,15 +18,13 @@ impl AppState {
         self.write_every_file(results);
     }
 
-    /// Writes the files of the results on screen again: the rep clips if it
-    /// was those that failed, else all that a finished run writes.
+    /// Writes all files that a finished run writes once more, from the results
+    /// on screen.
     pub fn save_again(&mut self) {
         if !self.is_idle() {
             return;
         }
-        if self.rep_clips_failed && !self.export_errors.is_empty() {
-            self.start_rep_clip_export();
-        } else if let Some(results) = self.results.clone() {
+        if let Some(results) = self.results.clone() {
             self.write_every_file(&results);
         }
     }
@@ -36,7 +34,7 @@ impl AppState {
     pub fn set_export_folder(&mut self, folder: PathBuf) {
         tracing::info!(folder = %folder.display(), "export folder chosen");
         self.export_folder = Some(folder);
-        if !self.rep_clips_failed {
+        if self.clip_errors.is_empty() {
             // All of them are written again; what was left elsewhere stays
             // there and is no longer listed.
             self.exported_files.clear();
@@ -115,8 +113,8 @@ impl AppState {
                     }
                 }
                 ExportMessage::Error(e) => {
-                    self.export_errors.push(e.clone());
                     self.push_event(EventLevel::Error, format!("export failed: {e}"));
+                    self.errors_of_this_export().push(e);
                 }
                 ExportMessage::Done => done = true,
             }
@@ -124,24 +122,31 @@ impl AppState {
         if worker_gone && !done {
             let e = SaveError::other("the export stopped unexpectedly");
             self.push_event(EventLevel::Error, format!("export failed: {e}"));
-            self.export_errors.push(e);
+            self.errors_of_this_export().push(e);
             (any, done) = (true, true);
         }
         if done {
-            self.rep_clips_failed = self.exporting_kind() == Some(ExportKind::RepClips)
-                && !self.export_errors.is_empty();
             self.finish_data_rewrite();
+            let errors = self.errors_of_this_export().len();
             self.job = Job::Idle;
-            if self.export_errors.is_empty() {
+            if errors == 0 {
                 self.push_event(EventLevel::Info, "exports written".to_string());
             } else {
                 self.push_event(
                     EventLevel::Warn,
-                    format!("export finished with {} error(s)", self.export_errors.len()),
+                    format!("export finished with {errors} error(s)"),
                 );
             }
         }
         any
+    }
+
+    /// Where the errors of the running export are kept.
+    fn errors_of_this_export(&mut self) -> &mut Vec<SaveError> {
+        match self.exporting_kind() {
+            Some(ExportKind::RepClips) => &mut self.clip_errors,
+            _ => &mut self.export_errors,
+        }
     }
 }
 
@@ -149,8 +154,9 @@ impl AppState {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::super::test_support::{card, state_in_review};
+    use super::super::test_support::{card, in_window, press, state_in_review};
     use super::*;
+    use crate::app::guidance::guidance;
     use crate::test_clips::{ffmpeg, TempDir};
     use tracker_core::LiftType;
 
@@ -208,13 +214,13 @@ mod tests {
         let blocked = dir.path().join("lift.csv");
         std::fs::create_dir(&blocked).expect("a folder where the CSV goes");
         export(&mut state);
-        assert!(state.save_problem().is_some());
+        assert!(!state.export_errors.is_empty());
         std::fs::remove_dir(&blocked).expect("remove");
         std::fs::remove_file(dir.path().join("lift.json")).expect("written");
 
         state.save_again();
         finish(&mut state);
-        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert!(state.export_errors.is_empty(), "{:?}", state.export_errors);
         assert_eq!(missing(dir.path()), [""; 0]);
         let mut listed = names(&state.exported_files);
         listed.sort();
@@ -223,22 +229,131 @@ mod tests {
         assert_eq!(listed, every, "each once");
     }
 
+    const NOT_SAVED: &str = "The files were not saved";
+    const CLIPS_NOT_SAVED: &str = "The rep clips were not saved";
+
+    /// A run whose file `name` cannot be written: a folder has its name.
+    fn blocked_by(dir: &Path, name: &str) -> (AppState, PathBuf) {
+        let state = finished_run(dir);
+        let blocked = dir.join(name);
+        std::fs::create_dir(&blocked).expect("a folder where the file goes");
+        (state, blocked)
+    }
+
+    fn cut_rep_clips(state: &mut AppState) {
+        state.start_rep_clip_export();
+        assert_eq!(state.exporting_kind(), Some(ExportKind::RepClips));
+        finish(state);
+    }
+
     #[test]
     fn try_again_cuts_the_rep_clips_if_it_was_those_that_failed() {
         let dir = TempDir::new("clips-again");
-        let mut state = finished_run(dir.path());
-        let clip = dir.path().join("lift.rep01.mp4");
-        std::fs::create_dir(&clip).expect("a folder where the clip goes");
-        state.start_rep_clip_export();
-        finish(&mut state);
-        assert!(state.save_problem().is_some());
+        let (mut state, clip) = blocked_by(dir.path(), "lift.rep01.mp4");
+        cut_rep_clips(&mut state);
+        assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED);
         std::fs::remove_dir(&clip).expect("remove");
 
-        state.save_again();
+        press(&mut state, "Try again");
         finish(&mut state);
-        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert_ne!(card(&mut state).title, CLIPS_NOT_SAVED);
         assert!(clip.is_file());
         assert_eq!(missing(dir.path()), EVERY_FILE, "nothing else is written");
+    }
+
+    #[test]
+    fn rep_clips_that_are_saved_do_not_hide_a_file_that_is_not() {
+        for name in ["lift.csv", "lift.json", "lift.overlay.mp4"] {
+            let dir = TempDir::new("clips-after-a-failure");
+            let (mut state, blocked) = blocked_by(dir.path(), name);
+            export(&mut state);
+            assert_eq!(card(&mut state).title, NOT_SAVED);
+
+            cut_rep_clips(&mut state);
+            assert!(dir.path().join("lift.rep01.mp4").is_file());
+            let told = card(&mut state);
+            assert_eq!(told.title, NOT_SAVED, "{name}");
+            let raw = told.technical.expect("the raw error");
+            assert!(raw.contains(name), "{raw}");
+
+            std::fs::remove_dir(&blocked).expect("remove");
+            press(&mut state, "Try again");
+            finish(&mut state);
+            assert_eq!(missing(dir.path()), [""; 0]);
+            assert!(card(&mut state).title.starts_with("1 rep in"));
+        }
+    }
+
+    #[test]
+    fn files_that_are_saved_do_not_hide_rep_clips_that_are_not() {
+        let dir = TempDir::new("both-failed");
+        let (mut state, csv) = blocked_by(dir.path(), "lift.csv");
+        let clip = dir.path().join("lift.rep01.mp4");
+        std::fs::create_dir(&clip).expect("a folder where the clip goes");
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        assert_eq!(
+            card(&mut state).problems()[..2],
+            [NOT_SAVED, CLIPS_NOT_SAVED]
+        );
+
+        std::fs::remove_dir(&csv).expect("remove");
+        press(&mut state, "Try again");
+        assert_eq!(state.exporting_kind(), Some(ExportKind::Auto));
+        finish(&mut state);
+        assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED);
+    }
+
+    #[test]
+    fn rep_clips_that_cannot_be_cut_any_more_are_not_offered() {
+        let dir = TempDir::new("no-clips-any-more");
+        let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
+        cut_rep_clips(&mut state);
+        state.results.as_mut().expect("results").reps.clear();
+        in_window(&mut state, |app| {
+            let card = guidance(app);
+            assert_eq!(card.title, CLIPS_NOT_SAVED);
+            let again = card.buttons.iter().find(|b| b.0 == "Try again");
+            let why = app.why_it_waits(again.expect("a button").1);
+            assert_eq!(why, Some("there are no reps to cut now"));
+        });
+    }
+
+    #[test]
+    fn making_the_overlay_again_does_not_cut_rep_clips() {
+        let dir = TempDir::new("overlay-again");
+        let (mut state, clip) = blocked_by(dir.path(), "lift.rep01.mp4");
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        state.choose_lift(LiftType::Bench);
+        press(&mut state, "Update the files");
+        finish(&mut state);
+        std::fs::remove_dir(&clip).expect("remove");
+        let overlay = dir.path().join("lift.overlay.mp4");
+        std::fs::write(&overlay, "old").expect("write");
+
+        press(&mut state, "Make it again");
+        assert_eq!(state.exporting_kind(), Some(ExportKind::Auto));
+        finish(&mut state);
+        assert_ne!(std::fs::read(&overlay).expect("read"), b"old");
+        assert!(!clip.exists());
+        assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED, "still true");
+    }
+
+    #[test]
+    fn only_writing_every_file_ends_a_failure_of_the_overlay() {
+        let dir = TempDir::new("overlay-failed");
+        let (mut state, overlay) = blocked_by(dir.path(), "lift.overlay.mp4");
+        export(&mut state);
+        state.choose_lift(LiftType::Bench);
+        state.start_data_rewrite();
+        assert!(!state.is_exporting(), "Try again writes them all");
+        assert_eq!(card(&mut state).title, NOT_SAVED);
+        std::fs::remove_dir(&overlay).expect("remove");
+        press(&mut state, "Try again");
+        finish(&mut state);
+        assert!(overlay.is_file());
+        assert!(!state.exports_are_stale());
     }
 
     #[test]
@@ -253,7 +368,7 @@ mod tests {
 
         state.set_export_folder(other.path().to_path_buf());
         finish(&mut state);
-        assert!(state.save_problem().is_none(), "{:?}", state.export_errors);
+        assert!(state.export_errors.is_empty(), "{:?}", state.export_errors);
         assert_eq!(missing(other.path()), [""; 0]);
         let folder = other.path().file_name().unwrap().to_string_lossy();
         let told = card(&mut state).text;
@@ -286,9 +401,9 @@ mod tests {
         export(&mut state);
 
         state.set_export_folder(dir.path().join("gone"));
-        assert!(state.save_problem().is_none(), "of the folder before");
+        assert!(state.export_errors.is_empty(), "of the folder before");
         finish(&mut state);
-        assert!(state.save_problem().is_some());
+        assert!(!state.export_errors.is_empty());
         let told = state.export_errors[0].message.clone();
         assert!(told.contains("gone"), "{told}");
     }

@@ -57,11 +57,11 @@ impl TrackerApp {
             GuidanceAction::ShowFiles => !state.exported_files().is_empty(),
             _ => true,
         };
-        if ready {
-            None
-        } else {
-            Some(state.busy_hint().unwrap_or("not available now"))
-        }
+        let why = match action {
+            GuidanceAction::ExportRepClips => "there are no reps to cut now",
+            _ => "not available now",
+        };
+        (!ready).then(|| state.busy_hint().unwrap_or(why))
     }
 }
 

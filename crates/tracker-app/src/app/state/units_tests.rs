@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::test_support::{one_rep_bar_path, rendered_text, state_in_review};
-use super::{AppState, SessionResults};
+use super::test_support::{card, one_rep_bar_path, press, rendered_text, state_in_review};
+use super::{AppState, ExportKind, SessionResults};
 use crate::test_clips::TempDir;
 
 fn calibrate(state: &mut AppState, meters: f64) {
@@ -130,7 +130,10 @@ fn a_rewrite_that_fails_says_so_and_the_files_stay_out_of_date() {
     );
     assert!(state.export_errors()[0].message.contains("lift.json"));
     assert!(state.exports_are_stale());
-    assert!(state.can_rewrite_data_files(), "it can be tried again");
+    assert!(!state.can_rewrite_data_files(), "Try again writes them all");
+    press(&mut state, "Try again");
+    assert_eq!(state.exporting_kind(), Some(ExportKind::Auto));
+    finish(&mut state);
 }
 
 #[test]
@@ -157,7 +160,6 @@ fn the_rewrite_button_is_offered_only_while_the_files_are_out_of_date() {
 }
 
 const OVERLAY_NOTE: &str = "The overlay video is out of date";
-const MIXED_NOTE: &str = "The last update did not finish, so they may not match each other.";
 
 #[test]
 fn after_a_rewrite_the_overlay_is_said_to_use_the_earlier_calibration() {
@@ -226,16 +228,11 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     assert!(state.exports_are_stale(), "the CSV holds 2 m values");
     assert!(shows(&mut state, "The files were not saved"));
     assert!(shows(&mut state, "Choose another folder…"));
-    // As exporting the rep clips does.
-    state.export_errors.clear();
-    assert!(shows(&mut state, MIXED_NOTE));
-    assert!(shows(&mut state, "Update the files"));
 
     std::fs::remove_dir(&files[1]).expect("remove");
-    state.start_data_rewrite();
+    press(&mut state, "Try again");
     finish(&mut state);
     assert!(!state.exports_are_stale());
-    assert!(!shows(&mut state, MIXED_NOTE));
 }
 
 #[test]
@@ -244,7 +241,8 @@ fn a_rewrite_that_is_still_running_is_not_said_to_have_failed() {
     let (mut state, _) = state_with_stale_files(dir.path());
     state.start_data_rewrite();
     assert!(state.is_exporting());
-    assert!(!shows(&mut state, MIXED_NOTE));
+    assert_eq!(card(&mut state).title, "Saving your files");
     finish(&mut state);
-    assert!(!shows(&mut state, MIXED_NOTE));
+    let problems = card(&mut state).problems();
+    assert!(!problems.contains(&"The files were not saved".to_string()));
 }

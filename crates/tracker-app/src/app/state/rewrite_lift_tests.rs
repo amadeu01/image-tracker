@@ -136,7 +136,7 @@ fn rep_clips_of_an_earlier_lift_are_said_to_be_out_of_date() {
     finish(&mut state);
     state.start_rep_clip_export();
     finish(&mut state);
-    state.export_errors.clear();
+    state.clip_errors.clear();
     assert!(!shows(&mut state, CLIPS_NOTE));
 
     state.choose_lift(LiftType::Squat);
@@ -155,7 +155,7 @@ fn rep_clips_left_by_an_earlier_run_are_still_warned_about() {
     finish(&mut state);
     state.start_rep_clip_export();
     finish(&mut state);
-    state.export_errors.clear();
+    state.clip_errors.clear();
     assert!(!state.rep_clips_are_of_an_earlier_run());
 
     // As a finished Re-track does.
@@ -166,7 +166,6 @@ fn rep_clips_left_by_an_earlier_run_are_still_warned_about() {
     state.export_errors.clear();
     assert!(shows(&mut state, CLIPS_NOTE));
 
-    state.export_errors.clear();
     state.start_rep_clip_export();
     finish(&mut state);
     assert!(!state.rep_clips_are_of_an_earlier_run());

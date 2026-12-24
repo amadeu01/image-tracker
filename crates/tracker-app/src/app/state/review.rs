@@ -400,7 +400,7 @@ impl AppState {
             bar_path: results.bar_path.clone(),
             reps: results.reps.clone(),
         });
-        self.export_errors.clear();
+        self.clip_errors.clear();
         self.clips_basis = Some(self.file_basis(lift));
         self.clips_of_earlier_run = false;
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");

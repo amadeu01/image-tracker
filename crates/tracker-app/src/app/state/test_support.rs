@@ -356,6 +356,21 @@ pub(in crate::app) fn card(state: &mut AppState) -> Guidance {
     in_window(state, |app| guidance(app))
 }
 
+/// Presses `label` on the card of a window on `state`, which must be possible.
+#[track_caller]
+pub(in crate::app) fn press(state: &mut AppState, label: &str) {
+    in_window(state, |app| {
+        let card = guidance(app);
+        let also = card.also.iter().filter_map(|check| check.button.as_ref());
+        let mut buttons = card.buttons.iter().chain(also);
+        let Some((_, action)) = buttons.find(|(text, _)| text == label) else {
+            panic!("no {label} on {card:?}")
+        };
+        assert_eq!(app.why_it_waits(*action), None, "{label}");
+        app.carry_out(*action, &egui::Context::default());
+    });
+}
+
 /// Every string the side panel paints for `state`, the card at its top among
 /// them, on a window tall enough that nothing is scrolled out of sight.
 pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {

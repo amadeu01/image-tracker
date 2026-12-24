@@ -258,13 +258,13 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
-    /// Export errors encountered during the current run's export job, told by
-    /// the card rather than only in the collapsed Events feed.
+    /// Why data files or the overlay video of the run on screen were not
+    /// saved. Only an export that writes all of them again ends this.
     export_errors: Vec<SaveError>,
+    /// The same for the rep clips, which are cut on their own.
+    clip_errors: Vec<SaveError>,
     /// Where the files go, once chosen: they could not be saved by the video.
     export_folder: Option<PathBuf>,
-    /// The errors are of a rep-clip export.
-    rep_clips_failed: bool,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and
@@ -352,8 +352,8 @@ impl AppState {
             benchmark_tested: None,
             exported_files: Vec::new(),
             export_errors: Vec::new(),
+            clip_errors: Vec::new(),
             export_folder: None,
-            rep_clips_failed: false,
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
@@ -382,6 +382,7 @@ impl AppState {
         self.bar_path = None;
         self.results = None;
         self.export_errors.clear();
+        self.clip_errors.clear();
         self.live_reps = None;
         self.live_summary = None;
         self.selected_rep = None;

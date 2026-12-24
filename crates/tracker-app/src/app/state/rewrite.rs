@@ -63,7 +63,7 @@ impl AppState {
     pub fn exports_are_stale(&self) -> bool {
         let exported =
             self.exporting_kind() == Some(ExportKind::Auto) || !self.exported_files.is_empty();
-        let stale = self.data_change().is_some() || self.data_files_may_be_mixed();
+        let stale = self.data_change().is_some() || self.data_files_unsettled;
         self.results.is_some() && exported && stale
     }
 
@@ -72,9 +72,10 @@ impl AppState {
         self.changed_since(self.data_basis)
     }
 
-    /// The files on disk are out of date and no other job is running.
+    /// The files on disk are out of date and no other job is running. Files
+    /// that were not saved are written again with all the others instead.
     pub fn can_rewrite_data_files(&self) -> bool {
-        self.is_idle() && self.exports_are_stale()
+        self.is_idle() && self.exports_are_stale() && self.export_errors.is_empty()
     }
 
     /// Writes the CSV, JSON, reps and `.run.json` files again from the results
@@ -89,19 +90,12 @@ impl AppState {
         };
         let job = self.export_job_for(results);
         self.rewriting_basis = self.file_basis(results.lift);
-        self.export_errors.clear();
         self.data_files_unsettled = true;
         self.push_event(EventLevel::Info, "rewriting CSV/JSON".to_string());
         self.job = Job::Exporting {
             handle: export_job::spawn_data_rewrite(job),
             kind: ExportKind::DataRewrite,
         };
-    }
-
-    /// Whether the data files may be of two kinds, because the last rewrite of
-    /// them ended without writing every file.
-    pub fn data_files_may_be_mixed(&self) -> bool {
-        self.data_files_unsettled && self.exporting_kind() != Some(ExportKind::DataRewrite)
     }
 
     /// What changed since the overlay video listed was made. Said only once

@@ -8,7 +8,7 @@ use super::{lift_words, reps, setup, Guidance, GuidanceAction, Kind};
 use crate::app::palette::format_threshold;
 use crate::app::state::{AppState, Changed, SessionResults};
 use crate::lift_choice::lift_label;
-use crate::save_error::SaveProblem;
+use crate::save_error::{SaveError, SaveProblem};
 
 /// Everything there is to say about the results, the most important first.
 pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
@@ -16,7 +16,16 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
         return Vec::new();
     };
     let checks = [
-        not_saved(state),
+        not_saved(
+            "The files were not saved",
+            state.export_errors(),
+            GuidanceAction::SaveAgain,
+        ),
+        not_saved(
+            "The rep clips were not saved",
+            state.clip_errors(),
+            GuidanceAction::ExportRepClips,
+        ),
         saving(state),
         (state.shown_lift() == LiftType::Unknown).then(setup::which_lift),
         no_reps(state, results),
@@ -32,22 +41,22 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
     checks.into_iter().flatten().collect()
 }
 
-fn not_saved(state: &AppState) -> Option<Guidance> {
-    let reason = match state.save_problem()? {
+fn not_saved(title: &str, errors: &[SaveError], again: GuidanceAction) -> Option<Guidance> {
+    let reason = match SaveProblem::behind(errors)? {
         SaveProblem::NoPermission => "You don't have permission to write in this folder.",
         SaveProblem::DiskFull => "The disk is full.",
         SaveProblem::Other => "Something went wrong while writing.",
     };
-    let errors: Vec<_> = state.export_errors().iter().map(|e| &*e.message).collect();
+    let raw: Vec<_> = errors.iter().map(|e| &*e.message).collect();
     Some(
         Guidance::new(
             Kind::Stopped,
-            "The files were not saved",
+            title,
             format!("{reason} Your results are still here."),
         )
         .button("Choose another folder…", GuidanceAction::ChooseFolder)
-        .button("Try again", GuidanceAction::SaveAgain)
-        .technical(errors.join("\n")),
+        .button("Try again", again)
+        .technical(raw.join("\n")),
     )
 }
 
@@ -143,16 +152,11 @@ fn what_changed(changed: Changed) -> &'static str {
 
 fn out_of_date(state: &AppState) -> Option<Guidance> {
     // Files that were not saved are written again as a whole.
-    if !state.exports_are_stale() || state.save_problem().is_some() {
+    if !state.exports_are_stale() || !state.export_errors().is_empty() {
         return None;
     }
-    let text = match state.data_change() {
-        Some(changed) if !state.data_files_may_be_mixed() => {
-            let what = what_changed(changed);
-            format!("You changed {what} after they were saved.")
-        }
-        _ => "The last update did not finish, so they may not match each other.".to_string(),
-    };
+    let what = what_changed(state.data_change()?);
+    let text = format!("You changed {what} after they were saved.");
     Some(
         Guidance::new(Kind::CheckThis, "Your saved files are out of date", text)
             .button("Update the files", GuidanceAction::UpdateFiles),
@@ -172,6 +176,10 @@ fn old_overlay(state: &AppState) -> Option<Guidance> {
 }
 
 fn old_clips(state: &AppState) -> Option<Guidance> {
+    // Clips that were not saved are cut again as a whole.
+    if !state.clip_errors().is_empty() {
+        return None;
+    }
     let text = if state.rep_clips_are_of_an_earlier_run() {
         "They are from the earlier run.".to_string()
     } else {
