@@ -29,8 +29,11 @@ edge while the lifter stands.
    app and with `--lift` on the command line. It wins over the automatic answer and
    can be changed after tracking; reps are then counted again without tracking.
 2. Squat and deadlift are named automatically. When unsure the app says so and asks.
-3. Bench press is never named automatically. Its bar path looks like a shallow
-   squat and there is no bench clip to test with. Chosen by hand it counts reps as
+3. Bench press is never named automatically. Its bar path looks like a squat: a
+   36 cm stroke with 45 cm plates already passes as one. So a down-and-up path under
+   1.2 plates is reported as "Squat or bench press: please choose" and is counted
+   down, then up, until the owner chooses. There is no bench clip to test with.
+   Chosen by hand it counts reps as
    a squat does (down, then up). The guide says that this is untested on real video.
 4. A deadlift rep ends when the bar is back on the floor. Moving the phone
    afterwards adds no rep and does not make the last one longer.
@@ -45,14 +48,28 @@ edge while the lifter stands.
 
 ## Rules
 
-- **End of a deadlift rep**: the floor height is where the pull started. The rep
-  ends when the bar first comes back to within 10% of the pull's height above it.
-  Going below the floor is never part of a rep.
-- **False pull**: a pull shorter than half of the median pull is not a rep. With a
-  single pull there is nothing to compare, so it counts.
-- **Plate cut off by the edge**: a track that goes down at least 0.75 plate and
-  comes back, but starts or ends with the plate partly outside the picture, is a
-  squat; the distance is measured on frames where the whole plate is visible.
+- **Start of a pull**: the last rest on the floor before the bar leaves it. A small
+  rise followed by a long rest (over 2 seconds) belongs to no pull.
+- **One pull, one rep**: a new pull can start only after the bar came down at least
+  half of the way it went up. A hitch in the middle of a pull is still one rep.
+- **End of a deadlift rep**: the bar first comes back to within 10% of the pull's
+  height above where it started. If it never does (blocks, a tilted camera, a bar
+  that settles elsewhere), the rep ends where 95% of the lowering is done, as the
+  October rule says, counting only up to the first rest of 1 second. What comes
+  after that rest is never part of the rep.
+- **False pull**: the usual height is the median of the pulls that came back to the
+  floor. A pull outside 0.5 to 1.5 times that height is not a rep. When no pull came
+  back to the floor, nothing is thrown away.
+- **Plate cut off by the top edge**: judged on the tracked path, not on the plate
+  finder, which reports no cut-off plates. When the plate would reach above the top
+  edge at the highest points of the path, a path that goes down and comes back is a
+  squat. This is checked before the deadlift rule, because a squat first seen at the
+  bottom looks like a deadlift.
+- **Changing the lift after tracking** counts the reps again and marks the files and
+  the overlay video as out of date, like a changed calibration. It is not possible
+  while a job runs.
+- **The lift and who chose it** (person or app) are always saved in `.run.json`,
+  also for runs with a manual seed.
 
 ## Approaches
 
@@ -67,13 +84,18 @@ edge while the lifter stands.
 
 - n1, n3, n4 and n6 give the lift and the number of reps in the table above, and
   v1 to v4 give the same tracking as before.
-- A made-up bench path chosen as Bench counts its reps; left on automatic it stays
-  "unknown".
+- A made-up bench path chosen as Bench counts its reps; left on automatic the app
+  asks to choose.
+- Made-up deadlift paths: touch-and-go, a bouncing drop, a hitch, blocks, a deficit,
+  a bar that settles 19% lower (n4), a slow camera drift, a small rise long before
+  the pull, a phone movement larger than the pull.
 - Tests from recorded paths, not videos: the clips show a face and stay private.
 - `groundtruth` acceptance on v5 to v8 stays open. The owner has to label them.
 
-## What the owner decides
+## Decided by the owner (24 December 2026)
 
-- Merging. The October design makes the owner's labels the acceptance test, so the
-  pull request is left open.
-- Putting any deadlift video on the website. It would be new footage of the owner.
+- Merge when n1, n3, n4 and n6 give the right lift and reps and tracking on v1 to v4
+  is unchanged. The docs say that it is not checked against hand labels yet.
+- Bench press by hand is fine, marked as not tested on real video.
+- The December deadlift clips may be used in the guide, pixelated only. The
+  originals never leave the owner's drive and never enter the repository.
