@@ -1117,7 +1117,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     // Nothing was measured, so there is no result: leave any earlier report
     // alone and exit non-zero.
     if !rows.iter().any(BenchmarkRow::ran) {
-        return Err("no strategy processed a frame (see the notes above)".to_string());
+        return Err("no strategy tracked any frame after the seed frame".to_string());
     }
 
     if let Some(out_path) = &args.out_path {

@@ -80,9 +80,8 @@ pub fn default_session_config() -> TrackingSessionConfig {
 }
 
 /// Builds a `ColorTrackerConfig` using its own module defaults (search
-/// radius 25, min pixels 5) and an empty (identity) filter chain — the
-/// color path doesn't currently expose CLI tuning flags of its own beyond
-/// `--filter` (4.3 is about *choosing* the tracker, not re-tuning it).
+/// radius 25, min pixels 5) and an empty (identity) filter chain, for a run
+/// with neither `--filter` nor `--search-radius`.
 pub fn default_color_tracker_config() -> ColorTrackerConfig {
     color_tracker_config(TrackerTuning::default())
 }
