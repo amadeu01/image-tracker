@@ -41,7 +41,7 @@ fn check_panels(ctx: &egui::Context, app: &mut TrackerApp, missing: &mut Vec<Str
     for _ in 0..3 {
         let out = ctx.run(input.clone(), |ctx| {
             toolbar::show(ctx, app);
-            banner::show(ctx, app.state.as_ref());
+            banner::show(ctx, app.state.as_mut());
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
@@ -114,8 +114,8 @@ fn the_panels_show_no_symbol_their_font_cannot_draw() {
     state.toggle_placing_seed();
     state.place_seed(tracker_core::Point::new(200.0, 300.0));
     state.set_display_mode(DisplayMode::Live);
-    state.tracking_run = TrackingRunState::started();
-    state.tracking_run.apply(TrackingMessage::Progress {
+    *state.tracking_run_mut() = TrackingRunState::started();
+    state.tracking_run_mut().apply(TrackingMessage::Progress {
         video_frame_index: 0,
         position: tracker_core::Point::new(200.0, 300.0),
         source: tracker_core::Source::Tracked,
@@ -142,8 +142,8 @@ fn the_panels_show_no_symbol_their_font_cannot_draw() {
     let state = app.state.as_mut().unwrap();
     state.set_display_mode(DisplayMode::Results);
     let path = two_reps();
-    state.bar_path = Some(path.clone());
-    state.results = Some(state::SessionResults::build(path, None, 0));
+    *state.bar_path_mut() = Some(path.clone());
+    *state.results_mut() = Some(state::SessionResults::build(path, None, 0));
     check_panels(&ctx, &mut app, &mut missing);
 
     missing.sort();

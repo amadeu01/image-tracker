@@ -14,7 +14,30 @@ use super::{AppState, Job};
 use crate::ffprobe::VideoMetadata;
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
 
-pub(super) fn meta(frame_count: Option<u64>) -> VideoMetadata {
+/// A video path inside a unique temp dir, removed on drop. Tests whose flow
+/// starts the auto-export job use it so the exports (`<stem>.csv`, ...) land in
+/// the temp dir instead of the crate directory.
+pub(super) struct TempVideo {
+    dir: PathBuf,
+    pub(super) path: PathBuf,
+}
+
+impl TempVideo {
+    pub(super) fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("image-tracker-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("x.mp4");
+        Self { dir, path }
+    }
+}
+
+impl Drop for TempVideo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub(in crate::app) fn meta(frame_count: Option<u64>) -> VideoMetadata {
     VideoMetadata {
         width: 4,
         height: 4,
@@ -106,6 +129,31 @@ pub(super) fn two_rep_bar_path() -> tracker_core::BarPath {
     tracker_core::BarPath::new(&samples, &[], tb, 0)
 }
 
+/// A single deadlift rep: pull up from the floor (y 100 -> 0), then lower
+/// back (y 0 -> 100) and rest on the floor (concentric first).
+pub(super) fn deadlift_bar_path() -> tracker_core::BarPath {
+    let tb = tracker_core::Timebase::new(30, 1).unwrap();
+    let mut samples = Vec::new();
+    let mut frame = 0u64;
+    let mut push = |y: f64, frame: &mut u64| {
+        samples.push(sample(*frame, 0.0, y, tracker_core::Source::Tracked));
+        *frame += 1;
+    };
+    for _ in 0..5 {
+        push(100.0, &mut frame);
+    }
+    for i in 0..=10u64 {
+        push(100.0 - i as f64 * 10.0, &mut frame);
+    }
+    for i in 1..=10u64 {
+        push(i as f64 * 10.0, &mut frame);
+    }
+    for _ in 0..10 {
+        push(100.0, &mut frame);
+    }
+    tracker_core::BarPath::new(&samples, &[], tb, 0)
+}
+
 pub(super) fn state_in_review() -> AppState {
     let mut state = AppState::new(
         PathBuf::from("/nonexistent-tracker-test/x.mp4"),
@@ -123,6 +171,14 @@ pub(super) fn state_in_review() -> AppState {
     state.bar_path = Some(bar_path.clone());
     state.results = Some(super::SessionResults::build(bar_path, state.calibration, 0));
     assert_eq!(state.current_step(), super::WorkflowStep::Review);
+    state
+}
+
+/// Results on screen after an export that failed with `error`.
+pub(in crate::app) fn state_with_failed_export(error: &str) -> AppState {
+    let mut state = state_in_review();
+    state.note_run_start(state.seed.expect("seeded"));
+    state.export_errors.push(error.to_string());
     state
 }
 
@@ -166,6 +222,42 @@ pub(super) fn state_with_active_run() -> AppState {
     state
 }
 
+/// A real `BenchmarkHandle` for gating tests; points at a nonexistent video
+/// so the worker fails fast (same trick as `dummy_tracking_handle`).
+pub(super) fn dummy_benchmark_handle(state: &AppState) -> crate::bench::BenchmarkHandle {
+    crate::bench::spawn_benchmark(
+        PathBuf::from("/definitely/does/not/exist-9c.mp4"),
+        4,
+        4,
+        0,
+        tracker_core::Point::new(0.0, 0.0),
+        1,
+        30,
+        1,
+        1.0 / 30.0,
+        10,
+        state.settings.tuning(),
+    )
+}
+
+/// A real `ExportHandle` for gating tests. The output dir does not exist and
+/// the export never creates directories, so nothing is written.
+pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
+    crate::export_job::spawn_export(crate::export_job::ExportJob {
+        video_path: PathBuf::from("/definitely/does/not/exist-9c/x.mp4"),
+        width: 4,
+        height: 4,
+        fps_num: 30,
+        fps_den: 1,
+        bar_path: one_rep_bar_path(),
+        calibration: None,
+        velocity: None,
+        metrics: Vec::new(),
+        reps: Vec::new(),
+        run_info: None,
+    })
+}
+
 /// Every string the mode banner and the side panel paint for `state`, on a
 /// window tall enough that nothing is scrolled out of sight.
 pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
@@ -199,7 +291,7 @@ pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
 
 /// One frame of whatever `draw` shows: each painted string and where its
 /// middle is.
-pub(super) fn paint(
+pub(in crate::app) fn paint(
     ctx: &egui::Context,
     draw: &mut impl FnMut(&egui::Context),
     events: Vec<egui::Event>,
@@ -226,4 +318,16 @@ pub(super) fn paint(
     let mut painted = Vec::new();
     out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
     painted
+}
+
+/// Hands `found` to `state` as the bar search would.
+pub(in crate::app) fn deliver_proposal(state: &mut AppState, found: tracker_core::SeedProposal) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.attach_prepass(crate::prepass_job::PrepassHandle::new(
+        rx,
+        Default::default(),
+    ));
+    tx.send(crate::prepass_job::PrepassMessage::Done(Ok(Some(found))))
+        .expect("send");
+    assert!(state.poll_prepass());
 }

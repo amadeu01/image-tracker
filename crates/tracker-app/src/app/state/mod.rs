@@ -5,10 +5,14 @@
 //!
 //! Task 20.1 split this file (2708 lines, `AppState` 27 public fields /
 //! ~48 methods) into a directory by *concern*, not by sub-struct: `AppState`
-//! stays one flat struct here so every existing call site
-//! (`state.job`, `state.results`, `state.seed`, …) keeps compiling
-//! unchanged — only the `impl AppState` blocks that touch each area moved
-//! into their own file, plus the standalone types those areas own. See each
+//! stays one flat struct here — only the `impl AppState` blocks that touch
+//! each area moved into their own file, plus the standalone types those
+//! areas own. All of its fields are private: call sites outside `state/`
+//! read through accessors (`video_path()`, `metadata()`, `current_frame()`,
+//! `seed()`, `calibration()`, `tracking_run()`, `bar_path()`, `results()`,
+//! `selected_rep()`, `events()`) and change it through the state-transition
+//! methods (`place_seed`, `start_tracking`, `confirm_proposal`, …), so the
+//! single-job invariant on `job` cannot be bypassed. See each
 //! submodule's doc comment for exactly what it holds; this file keeps the
 //! struct itself, construction, and the cross-cutting status/banner/session
 //! plumbing that legitimately touches every area at once (`current_step`,
@@ -20,15 +24,19 @@
 
 mod benchmark;
 mod jobs;
+mod lift;
+mod proposal;
 mod review;
 mod rewrite;
 mod session;
+mod settings;
 mod shutdown;
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 mod units_tests;
 
+pub use crate::clip_time::format_clip_time;
 // `ResultsQuality` isn't currently read from outside `state::review`
 // (nothing else needs the un-derived quality struct directly), but it was
 // public at `state::`'s top level before this split — re-exported here for
@@ -37,15 +45,17 @@ mod units_tests;
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
-pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
+pub use review::{DisplayMode, ResultsQuality, SessionResults};
+pub(in crate::app) use rewrite::Changed;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
+pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::ffprobe::VideoMetadata;
-use crate::tracking::{self, TrackingRunState};
+use crate::tracking::TrackingRunState;
 
 /// Severity of an [`AppEvent`], used by the side panel to color the events
 /// list (errors stand out).
@@ -104,159 +114,6 @@ pub enum Phase {
     Review,
 }
 
-/// User-editable tracking configuration (task 11.3): tracker kind, filter
-/// chain, and the advanced `TrackerTuning` knobs, gathered on `AppState` so
-/// the side panel's "Tracking settings" section can edit them before Track
-/// and, in Review, before Re-track. Read fresh by `start_tracking` on every
-/// run — there is no separate "apply" step, so changing a value between
-/// runs simply takes effect the next time Track/Re-track is clicked; while
-/// a run is active the panel renders these fields read-only (gated in
-/// `side_panel.rs` on `!state.is_tracking()`), so "locked while running"
-/// is a rendering concern, not a state one.
-///
-/// Filter chain order is fixed for v1 (documented here and in the panel):
-/// Gaussian is always applied before Median when both are enabled — no
-/// reordering UI yet (PLAN 11.3 allows this: "order fixed
-/// gaussian-then-median is fine for v1").
-#[derive(Debug, Clone, PartialEq)]
-pub struct TrackingSettings {
-    pub tracker_selection: tracking::TrackerSelection,
-    pub gaussian_enabled: bool,
-    pub gaussian_sigma: f64,
-    pub median_enabled: bool,
-    /// Neighborhood size for the median filter: 3 or 5 (side panel offers a
-    /// combo box over just these two, per PLAN 11.3).
-    pub median_k: u32,
-    pub patch_radius: u32,
-    /// `None` until the user changes it, so that each tracker keeps its own
-    /// default (they differ between Template and Color).
-    pub search_radius: Option<u32>,
-    pub min_score: f64,
-    pub update_threshold: f64,
-    pub coast_limit: u32,
-    pub reacquire_min_score: f64,
-    /// Stop-set velocity-loss threshold (%, task 13.5): the Results
-    /// header's "Stop set recommended" banner fires once any rep's loss
-    /// (vs rep 1, `tracker_core::velocity_loss_percent`) reaches this
-    /// value. Range 5-40 (side panel slider/`DragValue`), default 20 per
-    /// the design spec. Persisted across restarts via
-    /// `theme::load_stop_threshold`/`save_stop_threshold`, same as the
-    /// theme override — it's a user preference, not run output.
-    pub stop_threshold_pct: f64,
-    /// Whether "Export all rep clips" (13.3) burns the per-rep bar-path
-    /// overlay (19.1's scoping) into each rep clip rather than writing plain
-    /// stream-copied MP4s (task 19.3). Default off — burning re-encodes via
-    /// `render_rep_clip_overlay` (slower than the plain stream copy) rather
-    /// than the instant `-c copy` cut, so it's an opt-in, not a surprise
-    /// slowdown on the existing "just cut my clips" flow. Remembered across
-    /// exports in the session and persisted the same way as the other user
-    /// preferences on this struct (`theme::load_burn_overlay_in_rep_clips`/
-    /// `save_burn_overlay_in_rep_clips`), not a one-off prompt, per the
-    /// task's "remember the choice" requirement.
-    pub burn_overlay_in_rep_clips: bool,
-    /// Whether to automatically resume from the last tracked position when
-    /// tracking hits `NeedsReseed` after a brief blur/occlusion, mirroring
-    /// the CLI's recovery loop. Defaults to `true` so a GUI run finishes the
-    /// whole video end-to-end; turn off to pause and reseed manually.
-    pub auto_resume_on_loss: bool,
-}
-
-/// Default stop-set velocity-loss threshold (%, task 13.5's design spec).
-pub const DEFAULT_STOP_THRESHOLD_PCT: f64 = 20.0;
-
-/// Valid range for `TrackingSettings::patch_radius` (task 15.3): shared by
-/// the Advanced DragValue in `settings_section.rs` and the scroll-to-resize
-/// gesture on the video panel, so both writers clamp identically.
-pub const PATCH_RADIUS_RANGE: std::ops::RangeInclusive<u32> = 4..=64;
-
-/// The patch radius a run started right now would actually use (task 15.3):
-/// the settings value clamped into [`PATCH_RADIUS_RANGE`]. Single source of
-/// truth for the drawn seed-region rectangle, so the overlay always matches
-/// the square the Template tracker will cut (side `2*r + 1` source pixels).
-pub fn effective_patch_radius(settings: &TrackingSettings) -> u32 {
-    settings
-        .patch_radius
-        .clamp(*PATCH_RADIUS_RANGE.start(), *PATCH_RADIUS_RANGE.end())
-}
-
-impl Default for TrackingSettings {
-    fn default() -> Self {
-        Self {
-            tracker_selection: tracking::TrackerSelection::Auto,
-            gaussian_enabled: false,
-            gaussian_sigma: 1.5,
-            median_enabled: false,
-            median_k: 3,
-            patch_radius: tracking::DEFAULT_PATCH_RADIUS,
-            search_radius: None,
-            min_score: tracking::DEFAULT_MIN_SCORE,
-            update_threshold: tracking::DEFAULT_UPDATE_THRESHOLD,
-            coast_limit: tracking::DEFAULT_COAST_LIMIT,
-            reacquire_min_score: tracking::DEFAULT_REACQUIRE_MIN_SCORE,
-            stop_threshold_pct: DEFAULT_STOP_THRESHOLD_PCT,
-            burn_overlay_in_rep_clips: false,
-            auto_resume_on_loss: true,
-        }
-    }
-}
-
-impl TrackingSettings {
-    /// Builds the `PreprocessorChain` these settings describe, in the fixed
-    /// gaussian-then-median order (see the struct doc comment).
-    pub fn preprocessor_chain(&self) -> tracker_core::PreprocessorChain {
-        let mut steps = Vec::new();
-        if self.gaussian_enabled {
-            steps.push(tracker_core::Preprocessor::GaussianBlur {
-                sigma: self.gaussian_sigma,
-            });
-        }
-        if self.median_enabled {
-            steps.push(tracker_core::Preprocessor::Median { k: self.median_k });
-        }
-        tracker_core::PreprocessorChain::from_steps(steps)
-    }
-
-    /// Maps these settings onto a `tracking::TrackerTuning`, the shape
-    /// `tracking::tracker_config`/`session_config`/`color_tracker_config`
-    /// consume — the settings->`TrackingJob` mapping task 11.3 asks for.
-    pub fn tuning(&self) -> tracking::TrackerTuning {
-        tracking::TrackerTuning {
-            patch_radius: Some(self.patch_radius),
-            search_radius: self.search_radius,
-            min_score: Some(self.min_score),
-            update_threshold: Some(self.update_threshold),
-            anchor_floor: None,
-            coast_limit: Some(self.coast_limit),
-            reacquire_min_score: Some(self.reacquire_min_score),
-            preprocessor: self.preprocessor_chain(),
-        }
-    }
-
-    /// Short human-readable summary of the resolved strategy, used for the
-    /// "tracking started" event (task 11.3), e.g. `"template, gaussian σ1.5
-    /// + median 3"` or `"auto"` when no filters are enabled.
-    pub fn describe(&self) -> String {
-        let kind = match self.tracker_selection {
-            tracking::TrackerSelection::Auto => "auto",
-            tracking::TrackerSelection::Template => "template",
-            tracking::TrackerSelection::Color => "color",
-            tracking::TrackerSelection::Circle => "circle",
-        };
-        let mut parts = Vec::new();
-        if self.gaussian_enabled {
-            parts.push(format!("gaussian σ{:.1}", self.gaussian_sigma));
-        }
-        if self.median_enabled {
-            parts.push(format!("median {}", self.median_k));
-        }
-        if parts.is_empty() {
-            kind.to_string()
-        } else {
-            format!("{kind}, {}", parts.join(" + "))
-        }
-    }
-}
-
 /// UI/session state, independent of egui so the index-clamping logic can be
 /// unit-tested without a `Context`. Fields group into the seven concerns
 /// task 20.1's audit named; the grouping is now just doc-comment sections
@@ -264,14 +121,14 @@ impl TrackingSettings {
 /// group) rather than separate structs, so every field stays directly on
 /// `AppState` and no call site changed.
 pub struct AppState {
-    pub video_path: PathBuf,
-    pub metadata: VideoMetadata,
+    video_path: PathBuf,
+    metadata: VideoMetadata,
     // -- session.rs: mode / seed / calibration / frame position ---------
     mode: Mode,
-    pub current_frame: u64,
+    current_frame: u64,
     /// The Seed, once placed (task 2.4). `None` until the user clicks in
     /// `Mode::PlacingSeed`.
-    pub seed: Option<Seed>,
+    seed: Option<Seed>,
     /// The Seed the active run started from, with its suggested tracker.
     /// A manual reseed overwrites `seed`, so this is put back when the run
     /// ends; `None` outside a run.
@@ -279,16 +136,20 @@ pub struct AppState {
     /// The resolved Calibration (task 2.5), once both points have been
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
-    pub calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the data files were last written with, whole.
-    exported_calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the overlay video was made with: the reps it marks
-    /// depend on it, and only a run writes it.
-    overlay_calibration: Option<tracker_core::Calibration>,
-    /// The Calibration a running rewrite of the data files uses.
-    rewriting_calibration: Option<tracker_core::Calibration>,
+    calibration: Option<tracker_core::Calibration>,
+    /// What the data files were last written with, whole.
+    data_basis: rewrite::FileBasis,
+    /// What the overlay video was made with: the reps it marks depend on it,
+    /// and only a run writes it.
+    overlay_basis: rewrite::FileBasis,
+    /// What a running rewrite of the data files uses.
+    rewriting_basis: rewrite::FileBasis,
+    /// What the rep clips were last cut with, if any were.
+    clips_basis: Option<rewrite::FileBasis>,
+    /// The rep clips on disk were cut from a run before the one on screen.
+    clips_of_earlier_run: bool,
     /// Set from the start of a rewrite until one writes every file: until
-    /// then the data files may be of two Calibrations.
+    /// then the data files may not match each other.
     data_files_unsettled: bool,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
@@ -314,15 +175,15 @@ pub struct AppState {
     /// reasoning as `bar_path`/`results`), since callers such as the bottom
     /// status bar read `tracking_run.error`/`session_state` after `job` has
     /// already gone back to `Job::Idle`.
-    pub tracking_run: TrackingRunState,
+    tracking_run: TrackingRunState,
     /// The completed `BarPath`, once a tracking run reaches clean
     /// end-of-video. Consumed by milestone 3 (overlay render / export).
-    pub bar_path: Option<tracker_core::BarPath>,
+    bar_path: Option<tracker_core::BarPath>,
     /// Velocity/reps/metrics derived from `bar_path` once a run reaches
     /// `Done` (task 10.3) — `None` until then, and again on a fresh
     /// "New session" reset. The Review step's Results section is built
     /// from this, not from re-deriving anything from `bar_path` itself.
-    pub results: Option<SessionResults>,
+    results: Option<SessionResults>,
     /// The tracker `suggest_tracker` recommends for the current Seed (task
     /// 4.3), computed as soon as the Seed is placed so the status bar can
     /// tell the user which tracker Track will use before they click it.
@@ -330,6 +191,32 @@ pub struct AppState {
     /// evaluate (`TrackerApp::ensure_texture`/click handler sets this via
     /// `note_seed_suggestion`, since `AppState` alone has no frame access).
     suggested_tracker: Option<tracker_core::TrackerKind>,
+    // -- proposal.rs: automatic seed proposal ----------------------------
+    /// The bar the pre-pass proposed, until the user confirms it (becomes the
+    /// `seed`) or rejects it. A proposal is never a Seed: nothing may start
+    /// tracking from it.
+    /// Set when the person moves the picture, arms a click or chooses a lift;
+    /// cleared when a bar search starts.
+    acted_since_search: bool,
+    /// The pending proposal is on a frame the person was not taken to.
+    proposal_unseen: bool,
+    /// The window's view of the video does not show the proposed bar.
+    proposal_out_of_view: bool,
+    search_started_on: u64,
+    proposal: Option<tracker_core::SeedProposal>,
+    /// The lift the user confirmed along with a proposal; `Unknown` for a
+    /// manually placed seed or an unrecognised lift. Feeds rep segmentation.
+    confirmed_lift: tracker_core::LiftType,
+    // -- lift.rs: the person's lift, and what runs record ----------------
+    /// The lift the person chose for this video; wins over `confirmed_lift`.
+    chosen_lift: Option<tracker_core::LiftType>,
+    /// What the automatic search said about the proposal behind the Seed.
+    app_answer: Option<lift::AppAnswer>,
+    /// How the run on screen was seeded, for its `.run.json`.
+    run_start: Option<lift::RunStart>,
+    /// Why no proposal is on offer (pre-pass found nothing or failed), shown
+    /// in the banner until a seed exists.
+    prepass_notice: Option<String>,
     /// Live rep count (task 10.8), recomputed from the partial path every
     /// `LIVE_REP_RECOMPUTE_INTERVAL` processed frames while a run is active
     /// (`poll_tracking`, via `TrackingRunState::live_rep_count`). `None`
@@ -345,7 +232,7 @@ pub struct AppState {
     /// Fed from the same call sites that already emit `tracing` breadcrumbs,
     /// so the side panel gives on-screen visibility into the same history
     /// the log file has.
-    pub events: VecDeque<AppEvent>,
+    events: VecDeque<AppEvent>,
     /// When this `AppState` was created; used to timestamp `events`.
     start_time: Instant,
     /// User-editable tracker kind/filter chain/tuning (task 11.3), read by
@@ -359,7 +246,7 @@ pub struct AppState {
     /// `results`/`tracking_run`). Persists after the run finishes so the
     /// results table/"Apply winner" button stay visible until a new
     /// benchmark is started or the session resets.
-    benchmark_rows: Option<Vec<crate::compare::BenchmarkRow>>,
+    benchmark_rows: Option<Vec<crate::bench::BenchmarkRow>>,
     /// What the last strategy test was started with.
     benchmark_tested: Option<benchmark::Tested>,
     /// Every file the auto-export job has written this session (task 12.6),
@@ -388,7 +275,7 @@ pub struct AppState {
     /// read this same field. `None` when nothing is selected; cleared with
     /// `results` on retrack/new session/discard (a stale index into a new
     /// run's reps would silently select the wrong rep).
-    pub selected_rep: Option<usize>,
+    selected_rep: Option<usize>,
     /// Why the last rep clip could not be played.
     playback_error: Option<String>,
     /// The rep whose *clip* is active (13.3's ▶ per-rep playback) — drives
@@ -412,6 +299,11 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Recent app events, newest last.
+    pub fn events(&self) -> &VecDeque<AppEvent> {
+        &self.events
+    }
+
     pub fn new(video_path: PathBuf, metadata: VideoMetadata) -> Self {
         Self {
             video_path,
@@ -421,9 +313,11 @@ impl AppState {
             seed: None,
             run_seed: None,
             calibration: None,
-            exported_calibration: None,
-            overlay_calibration: None,
-            rewriting_calibration: None,
+            data_basis: rewrite::FileBasis::NONE,
+            overlay_basis: rewrite::FileBasis::NONE,
+            rewriting_basis: rewrite::FileBasis::NONE,
+            clips_basis: None,
+            clips_of_earlier_run: false,
             data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),
@@ -432,6 +326,16 @@ impl AppState {
             bar_path: None,
             results: None,
             suggested_tracker: None,
+            acted_since_search: false,
+            proposal_unseen: false,
+            proposal_out_of_view: false,
+            search_started_on: 0,
+            proposal: None,
+            confirmed_lift: tracker_core::LiftType::Unknown,
+            chosen_lift: None,
+            app_answer: None,
+            run_start: None,
+            prepass_notice: None,
             live_reps: None,
             live_summary: None,
             events: VecDeque::new(),
@@ -559,6 +463,24 @@ impl AppState {
             }
             Phase::Review | Phase::Idle => {}
         }
+        if let Some(text) = self.prepass_banner_text() {
+            // What a click does stays said while the search runs, under a
+            // bar not yet looked at, and over a calibration under way.
+            let keep = match self.mode {
+                Mode::ViewOnly => false,
+                Mode::PlacingSeed => self.is_finding_bar() || self.proposal_unseen(),
+                Mode::Calibrating { .. } => self.proposal().is_none() || self.proposal_unseen(),
+            };
+            if keep {
+                return format!("{text}\n{}", self.mode_banner_text());
+            }
+            return text;
+        }
+        self.mode_banner_text()
+    }
+
+    /// What a click on the video does now.
+    fn mode_banner_text(&self) -> String {
         match self.mode {
             Mode::PlacingSeed => {
                 "Click the barbell — ideally the plate hub / marker. The tracker will follow it."
@@ -680,6 +602,23 @@ impl AppState {
         format!("mode: {mode}  |  {seed_part}  |  {calibration_part}")
     }
 
+    /// Test back doors, for the panel tests outside `state` that need a
+    /// particular run on screen without running one.
+    #[cfg(test)]
+    pub(crate) fn tracking_run_mut(&mut self) -> &mut TrackingRunState {
+        &mut self.tracking_run
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bar_path_mut(&mut self) -> &mut Option<tracker_core::BarPath> {
+        &mut self.bar_path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn results_mut(&mut self) -> &mut Option<SessionResults> {
+        &mut self.results
+    }
+
     /// Whether no background job is running. Everything that starts one
     /// requires this: replacing a running `Job` would drop its handle, not
     /// end its thread.
@@ -691,6 +630,7 @@ impl AppState {
     pub fn busy_hint(&self) -> Option<&'static str> {
         match self.job {
             Job::Idle => None,
+            Job::FindingBar { .. } => Some("available when the bar search finishes"),
             Job::Tracking { .. } => Some("available when the tracking run finishes"),
             Job::Exporting { .. } => Some("available when the export finishes"),
             Job::Benchmarking { .. } => Some("available when the strategy test finishes"),
@@ -720,6 +660,7 @@ impl AppState {
         self.calibration = None;
         self.last_calibration_segment = None;
         self.suggested_tracker = None;
+        self.clear_seed_proposal_state();
         self.clear_run_outputs();
         self.mode = Mode::ViewOnly;
         self.display_mode = DisplayMode::Results;
@@ -752,6 +693,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use crate::tracking;
     #[test]
     fn a_chosen_search_radius_reaches_template_and_color() {
         let settings = TrackingSettings {

@@ -10,8 +10,8 @@ click Track
 waitfor rep 2 in progress
 click Pause
 waitfor Resume
-# Let what was already on its way arrive, then nothing more may.
-wait 0.5
+# A frame already being worked on may still arrive; after that, nothing may.
+settle 3
 still 2
 shot 1-paused
 click Finish

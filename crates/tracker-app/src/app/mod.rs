@@ -10,17 +10,23 @@ mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
 mod icons;
+#[cfg(test)]
+mod late_proposal_tests;
+mod lift_control;
 mod live_panel;
 mod palette;
 mod playback;
 #[cfg(test)]
 mod playback_tests;
+mod proposal_marker;
 mod results;
 mod settings_section;
 mod side_panel;
+mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
+mod tab_focus;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;
@@ -92,6 +98,8 @@ pub struct TrackerApp {
     pub filmstrip_override: Option<bool>,
     /// Video canvas zoom/pan + smooth trackpad scroll state (U1.3/U3.1).
     pub viewport: viewport::VideoViewport,
+    /// The part of the window the video was last drawn in.
+    canvas: Option<egui::Rect>,
     /// Set when `Space+drag` panned the video so releasing `Space` does not
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
@@ -140,6 +148,7 @@ impl TrackerApp {
             theme_override: theme::load_override(),
             filmstrip_override: None,
             viewport: viewport::VideoViewport::default(),
+            canvas: None,
             space_pan_used: false,
             pending_file_dialog: None,
             probe: None,
@@ -231,6 +240,10 @@ impl TrackerApp {
         if let Some(auto_resume) = prefs.auto_resume_on_loss {
             state.settings_mut().auto_resume_on_loss = auto_resume;
         }
+        // Find the bar on its own: the pre-pass runs in the background and,
+        // if it finds one, proposes it for one-click confirmation. A manual
+        // seed still wins at any time (it cancels the search).
+        state.start_prepass();
         self.state = Some(state);
         self.decode = Some(decode_worker::spawn_decode_worker(decoder, 16));
         self.frames.clear();
@@ -276,7 +289,7 @@ impl TrackerApp {
                     if let Some(state) = &mut self.state {
                         if should_display_decoded_frame(
                             frame_index,
-                            state.current_frame,
+                            state.current_frame(),
                             self.texture_frame,
                         ) {
                             let size = [frame.width() as usize, frame.height() as usize];
@@ -288,7 +301,7 @@ impl TrackerApp {
                             );
                             self.texture = Some(handle);
                             self.texture_frame = Some(frame_index);
-                            if frame_index == state.current_frame {
+                            if frame_index == state.current_frame() {
                                 state.clear_status();
                             }
                         }
@@ -314,7 +327,7 @@ impl TrackerApp {
                     }
                     tracing::error!(frame = frame_index, error = %message, "failed to decode frame");
                     if let Some(state) = &mut self.state {
-                        if frame_index == state.current_frame {
+                        if frame_index == state.current_frame() {
                             self.failed_decode_frame = Some(frame_index);
                             state.set_status(format!(
                                 "failed to decode frame {frame_index}: {message}"
@@ -441,11 +454,36 @@ impl TrackerApp {
         true
     }
 
+    /// Confirms the pending bar proposal (banner "Confirm"): it becomes the
+    /// Seed, and the tracker suggestion is requested for its frame exactly as
+    /// for a click-placed seed.
+    fn confirm_proposal(&mut self) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let Some(seed) = state.confirm_proposal() else {
+            return;
+        };
+        if let Some(frame) = self.frames.get(&seed.frame_index) {
+            let kind = tracker_core::suggest_tracker(
+                frame,
+                seed.position,
+                tracker_core::TrackerSuggestionConfig::default(),
+            );
+            state.note_seed_suggestion(kind);
+        } else {
+            self.pending_seed_suggestion = Some((seed.frame_index, seed.position));
+            if let Some(decode) = &self.decode {
+                decode.want(seed.frame_index);
+            }
+        }
+    }
+
     fn request_current_frame(&mut self, ctx: &egui::Context) {
         let Some(state) = &mut self.state else {
             return;
         };
-        let target = state.current_frame;
+        let target = state.current_frame();
         if self.texture_frame == Some(target) {
             self.requested_decode_frame = None;
             self.failed_decode_frame = None;
@@ -544,6 +582,14 @@ impl eframe::App for TrackerApp {
             if state.poll_benchmark() {
                 ctx.request_repaint();
             }
+            if state.poll_prepass() {
+                ctx.request_repaint();
+            }
+            // The pre-pass reports whole-percent progress only, so a modest
+            // repaint cadence is enough to pick it up (no busy repaint).
+            if state.is_finding_bar() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
             if state.is_tracking() || state.is_exporting() || state.is_benchmarking() {
                 ctx.request_repaint();
             }
@@ -568,13 +614,52 @@ impl eframe::App for TrackerApp {
         self.maybe_persist_window_size(ctx);
 
         let probing = self.probing_label();
+        self.draw(ctx, probing.as_deref());
+    }
+}
+
+impl TrackerApp {
+    /// Draws every panel of the window.
+    fn draw(&mut self, ctx: &egui::Context, probing: Option<&str>) {
         toolbar::show(ctx, self);
-        banner::show(ctx, self.state.as_ref());
-        bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing.as_deref());
+        self.note_whether_the_bar_is_in_view();
+        match banner::show(ctx, self.state.as_mut()) {
+            Some(banner::BannerAction::ConfirmProposal) => self.confirm_proposal(),
+            Some(banner::BannerAction::ShowBar) => {
+                self.viewport.reset();
+                if let Some(state) = &mut self.state {
+                    state.show_proposal();
+                }
+            }
+            None => {}
+        }
+        bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing);
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
         thumbnail_panel::show(ctx, self);
         side_panel::show(ctx, self.state.as_mut());
         video_panel::show(self, ctx);
+    }
+
+    /// Whether the proposed bar is in the picture as last drawn: its frame
+    /// decoded, and its ring not zoomed or panned away.
+    fn note_whether_the_bar_is_in_view(&mut self) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let (Some(canvas), Some(texture), Some(p)) = (self.canvas, &self.texture, state.proposal())
+        else {
+            return;
+        };
+        let size = texture.size_vec2();
+        let in_view = self.texture_frame == Some(p.frame_index)
+            && proposal_marker::ring_in_view(
+                canvas,
+                self.viewport.image_rect(canvas, size),
+                size,
+                p.position,
+                p.plate_diameter_px / 2.0,
+            );
+        state.set_proposal_in_view(in_view);
     }
 }
 
@@ -606,17 +691,17 @@ fn handle_shortcuts(
     let step: i64 = if shift { 10 } else { 1 };
     if state.can_scrub() {
         if left {
-            state.scrub_frame(state.current_frame as i64 - step);
+            state.scrub_frame(state.current_frame() as i64 - step);
         }
         if right {
-            state.scrub_frame(state.current_frame as i64 + step);
+            state.scrub_frame(state.current_frame() as i64 + step);
         }
     }
     if space_released {
         if *space_pan_used {
             *space_pan_used = false;
-        } else if state.can_scrub() && state.results.as_ref().is_some_and(|r| !r.reps.is_empty()) {
-            let target = state.rep_clip().or(state.selected_rep).unwrap_or(0);
+        } else if state.can_scrub() && state.results().is_some_and(|r| !r.reps.is_empty()) {
+            let target = state.rep_clip().or(state.selected_rep()).unwrap_or(0);
             state.toggle_rep_clip(target);
         }
     }
@@ -738,7 +823,7 @@ mod tests {
         let _ = ctx.run(raw, |ctx| {
             palette::apply_chrome(ctx, true);
             toolbar::show(ctx, app);
-            banner::show(ctx, app.state.as_ref());
+            banner::show(ctx, app.state.as_mut());
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
@@ -816,9 +901,9 @@ mod tests {
                 st.toggle_placing_seed();
                 st.place_seed(tracker_core::Point::new(200.0, 300.0));
                 st.set_display_mode(DisplayMode::Live);
-                st.tracking_run = TrackingRunState::started();
+                *st.tracking_run_mut() = TrackingRunState::started();
                 for i in 0..=10u64 {
-                    st.tracking_run.apply(TrackingMessage::Progress {
+                    st.tracking_run_mut().apply(TrackingMessage::Progress {
                         video_frame_index: i,
                         position: tracker_core::Point::new(200.0, i as f64 * 12.0),
                         source: tracker_core::Source::Tracked,
@@ -826,7 +911,7 @@ mod tests {
                     });
                 }
                 for i in 11..=26u64 {
-                    st.tracking_run.apply(TrackingMessage::Progress {
+                    st.tracking_run_mut().apply(TrackingMessage::Progress {
                         video_frame_index: i,
                         position: tracker_core::Point::new(200.0, (26 - i) as f64 * 12.0),
                         source: tracker_core::Source::Tracked,
@@ -853,8 +938,8 @@ mod tests {
                 let st = app.state.as_mut().unwrap();
                 st.set_display_mode(DisplayMode::Results);
                 let bp = multi_rep_bar_path(5);
-                st.bar_path = Some(bp.clone());
-                st.results = Some(state::SessionResults::build(bp, None, 0));
+                *st.bar_path_mut() = Some(bp.clone());
+                *st.results_mut() = Some(state::SessionResults::build(bp, None, 0));
             }
             for _ in 0..10 {
                 let (before, central) = run_shell_frame(&ctx, &mut app, screen);
@@ -881,7 +966,7 @@ mod tests {
         st.place_seed(tracker_core::Point::new(200.0, 300.0));
         st.toggle_calibrating();
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
-        st.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
+        *st.bar_path_mut() = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
 
         let raw = raw_input(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]);
         let out = ctx.run(raw, |ctx| {
@@ -913,13 +998,13 @@ mod tests {
             st2.toggle_placing_seed();
             st2.place_seed(tracker_core::Point::new(200.0, 300.0));
             st2.start_tracking();
-            st2.tracking_run.apply(TrackingMessage::Progress {
+            st2.tracking_run_mut().apply(TrackingMessage::Progress {
                 video_frame_index: 5,
                 position: tracker_core::Point::new(200.0, 300.0),
                 source: tracker_core::Source::Tracked,
                 state: tracker_core::SessionState::Tracking,
             });
-            st2.tracking_run.apply(TrackingMessage::Progress {
+            st2.tracking_run_mut().apply(TrackingMessage::Progress {
                 video_frame_index: 12,
                 position: tracker_core::Point::new(200.0, 300.0),
                 source: tracker_core::Source::Interpolated,
@@ -961,8 +1046,8 @@ mod tests {
         let st = app.state.as_mut().unwrap();
         st.toggle_placing_seed();
         st.place_seed(tracker_core::Point::new(200.0, 300.0));
-        st.tracking_run = TrackingRunState::started();
-        st.tracking_run.apply(TrackingMessage::Progress {
+        *st.tracking_run_mut() = TrackingRunState::started();
+        st.tracking_run_mut().apply(TrackingMessage::Progress {
             video_frame_index: 120,
             position: tracker_core::Point::new(200.0, 300.0),
             source: tracker_core::Source::Interpolated,
@@ -995,8 +1080,8 @@ mod tests {
             let mut app = make_app_with_video(&ctx, "squat.mp4", 576, 1024);
             let st = app.state.as_mut().unwrap();
             let bp = multi_rep_bar_path(2);
-            st.bar_path = Some(bp.clone());
-            st.results = Some(state::SessionResults::build(bp, None, 0));
+            *st.bar_path_mut() = Some(bp.clone());
+            *st.results_mut() = Some(state::SessionResults::build(bp, None, 0));
 
             let raw = raw_input(1280.0, 820.0);
             let out = ctx.run(raw, |ctx| {
@@ -1205,7 +1290,7 @@ mod tests {
 
         click_video_center(&ctx, &mut app);
         let state = app.state.as_ref().unwrap();
-        assert_eq!(state.seed, None);
+        assert_eq!(state.seed(), None);
         assert_eq!(
             state.status(),
             "This frame's picture is still loading. Click again when it shows."
@@ -1213,7 +1298,7 @@ mod tests {
 
         app.texture_frame = Some(40);
         click_video_center(&ctx, &mut app);
-        let seed = app.state.as_ref().unwrap().seed;
+        let seed = app.state.as_ref().unwrap().seed();
         assert_eq!(seed.map(|s| s.frame_index), Some(40));
     }
 
@@ -1229,7 +1314,7 @@ mod tests {
 
         click_video_center(&ctx, &mut app);
         let state = app.state.as_ref().unwrap();
-        assert_eq!(state.seed, None);
+        assert_eq!(state.seed(), None);
         assert_eq!(state.status(), "failed to decode frame 40: broken");
     }
 
@@ -1281,7 +1366,8 @@ mod tests {
                 // A run paused for a reseed: seed placement is armed again.
                 state.place_seed(tracker_core::Point::new(200.0, 150.0));
                 state.start_tracking();
-                state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+                state.tracking_run_mut().session_state =
+                    Some(tracker_core::SessionState::NeedsReseed);
                 state.toggle_placing_seed();
                 assert!(state.is_awaiting_reseed());
                 assert_eq!(state.mode(), Mode::PlacingSeed);
@@ -1390,19 +1476,23 @@ mod tests {
         let mut app = calibrating_app(ctx);
         let state = app.state.as_mut().unwrap();
         let bar_path = multi_rep_bar_path(2);
-        state.bar_path = Some(bar_path.clone());
-        state.results = Some(state::SessionResults::build(bar_path, state.calibration, 0));
+        *state.bar_path_mut() = Some(bar_path.clone());
+        *state.results_mut() = Some(state::SessionResults::build(
+            bar_path,
+            state.calibration().copied(),
+            0,
+        ));
         state.select_rep(1);
         app
     }
 
     fn px_per_meter(app: &TrackerApp) -> f64 {
-        let calibration = app.state.as_ref().unwrap().calibration;
+        let calibration = app.state.as_ref().unwrap().calibration();
         calibration.expect("calibrated").px_per_meter()
     }
 
     fn rep_count(app: &TrackerApp) -> usize {
-        let results = app.state.as_ref().unwrap().results.as_ref();
+        let results = app.state.as_ref().unwrap().results();
         results.map_or(0, |r| r.reps.len())
     }
 
@@ -1413,7 +1503,7 @@ mod tests {
         let painted = run_editor_frame(ctx, app, vec![]);
         click_at(ctx, app, position_of(&painted, "0.450"), false);
         let reps = rep_count(app);
-        let selected = app.state.as_ref().unwrap().selected_rep;
+        let selected = app.state.as_ref().unwrap().selected_rep();
         for typed in ["0", ".", "3", "5"] {
             run_editor_frame(ctx, app, vec![egui::Event::Text(typed.to_string())]);
             run_editor_frame(ctx, app, vec![]);
@@ -1423,7 +1513,7 @@ mod tests {
                 px_per_meter(app)
             );
             assert_eq!(rep_count(app), reps, "after typing {typed:?}");
-            assert_eq!(app.state.as_ref().unwrap().selected_rep, selected);
+            assert_eq!(app.state.as_ref().unwrap().selected_rep(), selected);
         }
     }
 
@@ -1456,7 +1546,7 @@ mod tests {
             }
             assert_typed_length_applied(&app, how);
             assert_eq!(rep_count(&app), 2, "{how}");
-            assert_eq!(app.state.as_ref().unwrap().selected_rep, Some(1), "{how}");
+            assert_eq!(app.state.as_ref().unwrap().selected_rep(), Some(1), "{how}");
         }
     }
 

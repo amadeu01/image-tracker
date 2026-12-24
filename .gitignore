@@ -26,8 +26,13 @@ tracker-app-*.partial.json
 # the hand labels (groundtruth/v*.csv) are the committed source of truth.
 !groundtruth/v*.csv
 /groundtruth/frames/
+# Agent-made draft labels: not ground truth until the owner saves them from label.html
+/groundtruth/drafts/
 /groundtruth/*_verify.png
 
 # graphify: graph is rebuilt by the post-commit hook, so a tracked copy would be dirty after every commit
 /graphify-out/
 .claude/*.graphify-bak
+
+# Written by `cargo test` (overlay export test); not a source file
+/crates/tracker-app/x.overlay.mp4

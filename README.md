@@ -31,10 +31,14 @@ Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensiv
 ## How it works
 
 1. **Open your video** — a native window (egui) lets you scrub to the frame where the bar is visible.
-2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one).
+2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one). Or let the app propose it: it searches the clip for the moving plate, names the lift (squat / deadlift / unknown) and shows a ring for you to **Confirm** or reject ("Not the bar").
 3. **Calibrate** — click both edges of a plate; competition plates are 450 mm (or type any known length).
 4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one, tracking resumes by itself from the last position; untick **Auto-resume on brief loss** to be asked to re-seed instead.
 5. **Get results** — overlay video with the traced path + legend, and CSV/JSON of positions & velocities.
+
+Headless: `track <video> --out <dir>` with **no seed** does the same search itself and prints `lift:`, `seed proposal:` and `UNVERIFIED` (nobody confirmed it); it writes `<stem>.run.json` beside the exports, and `grade --manifest groundtruth/clips.json --clip v5` checks the lift type and rep count against hand-entered expectations. Details in [RUNNING.md](RUNNING.md).
+
+**Auto detection is new and not yet validated against hand labels.** It was tuned on four clips (two squats, two deadlifts); bench press is never auto-detected; the proposed Bar Point is the plate hub centre, which may sit a little off the true bar tip. Treat an `UNVERIFIED` run as a suggestion.
 
 Bonus: the **Marker Color Advisor** analyses your video's palette and tells you which marker color would stand out best in your gym for next time.
 
@@ -94,7 +98,7 @@ crates/
     ├── tracking/      # tracking worker thread, run loop, reducer & config
     ├── *_worker.rs    # dedicated threads owning a resource (decode, thumbnails)
     ├── *_job.rs       # one-shot background work (overlay & rep-clip export)
-    ├── compare.rs     # 7-strategy shootout benchmark
+    ├── bench/         # 7-strategy shootout benchmark (compare)
     ├── grade.rs       # CLI ground-truth accuracy grader
     └── ffmpeg_*.rs    # subprocess adapters behind the core's ports
 ```
