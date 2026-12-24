@@ -58,6 +58,8 @@ fn compare_follows_a_small_marker_on_a_coloured_background() {
         0,
         SEED,
         FRAMES - 1,
+        30,
+        1,
         1.0 / 30.0,
         Strategy {
             filter: FilterKind::None,

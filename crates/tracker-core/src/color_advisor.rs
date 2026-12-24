@@ -62,11 +62,6 @@ pub struct HueHistogram {
 }
 
 impl HueHistogram {
-    /// Fractional mass (in `[0, 1]`) in the bucket covering `hue_degrees`.
-    pub fn mass_at(&self, hue_degrees: f64) -> f64 {
-        self.buckets[bucket_index(hue_degrees, self.buckets.len())]
-    }
-
     /// Fractional mass of every bucket that overlaps
     /// `hue_degrees ± half_width_deg`, wrapping around 0/360.
     fn mass_within(&self, hue_degrees: f64, half_width_deg: f64) -> f64 {

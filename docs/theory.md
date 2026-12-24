@@ -929,7 +929,7 @@ background collapses the hue band's selectivity — §4's
 (learned h/s/v + three tolerances). `matches` is three early-return band
 checks; `weighted_mean_angle_deg` is a fold over `(sin, cos)` accumulators.
 
-<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:150</summary>
+<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:152</summary>
 
 ```rust
     pub fn matches(&self, rgb: [u8; 3]) -> bool {
@@ -950,7 +950,7 @@ checks; `weighted_mean_angle_deg` is a fold over `(sin, cos)` accumulators.
 
 </details>
 
-<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:208</summary>
+<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:210</summary>
 
 ```rust
 fn weighted_mean_angle_deg(hues: &[f64], weights: &[f64]) -> f64 {
@@ -965,7 +965,7 @@ fn weighted_mean_angle_deg(hues: &[f64], weights: &[f64]) -> f64 {
 
 </details>
 
-<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:271</summary>
+<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:314</summary>
 
 ```rust
         let mut count: u64 = 0;

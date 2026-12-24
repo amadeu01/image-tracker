@@ -216,9 +216,6 @@ fn finish_tracking_run(
     reseed_rx: &Receiver<ReseedCommand>,
     control_rx: &Receiver<ControlCommand>,
 ) {
-    // Session frame indices are relative to the seed (0 == the seed
-    // frame); `seed_frame_index` is added back in when reporting progress
-    // and when building the final `BarPath`'s `start_frame`.
     // The mid-gap score floor is a ZNCC threshold. Color scores the share of
     // its window that matched and Circle its edge support, both far lower, so
     // under that floor they could never close a gap.
@@ -228,6 +225,9 @@ fn finish_tracking_run(
             session_config.without_reacquire_min_score()
         }
     };
+    // Session frame indices are relative to the seed (0 == the seed
+    // frame); `seed_frame_index` is added back in when reporting progress
+    // and when building the final `BarPath`'s `start_frame`.
     let mut session = TrackingSession::new(tracker, 0, seed_position, session_config);
     let _ = tx.send(TrackingMessage::Progress {
         video_frame_index: seed_frame_index,

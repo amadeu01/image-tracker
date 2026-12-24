@@ -1,5 +1,6 @@
 //! `ColorModel`: a color signature learned by sampling pixels around a
-//! seed patch (HSV median ± tolerance). No fixed color names — the model
+//! seed patch (mean hue weighted by saturation, median saturation and value,
+//! each ± a tolerance). No fixed color names — the model
 //! represents whatever the user marked (see CONTEXT.md, "Color Model").
 
 use crate::geometry::{Frame, Point};
@@ -40,7 +41,7 @@ pub enum ColorModelError {
 }
 
 /// Configuration for `ColorModel::learn`: tolerance bands applied around
-/// the learned median hue/saturation/value.
+/// the learned hue, saturation and value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorModelConfig {
     hue_tolerance: f64,

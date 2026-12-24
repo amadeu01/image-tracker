@@ -8,7 +8,7 @@
 //! the surrounding scene, so the `ColorTracker`'s per-frame color scan
 //! won't be swamped by background pixels that happen to match. Both
 //! conditions are checked by learning a `ColorModel` from the seed patch
-//! (same patch a `TemplateTracker` would use) and then sampling an annulus
+//! (the patch `ColorTracker::at_seed` learns from) and then sampling an annulus
 //! (a ring) around it standing in for "the background near the object":
 //! close enough to be representative of what a search window will contain,
 //! far enough out to exclude the object itself.

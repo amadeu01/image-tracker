@@ -46,6 +46,24 @@ fn color_run_resumes_after_one_hidden_frame() {
     assert_resumed_after_one_gap(&run);
 }
 
+/// The Circle tracker looks for a plate rim, so it needs a plate-sized disc.
+#[test]
+fn circle_run_resumes_after_one_hidden_frame() {
+    let seed = Point::new(120.0, 90.0);
+    let clip = Clip::write("circle-hidden-frame", FRAMES, |i| {
+        let mut canvas = Canvas::new(240, 240, [200, 200, 200]);
+        if i != HIDDEN_FRAME {
+            let centre = Point::new(seed.x, seed.y + 3.0 * i as f64);
+            canvas.disc(centre, 55, [30, 30, 30]);
+        }
+        canvas
+    });
+
+    let run = clip.track(seed, TrackerSelection::Circle, TrackerTuning::default());
+
+    assert_resumed_after_one_gap(&run);
+}
+
 #[test]
 fn reacquire_floor_applies_to_template_and_not_to_color() {
     // A floor no score can clear.
