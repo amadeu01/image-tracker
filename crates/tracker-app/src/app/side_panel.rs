@@ -34,7 +34,7 @@ pub use results::education;
 
 /// Card chrome for one side-panel section (task 13.7, the design's
 /// `#1f1f24` / `#2c2c31` / radius-6 / 14px-padding cards): every section
-/// (guide, status, settings, results, events) renders inside one of these
+/// (lift, results, settings, details) renders inside one of these
 /// on the darker `side_bg` panel, instead of 12.x's bare
 /// separator-delimited stack.
 pub(super) fn section_card<R>(

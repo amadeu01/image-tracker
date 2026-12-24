@@ -1,6 +1,6 @@
 //! Pure(ish) app state (task 2.3, split out in 7.2; further split by concern
 //! in 20.1): current frame index, mode, Seed/Calibration, tracking run
-//! reducer, and the guide/status/events data the side panel (7.2) renders.
+//! reducer, and the status/events data the side panel (7.2) renders.
 //! No egui `Context` dependency, so all of this is unit-testable directly.
 //!
 //! Task 20.1 split this file (2708 lines, `AppState` 27 public fields /
@@ -80,7 +80,7 @@ pub struct AppEvent {
 const MAX_EVENTS: usize = 8;
 
 /// The workflow's live phase (task 10.8), a finer-grained sibling of
-/// `WorkflowStep`: `WorkflowStep` says which guide step is current,
+/// `WorkflowStep`: `WorkflowStep` says how far the work has come,
 /// `Phase` additionally carries the *progress within* the Track step (frame
 /// N/M) and distinguishes "still walking frames" from "run finished, now
 /// deriving velocity/reps/metrics from the path" — the two are visually
@@ -258,9 +258,8 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
-    /// Export errors encountered during the current run's export job, surfaced
-    /// directly in the Results card and banner rather than only in the
-    /// collapsed Events feed.
+    /// Export errors encountered during the current run's export job, told by
+    /// the card rather than only in the collapsed Events feed.
     export_errors: Vec<SaveError>,
     /// Where the files go, once chosen: they could not be saved by the video.
     export_folder: Option<PathBuf>,
@@ -391,7 +390,7 @@ impl AppState {
         self.lift_kept_without_reps = false;
     }
 
-    /// The workflow step the guide should currently highlight (task 7.2):
+    /// How far the work has come (task 7.2):
     /// no Seed yet → `PlaceSeed`; Seed placed, no active/finished run →
     /// `Calibrate` (optional — needed only for m/s output); a run
     /// active/paused → `Track`; a finished `BarPath` → `Review`.

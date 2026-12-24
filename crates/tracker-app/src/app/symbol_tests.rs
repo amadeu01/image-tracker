@@ -189,7 +189,7 @@ fn escaped_chars(code: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
-/// Tooltips, opened guide steps and rare states never reach the shapes above,
+/// Tooltips, opened sections and rare states never reach the shapes above,
 /// so this reads the UI's own source. Code is ASCII apart from its literals,
 /// and each of those must be drawable by the proportional font, which is the
 /// one that draws them unless a widget asks for monospace.

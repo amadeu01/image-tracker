@@ -1,5 +1,5 @@
-//! Files of an earlier Calibration or lift, and "Rewrite CSV/JSON": writing
-//! the data exports again from the results on screen.
+//! Files of an earlier Calibration or lift, and "Update the files": writing the
+//! data exports again from the results on screen.
 
 use super::{AppState, EventLevel, ExportKind, Job};
 use crate::export_job;
@@ -38,15 +38,6 @@ impl Changed {
             (true, false) => Some(Self::Calibration),
             (false, true) => Some(Self::Lift),
             (false, false) => None,
-        }
-    }
-
-    /// As in "The ... changed".
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Calibration => "calibration",
-            Self::Lift => "lift",
-            Self::Both => "calibration and the lift",
         }
     }
 }

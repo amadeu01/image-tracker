@@ -1,11 +1,10 @@
 //! Theme-aware status colors (task 12.4).
 //!
-//! Before this module, the banner and `side_panel.rs` hardcoded a single set of
-//! `Color32`s (tuned by eye against egui's default *dark* panel background)
-//! for status/severity indicators — the green/yellow/red of the tracking
-//! state row, the events feed, and the mode banner. Once a light theme is
-//! selectable (12.4's toggle), those same RGB triples sit on a light-gray
-//! panel instead, and several of them (bright yellow-on-white especially)
+//! Before this module, the window hardcoded a single set of `Color32`s (tuned
+//! by eye against egui's default *dark* panel background) for status/severity
+//! indicators — the green/yellow/red of the tracking state row and the events
+//! feed. Once a light theme is selectable (12.4's toggle), those same RGB
+//! triples sit on a light-gray panel instead, and several of them (bright yellow-on-white especially)
 //! lose most of their contrast.
 //!
 //! Fix: every call site asks for a color through the functions below,
@@ -28,7 +27,7 @@ pub enum StatusKind {
     Success,
     /// Neutral/idle/searching — deliberately muted, not a full text color.
     Neutral,
-    /// Informational highlight (e.g. the guide's current-step marker).
+    /// Informational highlight (e.g. the current step).
     Info,
 }
 

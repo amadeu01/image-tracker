@@ -1,6 +1,6 @@
 //! Mode/Seed/Calibration/frame-position concern (task 20.1 split out of the
 //! former flat `state.rs`): what clicking the frame view currently does
-//! (`Mode`), the workflow-step ladder the guide highlights (`WorkflowStep`),
+//! (`Mode`), how far the work has come (`WorkflowStep`),
 //! a placed Seed, and the `AppState` methods that mutate any of those —
 //! `toggle_placing_seed`/`toggle_calibrating`/`place_seed`/
 //! `place_calibration_point`/`set_calibration_length`/`set_frame`/
@@ -42,23 +42,14 @@ pub struct Seed {
     pub frame_index: u64,
 }
 
-/// The workflow step the side panel's guide should highlight as current,
-/// derived purely from `AppState` (task 7.2). Steps 1 (scrub to the bar) and
-/// 2 (place seed) share a single derived value since there's no scrub signal
-/// to distinguish them — the guide lists both, but only step 2 is ever
-/// "current"; step 1 is implicitly satisfied once the user reaches step 2.
+/// How far the work has come, derived purely from `AppState` (task 7.2). The
+/// step strip has its own, finer states (`guidance/steps.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowStep {
-    PlaceSeed = 2,
-    Calibrate = 3,
-    Track = 4,
-    Review = 5,
-}
-
-impl WorkflowStep {
-    pub fn ordinal(self) -> u8 {
-        self as u8
-    }
+    PlaceSeed,
+    Calibrate,
+    Track,
+    Review,
 }
 
 impl AppState {
