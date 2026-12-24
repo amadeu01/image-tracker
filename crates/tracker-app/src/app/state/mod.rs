@@ -34,9 +34,7 @@ mod test_support;
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
-pub use review::{
-    clip_loop_next_frame, format_clip_time, DisplayMode, ResultsQuality, SessionResults,
-};
+pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::VecDeque;

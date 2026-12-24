@@ -1,0 +1,89 @@
+//! Playing a rep's clip, driven as `update` drives it, against real ffmpeg.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::test_clips::{ffmpeg, TempDir};
+
+/// An app on a 60 fps clip with one rep found on a made-up bar path, so that
+/// no tracking run is needed.
+fn app_with_a_rep(dir: &Path) -> (TrackerApp, u64, u64) {
+    let video = dir.join("lift.mp4");
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=464x832:rate=60:duration=5",
+            "-c:v",
+            "mpeg4",
+        ],
+        &video,
+    );
+    let metadata = crate::ffprobe::probe(&video).expect("probe");
+    let samples: Vec<tracker_core::Sample> = (0..300u64)
+        .map(|frame| tracker_core::Sample {
+            frame_index: frame,
+            position: tracker_core::Point::new(200.0, (150 - frame.abs_diff(150)) as f64 * 4.0),
+            source: tracker_core::Source::Tracked,
+            confidence: None,
+        })
+        .collect();
+    let timebase = tracker_core::Timebase::new(60, 1).expect("timebase");
+    let path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
+    let results = state::SessionResults::build(path.clone(), None, 0);
+    let (first, last) = results.rep_frame_bounds(0).expect("a rep");
+    let mut app = TrackerApp::empty();
+    app.load_video(video, metadata);
+    let state = app.state.as_mut().expect("state");
+    state.bar_path = Some(path);
+    state.results = Some(results);
+    (app, first, last)
+}
+
+/// One turn of `update`'s video work.
+fn turn(app: &mut TrackerApp, ctx: &egui::Context) {
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        app.drive_rep_clip(ctx);
+        app.poll_decode(ctx);
+        app.request_current_frame(ctx);
+    });
+}
+
+fn current(app: &TrackerApp) -> u64 {
+    app.state.as_ref().expect("state").current_frame
+}
+
+#[test]
+fn a_rep_clip_plays_at_the_videos_own_speed() {
+    let dir = TempDir::new("play-speed");
+    let (mut app, first, last) = app_with_a_rep(dir.path());
+    let len = last - first + 1;
+    assert!(len > 150, "rep {first}..{last} is too short to measure");
+    let ctx = egui::Context::default();
+    app.state.as_mut().expect("state").toggle_rep_clip(0);
+
+    let waiting = Instant::now();
+    while current(&app) < first + 5 {
+        turn(&mut app, &ctx);
+        assert!(waiting.elapsed() < Duration::from_secs(60), "never started");
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    let started = Instant::now();
+    let mut at = current(&app);
+    let mut forward = 0;
+    while started.elapsed() < Duration::from_secs(2) {
+        turn(&mut app, &ctx);
+        let now = current(&app);
+        assert!((first..=last).contains(&now), "frame {now} left the rep");
+        forward += (now + len - at) % len;
+        at = now;
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    let per_second = forward as f64 / started.elapsed().as_secs_f64();
+    assert!(
+        (50.0..=66.0).contains(&per_second),
+        "a 60 fps clip played at {per_second:.1} frames per second"
+    );
+}
