@@ -40,7 +40,9 @@
 <li><a href="#before">Before you start</a>
 <ul><li><a href="#need">What you need</a></li><li><a href="#install">Install the app</a></li><li><a href="#filming">How to film</a></li></ul>
 </li>
-<li><a href="#lifts">Which lifts work</a></li>
+<li><a href="#lifts">Squat, deadlift, bench press</a>
+<ul><li><a href="#find-bar">The app finds the bar</a></li><li><a href="#choose-lift">Choosing the lift</a></li><li><a href="#lift-squat">Squat</a></li><li><a href="#lift-deadlift">Deadlift</a></li><li><a href="#lift-bench">Bench press</a></li></ul>
+</li>
 <li><a href="#first-video">Your first video (app)</a>
 <ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
 </li>
@@ -54,7 +56,7 @@
 <ul><li><a href="#cli-setup">Setup</a></li><li><a href="#cli-track">track</a></li><li><a href="#cli-outputs">Output files</a></li><li><a href="#cli-compare">compare</a></li><li><a href="#cli-grade">grade</a></li><li><a href="#cli-advise">advise</a></li></ul>
 </li>
 <li><a href="#troubleshooting">Troubleshooting</a>
-<ul><li><a href="#t-ffmpeg">ffmpeg not found</a></li><li><a href="#t-mac">macOS will not open it</a></li><li><a href="#t-seed">Seed errors</a></li><li><a href="#t-px">Results in px/s</a></li><li><a href="#t-noreps">No reps</a></li><li><a href="#t-extra">Too many reps</a></li><li><a href="#t-missing">A failed rep is missing</a></li><li><a href="#t-wrong">Path is in the wrong place</a></li><li><a href="#t-paused">Tracking stopped to ask</a></li><li><a href="#t-grey">A button is grey</a></li><li><a href="#t-files">Files are old or gone</a></li><li><a href="#t-clip">A rep clip does not play</a></li><li><a href="#t-logs">Something else</a></li></ul>
+<ul><li><a href="#t-ffmpeg">ffmpeg not found</a></li><li><a href="#t-mac">macOS will not open it</a></li><li><a href="#t-seed">Seed errors</a></li><li><a href="#t-px">Results in px/s</a></li><li><a href="#t-nobar">No bar found</a></li><li><a href="#t-bar">Wrong bar found</a></li><li><a href="#t-lift">Wrong lift named</a></li><li><a href="#t-start">Counting starts late</a></li><li><a href="#t-noreps">No reps</a></li><li><a href="#t-top">Plate left the picture</a></li><li><a href="#t-extra">Too many reps</a></li><li><a href="#t-missing">A failed rep is missing</a></li><li><a href="#t-wrong">Path is in the wrong place</a></li><li><a href="#t-paused">Tracking stopped to ask</a></li><li><a href="#t-grey">A button is grey</a></li><li><a href="#t-files">Files are old or gone</a></li><li><a href="#t-clip">A rep clip does not play</a></li><li><a href="#t-logs">Something else</a></li></ul>
 </li>
 <li><a href="#limits">Known limits</a></li>
 </ul>
@@ -63,7 +65,7 @@
     <main class="guide-content" id="content" tabindex="-1">
 <p class="section-kicker">Usage guide</p>
 <h1>How to use image-tracker</h1>
-<p class="guide-lead">You film a set. You click the bar once. The app follows it and tells you how many reps you did, how deep they were and how fast the bar moved.</p>
+<p class="guide-lead">You film a set. The app looks for the bar, or you click it. The app follows it and tells you how many reps you did, how deep they were and how fast the bar moved.</p>
 <div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. Some screens and numbers differ. To match the guide, <a href="#install">build from source</a>.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
@@ -97,15 +99,61 @@ cargo build --release
 <ul>
 <li><strong>Keep the camera still.</strong> Use a tripod or lean the phone on something solid. The app cannot tell camera movement from bar movement.</li>
 <li><strong>Film from the side.</strong> The camera should look along the bar, so you see the end of the sleeve and the face of the plate.</li>
-<li><strong>Keep the whole plate in the picture for the whole set.</strong> Check the top of the lift and the bottom. In two of our test clips the plate was cut off by the top edge, and tracking failed on both.</li>
+<li><strong>Keep the whole plate in the picture for the whole set,</strong> from the lowest point of the lift to the highest. In two of our test clips the plate was cut off by the top edge, and tracking failed on both.</li>
 <li><strong>Do not let things pass in front of the plate.</strong> A short block is fine. A long one loses the bar.</li>
 <li><strong>Stop the recording without moving the phone,</strong> or cut the end off later. Picking up the camera can be counted as a rep.</li>
 <li><strong>Know your plate size.</strong> You need one real length to get metres per second. A competition plate is 450 mm. Gym plates are not all that size, so measure yours.</li>
 <li><strong>Optional: add a marker.</strong> A bright dot or a ring of tape on the bar end can be followed by colour. The <a href="#cli-advise">advise</a> command suggests a colour that your gym does not already have.</li>
 </ul>
-<h2 id="lifts">Which lifts work <a class="anchor" href="#lifts" aria-label="Link to section: Which lifts work">#</a></h2>
-<p>Today the app counts a rep as <strong>down, then up</strong>. So <strong>squats</strong> work, and they are the only lift we have tested.</p>
-<p>Choosing the lift, deadlift and bench press are being added. They get their own part of this guide when they are merged. Until then, do not rely on the counts for a deadlift: it starts by going up.</p>
+<h2 id="lifts">Squat, deadlift and bench press <a class="anchor" href="#lifts" aria-label="Link to section: Squat, deadlift and bench press">#</a></h2>
+<p>The app counts reps for three lifts. A squat and a bench press rep is <strong>down, then up</strong>. A deadlift rep is <strong>up, then down</strong>. So the app has to know which lift it is looking at.</p>
+<p>The app can find the bar and name a squat or a deadlift by itself. It can be wrong. Check what it says before you use the numbers, and choose the lift yourself when it matters. Your choice always wins. Lift naming has been tried on only a few clips and is not yet checked against positions labelled by hand.</p>
+<h3 id="find-bar">The app finds the bar <a class="anchor" href="#find-bar" aria-label="Link to section: The app finds the bar">#</a></h3>
+<p>Open a video. Before you place a Seed, the app searches the clip for a moving plate.</p>
+<ul>
+<li><!-- BANNER WORDS: check against the final app -->While it searches, the banner says <code>Finding the bar&hellip;</code> and a percentage. <strong>Cancel</strong> stops it. So does placing the Seed yourself. <strong>Track</strong> waits until the search ends.</li>
+<li><!-- BANNER WORDS: check against the final app -->When it finds one, the banner starts with <code>Proposed bar</code>, then the lift, how sure the app is, and why. A ring marks the bar on the video.</li>
+<li><!-- BANNER WORDS: check against the final app --><strong>Confirm</strong> makes the ring your Seed and jumps to its frame. Then calibrate and press <strong>Track</strong>.</li>
+<li><!-- BANNER WORDS: check against the final app --><strong>Not the bar</strong> throws the proposal away. Then click the bar yourself.</li>
+<li><!-- BANNER WORDS: check against the final app -->When it finds nothing, the banner says <code>Could not find the bar automatically &mdash; click on the bar end to seed manually</code>.</li>
+</ul>
+<p>Only a plate that moves up or down can be found. Look at the ring before you confirm: it should be on the end of <em>your</em> bar.</p>
+<h3 id="choose-lift">Choosing or correcting the lift <a class="anchor" href="#choose-lift" aria-label="Link to section: Choosing or correcting the lift">#</a></h3>
+<p><!-- BANNER WORDS: check against the final app -->Choose <strong>Squat</strong>, <strong>Bench press</strong> or <strong>Deadlift</strong> in the <strong>Lift</strong> card at the top of the side panel. With a proposal on screen, the same buttons are in the banner. Use the mouse, or <kbd>Tab</kbd> and <kbd>Enter</kbd>.</p>
+<ul>
+<li><!-- BANNER WORDS: check against the final app -->When the app is not sure, the lift says <code>Not chosen</code> and the app asks: <code>Which lift is this? Please choose.</code> or <code>Squat or bench press: please choose</code>.</li>
+<li>Until you choose, reps are counted down, then up. That is wrong for a deadlift.</li>
+<li>A Seed you place without using a proposal comes with no lift name. Choose the lift yourself.</li>
+<li>After you track from a confirmed proposal, the app may name the lift again from the whole path. It never replaces your choice.</li>
+</ul>
+<p><strong>Changing it after tracking:</strong> pick another lift on the results screen. The reps are counted again at once. You do not need to track again. You cannot change it while a job is running.</p>
+<p><strong>Files are then out of date.</strong> <!-- BANNER WORDS: check against the final app -->The app says <code>The lift changed after these files were written.</code> Press <strong>Rewrite CSV/JSON</strong> for the data files. The overlay video keeps its old rep marks until you press <strong>Re-track</strong>.</p>
+<h3 id="lift-squat">Squat <a class="anchor" href="#lift-squat" aria-label="Link to section: Squat">#</a></h3>
+<p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the lowest point to the highest, standing tall included.</p>
+<p><strong>The app by itself:</strong> finds the bar. It names a squat when the bar goes down and comes back up by at least one plate width. With less travel it asks: squat or bench press.</p>
+<p><strong>A rep:</strong> down, then up, at least 15 cm each way (40 pixels without Calibration).</p>
+<p><strong>What can go wrong:</strong></p>
+<ul>
+<li>The plate is cut off at the top. The tracker can lose the bar, and nothing tells you that reps are missing. Film again with the whole plate in the picture, or place the Seed yourself and check the path.</li>
+<li>The video first shows you still at the bottom for a second or more. It can read as a deadlift. Choose <strong>Squat</strong>.</li>
+<li>The app starts counting after your first rep. See <a href="#t-start">Counting starts late</a>.</li>
+</ul>
+<h3 id="lift-deadlift">Deadlift <a class="anchor" href="#lift-deadlift" aria-label="Link to section: Deadlift">#</a></h3>
+<p><strong>Film it:</strong> keep the camera still. Start recording with the bar resting on the floor, and leave it there for at least a second. The whole plate stays in the picture from the floor to the lockout. Stop the recording without moving the phone, or cut the end off.</p>
+<p><strong>The app by itself:</strong> finds the bar and names a deadlift when the bar starts still at its lowest point and then rises.</p>
+<p><strong>A rep:</strong> one pull from the floor. It ends when the bar is back near the floor. A hitch on the way up is still one rep. A pull that reaches the top counts even if the video ends before you put the bar down. A pull still going up when the video ends does not count.</p>
+<p><strong>What can go wrong:</strong></p>
+<ul>
+<li>The video does not first show the bar at rest on the floor, or the plate reaches the top edge. It can read as a squat. Choose <strong>Deadlift</strong>.</li>
+<li>Picking up the phone can still add a rep. See <a href="#t-extra">Too many reps</a>.</li>
+<li>You placed the Seed yourself and did not choose a lift. Choose <strong>Deadlift</strong>, or the reps are wrong.</li>
+</ul>
+<h3 id="lift-bench">Bench press <a class="anchor" href="#lift-bench" aria-label="Link to section: Bench press">#</a></h3>
+<p><strong>Bench press is not tested on real video yet.</strong> We have no bench clip. Treat its results with care and check them against the video.</p>
+<p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the chest to the lockout, and nothing blocks it.</p>
+<p><strong>The app by itself:</strong> it never names a bench press. Its path looks like a squat. The app may ask you, or it may call it a squat. Choose <strong>Bench press</strong>.</p>
+<p><strong>A rep:</strong> down, then up, counted the same way as a squat.</p>
+<p><strong>What can go wrong:</strong> we do not know yet. If the bar is not found, place the Seed yourself. If the path is wrong, see <a href="#t-wrong">The path is in the wrong place</a>.</p>
 <h2 id="first-video">Your first video in the app <a class="anchor" href="#first-video" aria-label="Link to section: Your first video in the app">#</a></h2>
 <p>The videos below are the app&rsquo;s own screenshots, played at normal speed. Faces and the gym background are pixelated for privacy; the app still read the untouched pictures. The mouse pointer is drawn in.</p>
 <p>Start the app with no file, or give it a video. The commands below assume <code>tracker-app</code> is on your <code>PATH</code>. From a download, type <code>./tracker-app</code> in the unpacked folder. From a build, type <code>./target/release/tracker-app</code> in the repository folder.</p>
@@ -118,7 +166,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p><strong>Now you see:</strong> the first frame. The side panel shows a Guide, a Status card, Tracking settings and Events.</p>
 <p>Find a frame where the bar is clear and the plate is fully in view. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>. Pick a frame just before your first rep, after you have walked out of the rack.</p>
 <h3 id="seed">2. Place the Seed <a class="anchor" href="#seed" aria-label="Link to section: 2. Place the Seed">#</a></h3>
-<p>The <strong>Seed</strong> is your click that says &ldquo;follow this&rdquo;.</p>
+<p>The <strong>Seed</strong> is your click that says &ldquo;follow this&rdquo;. If you confirmed the app&rsquo;s <a href="#find-bar">proposal</a>, you already have one: go to step 3.</p>
 <p>Press <strong>Place Seed</strong> or the <kbd>S</kbd> key. Click where the bar sleeve comes out of the plate.</p>
 <p><strong>The screen:</strong> a magnifier follows your mouse so you can aim. A box shows the small patch of picture the app will look for. Scroll to make the box bigger or smaller.</p>
 <p><strong>After the click:</strong> the Status card shows the position and which tracker the app suggests.</p>
@@ -280,7 +328,7 @@ cd try</code></pre></div>
 <p>The outputs below are from two real sets we filmed, <code>squat.mp4</code> and <code>squat-2.mp4</code>. Your numbers will be different: use the Seed and the Calibration of your own video. The app shows the scale, not the two points. For 297.8 px/m, write <code>--cal 0,0,0,297.8 --cal-length-m 1</code>.</p>
 <h3 id="cli-track">track <a class="anchor" href="#cli-track" aria-label="Link to section: track">#</a></h3>
 <p>Follow the bar, then write the data files and the overlay video.</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track &lt;video&gt; --seed-frame N --seed X,Y --out &lt;dir&gt;
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track &lt;video&gt; [--seed-frame N --seed X,Y] [--lift squat|bench|deadlift] --out &lt;dir&gt;
     [--tracker auto|template|color|circle]
     [--filter gaussian:&lt;sigma&gt; | median:&lt;k&gt;]...
     [--patch-radius N] [--search-radius N] [--min-score F]
@@ -288,6 +336,8 @@ cd try</code></pre></div>
     [--coast-limit N] [--reacquire-min-score F]
     [--cal x1,y1,x2,y2 --cal-length-m M]</code></pre></div>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody>
+<tr><td><code>--seed-frame</code>, <code>--seed</code></td><td>found by the app</td><td>Where the bar is. Give both, or neither. Only one of them is a usage error.</td></tr>
+<tr><td><code>--lift</code></td><td>not chosen</td><td><code>squat</code>, <code>bench</code> or <code>deadlift</code>. It always wins over the app&rsquo;s answer. Bench press is not tested on real video yet.</td></tr>
 <tr><td><code>--tracker</code></td><td>auto</td><td>auto picks color or template from the Seed patch. circle is only used when you ask for it, and tested badly.</td></tr>
 <tr><td><code>--filter</code></td><td>none</td><td>Noise filter. Repeat it to chain filters in the order given.</td></tr>
 <tr><td><code>--patch-radius</code></td><td>12</td><td>Half width of the square copied at the Seed, in pixels.</td></tr>
@@ -300,6 +350,27 @@ cd try</code></pre></div>
 <tr><td><code>--cal</code>, <code>--cal-length-m</code></td><td>off</td><td>Two points and the real distance between them in metres. If only one of the two flags is given, the run stays in pixels and does not warn.</td></tr>
 </tbody></table></div>
 <p><code>track</code> has no window to ask you, so it always resumes by itself from the last tracked position and counts the reseeds.</p>
+<h4>Without a Seed</h4>
+<p>Leave out both Seed flags and the app looks for the bar itself.</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track deadlift.mp4 --out out/deadlift</code></pre></div>
+<p>This is what it printed for a one-rep deadlift clip (log lines and progress lines left out, file names shortened):</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>seed proposal: frame 236 at (434.7, 709.5), plate 151.9 px, confidence 0.89
+UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
+Counting starts at 0:07.9. Earlier reps are not included.
+lift: Deadlift (starts at its lowest point and rises 2.10 plate diameters)
+deadlift.mp4: 169 points (169 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/deadlift/deadlift.csv / out/deadlift/deadlift.json / out/deadlift/deadlift.overlay.mp4
+rep 0: depth=321.000px peak=294.000px/s mean=148.154px/s (0 interpolated sample(s) excluded)
+reps -&gt; out/deadlift/deadlift.reps.csv / out/deadlift/deadlift.reps.json
+run info (UNVERIFIED) -&gt; out/deadlift/deadlift.run.json</code></pre></div>
+<ul>
+<li><code>seed proposal</code> and <code>UNVERIFIED</code>: nobody has checked this Seed. Watch the overlay video. If the Seed is wrong, give <code>--seed-frame</code> and <code>--seed</code>.</li>
+<li><code>Counting starts at</code>: printed when the Seed is 2 seconds or more into the clip.</li>
+<li><code>lift:</code> the lift and why. It can say <code>Not chosen</code> and ask you to use <code>--lift</code>. With your own Seed and no <code>--lift</code>, no lift line is printed and reps are counted down, then up.</li>
+<li>If no moving plate is found, the run stops with <code>error: no bar could be found automatically</code> and exit code 1.</li>
+</ul>
+<h4>Deadlift with your own Seed</h4>
+<p>Always add <code>--lift deadlift</code>. With your own Seed the app does not name the lift.</p>
+<div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track deadlift.mp4 --seed-frame N --seed X,Y --lift deadlift --out out/deadlift</code></pre></div>
 <h4>Example with Calibration (m/s)</h4>
 <p>The two points are the top and bottom edge of a 450 mm plate on frame 299.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track squat.mp4 \
@@ -331,12 +402,13 @@ rep 6: depth=282.000px peak=324.000px/s mean=181.319px/s (0 interpolated sample(
 rep 7: depth=286.000px peak=348.000px/s mean=178.750px/s (0 interpolated sample(s) excluded)
 reps -&gt; out/squat-2/squat-2.reps.csv / out/squat-2/squat-2.reps.json</code></pre></div>
 <h3 id="cli-outputs">Output files <a class="anchor" href="#cli-outputs" aria-label="Link to section: Output files">#</a></h3>
-<p><code>track</code> and the app write the same five files, named after the video. The app writes them next to the video; <code>track</code> writes them into <code>--out</code>. Existing files with the same name are replaced.</p>
+<p><code>track</code> and the app write the same six files, named after the video. The app writes them next to the video; <code>track</code> writes them into <code>--out</code>. Existing files with the same name are replaced.</p>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead><tbody>
 <tr><td><code>&lt;name&gt;.csv</code></td><td>One row per point of the Bar Path.</td></tr>
 <tr><td><code>&lt;name&gt;.json</code></td><td>The same, as an array of objects. Empty values are <code>null</code>.</td></tr>
 <tr><td><code>&lt;name&gt;.reps.csv</code></td><td>One row per rep.</td></tr>
 <tr><td><code>&lt;name&gt;.reps.json</code></td><td>The same, as an array of objects.</td></tr>
+<tr><td><code>&lt;name&gt;.run.json</code></td><td>How the run was made: <code>lift</code>, <code>lift_reason</code>, <code>lift_chosen_by</code> (<code>person</code> or <code>app</code>), <code>verified</code> (<code>false</code> when the command line used its own Seed), <code>seed_frame</code>, <code>seed</code>, and <code>detected_plate_px</code> when the app found the plate.</td></tr>
 <tr><td><code>&lt;name&gt;.overlay.mp4</code></td><td>Your video with the path (green), Gap segments (orange), the current position (red) and marks at rep bottoms.</td></tr>
 </tbody></table></div>
 <p>Columns of the point file:</p>
@@ -402,6 +474,7 @@ wrote out/compare.json</code></pre></div>
   suspect while absent 0  (bar absent, low-confidence position)
   coasted while absent 0
   correctly absent     0</code></pre></div>
+<p>For the clips that come with the repository, <code>--manifest groundtruth/clips.json --clip v5</code> (both flags together) also checks the lift in <code>.run.json</code> and the number of reps. <code>UNKNOWN</code> there means it cannot be judged, not that it is wrong.</p>
 <p>Only the labelled frames are scored: 10 here, not all 3453. On the other example (<code>squat-2.mp4</code>), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
 <p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>. Leave <code>x_px,y_px</code> empty for the last two.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
@@ -438,16 +511,46 @@ wrote out/compare.json</code></pre></div>
 <dt>Why</dt><dd>The app does not know how big a pixel is.</dd>
 <dt>What to do</dt><dd>Press <strong>Calibrate for m/s</strong> and click the two edges of a plate. Then press <strong>Rewrite CSV/JSON</strong> so the data files are in metres too, or <strong>Re-track</strong> to redo the overlay video as well. On the command line give both <code>--cal</code> and <code>--cal-length-m</code>.</dd>
 </dl>
+<h3 id="t-nobar">No bar found <a class="anchor" href="#t-nobar" aria-label="Link to section: No bar found">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd><!-- BANNER WORDS: check against the final app --><code>Could not find the bar automatically</code>, or <code>error: no bar could be found automatically</code>.</dd>
+<dt>Why</dt><dd>The app looks for a round plate that moves up or down. It did not see one, for example because the plate is cut off or hidden.</dd>
+<dt>What to do</dt><dd>Click the bar yourself, or give <code>--seed-frame</code> and <code>--seed</code>. Then choose the lift.</dd>
+</dl>
+<h3 id="t-bar">Wrong bar found <a class="anchor" href="#t-bar" aria-label="Link to section: Wrong bar found">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd><!-- BANNER WORDS: check against the final app -->The ring is on a rack, another plate or another person&rsquo;s bar.</dd>
+<dt>Why</dt><dd>The app guesses from what moves. It can guess wrong.</dd>
+<dt>What to do</dt><dd>Press <strong>Not the bar</strong> and click your bar. Choose the lift. On the command line, give <code>--seed-frame</code> and <code>--seed</code>.</dd>
+</dl>
+<h3 id="t-lift">Wrong lift named <a class="anchor" href="#t-lift" aria-label="Link to section: Wrong lift named">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd><!-- BANNER WORDS: check against the final app -->The banner or the <code>lift:</code> line names another lift, or the reps make no sense.</dd>
+<dt>Why</dt><dd>The app only sees the path of the bar. A squat first seen paused at the bottom can read as a deadlift. A deadlift not first seen at rest on the floor, or with the plate at the top edge, can read as a squat. A bench press can read as a squat.</dd>
+<dt>What to do</dt><dd>Choose the lift yourself, in the Lift card or with <code>--lift</code>. After tracking, the reps are counted again at once. Then <a href="#choose-lift">rewrite the files</a>.</dd>
+</dl>
+<h3 id="t-start">Counting starts late <a class="anchor" href="#t-start" aria-label="Link to section: Counting starts late">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd><!-- BANNER WORDS: check against the final app --><code>Counting starts at 0:11.7. Earlier reps are not included.</code> (with your own time).</dd>
+<dt>Why</dt><dd>The app put the Seed where it first saw the bar rest before a rep. It only follows the bar forwards from there. That is fine if you were setting up. It is not if you had already done a rep.</dd>
+<dt>What to do</dt><dd>Compare with the video. If reps came earlier, click the bar in a frame before them and track from there.</dd>
+</dl>
 <h3 id="t-noreps">No reps, or fewer than you did <a class="anchor" href="#t-noreps" aria-label="Link to section: No reps, or fewer than you did">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd><code>(no reps detected)</code>, or a short rep table.</dd>
 <dt>Why</dt><dd>A rep needs a move down and a move up of at least 15 cm each (40 pixels without Calibration). Or the tracker was not on the bar: on one test clip where the plate is cut off at the top, the path goes where the bar never went and no reps are found.</dd>
 <dt>What to do</dt><dd>Turn on <strong>Full Path</strong> or open the overlay video. If the path is wrong, see <a href="#t-wrong">below</a>.</dd>
 </dl>
+<h3 id="t-top">Reps missing because the plate left the picture <a class="anchor" href="#t-top" aria-label="Link to section: Reps missing because the plate left the picture">#</a></h3>
+<dl class="trouble">
+<dt>What you see</dt><dd>Fewer reps than you did, sometimes none. No warning.</dd>
+<dt>Why</dt><dd>When the plate goes out of the top of the picture, the tracker loses the bar. On two of our older clips, with the bar found by the app, this gave 0 of 5 and 1 of 5 reps.</dd>
+<dt>What to do</dt><dd>Film again with the whole plate in the picture. For a clip you already have, place the Seed yourself and check the path with <strong>Full Path</strong>. That may not bring the reps back.</dd>
+</dl>
 <h3 id="t-extra">Too many reps <a class="anchor" href="#t-extra" aria-label="Link to section: Too many reps">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>An extra rep at the start or the end, often shallow and fast.</dd>
-<dt>Why</dt><dd>Anything that moves the bar, or the picture, down and then up far enough is counted. That includes picking up the camera.</dd>
+<dt>Why</dt><dd>Anything that moves the bar, or the picture, far enough can be counted. That includes picking up the phone. With <strong>Deadlift</strong> chosen or named, moving the phone after the last rep should add nothing, but a movement about as big as the pull that never comes back still counts as a rep. Two of our older clips also get a false rep at the end.</dd>
 <dt>What to do</dt><dd>Cut the clip after your last rep and track the shorter file. Frame numbers at the start stay about the same when you only cut the end. In the app, <strong>Finish</strong> also stops at the point you press it.</dd>
 </dl>
 <p>We checked this on the example clip. Cutting it at 38 seconds gives 7 reps, no gaps and no reseeds:</p>
@@ -508,10 +611,15 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <li><strong>What you click matters.</strong> A clear edge or a bright marker is easier to follow than a plain dark surface in front of a dark rack. Colour tracking only helps when the marker colour stands out.</li>
 <li><strong>The app can be confidently wrong.</strong> It does not stop by itself when it is following the wrong thing.</li>
 <li><strong>One side-on view.</strong> It measures movement in the picture only. Movement towards or away from the camera is not measured.</li>
-<li><strong>No automatic bar finding and no lift type detection.</strong> You place the Seed yourself. These are planned, not built.</li>
-<li><strong>Reps are read as down, then up.</strong> Squats work. See <a href="#lifts">Which lifts work</a>.</li>
+<li><strong>Finding the bar and naming the lift are guesses.</strong> Check them. They have been tried on few clips and are not yet checked against positions labelled by hand.</li>
+<li><strong>Bench press is never named by the app and is not tested on real video.</strong></li>
+<li><strong>Phone movement can be a rep.</strong> A movement about as big as a deadlift pull that never comes back is counted, whichever lift is chosen. Picking up the phone added a false rep on two older clips.</li>
+<li><strong>A squat first seen paused at the bottom</strong> (still for a second or more, plate inside the picture) reads as a deadlift.</li>
+<li><strong>A deadlift not first seen at rest on the floor</strong>, or with the plate at the top edge, can read as a squat.</li>
+<li><strong>A plate that leaves the picture at the top</strong> loses the bar, and nothing says that reps are missing.</li>
+<li><strong>Small changes in the video can change the automatic answer.</strong> The search looks at every 4th frame. When we started it a frame or a few later, only two of eight clips always gave the same lift and number of reps. A first squat rep could be missed, a deadlift could get one false rep, and two clips that lose the bar gave other reps or another lift.</li>
 <li><strong>Speeds are estimates.</strong> They come from video frames, not from a bar sensor, and depend on your Calibration. Do not treat them as lab measurements.</li>
-<li><strong>Tested on a small set of squat clips.</strong> Two portrait clips track well (85% and 100% of labelled frames within 45 mm). Two other clips, with the plate cut off at the top, do not.</li>
+<li><strong>Tested on a small set of clips, mostly squats.</strong> Two portrait clips track well (85% and 100% of labelled frames within 45 mm). Two other clips, with the plate cut off at the top, do not.</li>
 </ul>
 
     </main>
