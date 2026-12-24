@@ -571,8 +571,9 @@ did — never a verdict on whether it was right.
 | what a button on the card does | `crates/tracker-app/src/app/guidance/actions.rs` | `carry_out` |
 | how the card and the step strip look | `crates/tracker-app/src/app/guidance/{card,step_strip,symbols}.rs` | `show` |
 | which step is done, current or in trouble | `crates/tracker-app/src/app/guidance/steps.rs` | `steps` |
-| opening a video, file and folder dialogs | `crates/tracker-app/src/app/opening.rs` | `open_video`, `OpenFailure` |
-| writing a run's files, again or elsewhere | `crates/tracker-app/src/app/state/saving.rs` | `save_again`, `set_export_folder` |
+| choosing another folder, and what is in it already | `crates/tracker-app/src/app/chosen_folder.rs` | `prompt_choose_folder`, `look_into` |
+| opening a video, the file dialog | `crates/tracker-app/src/app/opening.rs` | `open_video`, `OpenFailure` |
+| writing a run's files, again or elsewhere | `crates/tracker-app/src/app/state/saving.rs` | `save_again`, `choose_export_folder` |
 | where the bar was lost, marks on the timeline | `crates/tracker-app/src/app/state/lost_moments.rs`, `app/lost_marks.rs` | `lost_moments` |
 | `<stem>.run.json` provenance sidecar | `crates/tracker-app/src/run_info.rs` | `write_run_info`, `read_run_info` |
 | grade lift type + rep count vs manifest | `crates/tracker-app/src/grade.rs` | `lift_check`, `rep_check` |

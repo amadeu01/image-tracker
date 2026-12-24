@@ -60,7 +60,9 @@ the background; the window stays responsive.
 
 1. The card at the top of the side panel reads **"Looking for your bar"**, with
    a progress bar and a **Cancel** button. Cancelling (or placing a seed by
-   hand) stops the search and returns to manual seeding.
+   hand) stops the search and returns to manual seeding. **Place Seed** in the
+   toolbar, or **Move the bar** while you set the scale, asks for the bar once
+   more; **Search again** there removes the bar and starts the search.
 2. If it finds a moving plate, the card asks **"Is this your bar?"** and a ring
    is drawn on the frame at the proposed spot, with a label that says how sure
    the app is and which lift it sees. Nothing is a Seed yet. If you were
@@ -461,7 +463,7 @@ result.
    tracking continues by itself from the last tracked position.
    *Expected*: the events list logs "auto-resumed" and the run goes on. Then
    untick "Auto-resume on brief loss" (Tracking settings) and track again.
-   *Expected*: tracking pauses and the card says "The bar is lost at M:SS". A
+   *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
    click on the bar in that picture goes on at once; "Search on" goes on
    without a click, "Finish here" keeps what there is. The timeline marks the
    place with "Bar lost".

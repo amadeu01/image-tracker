@@ -952,6 +952,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_search_waits_for_jobs_and_leaves_the_bar_of_results_alone() {
+        let mut state = state_with_proposal(LiftType::Squat);
+        let seed = state.confirm_proposal();
+        state.job = Job::Benchmarking {
+            handle: super::super::test_support::dummy_benchmark_handle(&state),
+            progress: None,
+        };
+        state.search_again();
+        assert_eq!(state.seed, seed, "a job runs");
+        state.job = Job::Idle;
+        assert!(state.can_search_again());
+
+        let mut reviewed = super::super::test_support::state_in_review();
+        assert!(reviewed.is_idle());
+        reviewed.search_again();
+        assert!(reviewed.seed.is_some() && reviewed.results.is_some());
+        assert!(!reviewed.is_finding_bar());
+    }
+
+    #[test]
     fn unknown_frame_count_falls_back_to_manual_seeding() {
         let mut state = AppState::new(PathBuf::from("x.mp4"), meta(None));
         state.start_prepass();

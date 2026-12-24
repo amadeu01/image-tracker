@@ -327,8 +327,8 @@ methods that keep the `Job` invariant.
 ### The card: one place that says what to do
 
 The person reads one card at the top of the side panel, and a strip of four
-steps (Bar, Scale, Track, Results). Both are worked out anew on every UI frame
-from the window's state and hold none of their own:
+steps (Bar, Scale, Track, Results). Both are worked out anew once in every UI
+frame from the window's state and hold none of their own:
 
 - `guidance(app)` in `app/guidance/mod.rs` gives the card: its `Kind` (Your
   turn, Working, Check this, Stopped, Done), a title, a sentence, and the
@@ -337,8 +337,8 @@ from the window's state and hold none of their own:
   `steps.rs` gives the strip.
 - Cards are found in order of importance and the first is shown. A later one
   that is a problem (Check this, Stopped) is not dropped: it is listed under
-  "Also check" with its main button. So an error hides neither the next step
-  nor another error.
+  "Also check" with its main button, and so is what any later card lists under
+  itself. So an error hides neither the next step nor another error.
 - `actions.rs` is the only place that carries an action out. A button that
   cannot work now is greyed and says why.
 - **Guidance and error texts are written here only**, except the question in
@@ -350,7 +350,11 @@ from the window's state and hold none of their own:
   scrolling panel, so no message moves the picture under a click.
 
 `state/saving.rs` writes the files, again or to another folder when that
-failed. `state/lost_moments.rs` says where the bar was lost; the card counts
+failed. Failures of the data files and the overlay are kept apart from those of
+the rep clips, and each ends only when those files are written.
+`chosen_folder.rs` asks for the folder and looks into it on a thread before it
+is used, so that nothing there is replaced without a question.
+`state/lost_moments.rs` says where the bar was lost; the card names and counts
 these moments and `lost_marks.rs` draws them on the timeline. Design:
 [guidance card](superpowers/specs/2026-12-24-guidance-card-design.md).
 

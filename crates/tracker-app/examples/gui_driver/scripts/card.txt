@@ -13,6 +13,12 @@ click Squat
 waitfor Set the scale or start tracking
 click Set the scale
 waitfor Click the top edge of the plate
+click Move the bar
+waitfor Click the end of your bar
+click Placing Seed
+waitfor Set the scale or start tracking
+click Set the scale
+waitfor Click the top edge of the plate
 video 276,120
 waitfor Now click the bottom edge
 click Undo first click

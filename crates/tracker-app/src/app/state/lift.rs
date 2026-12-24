@@ -813,7 +813,7 @@ mod tests {
         let mut state = state_with(LiftType::Squat, None);
         state.confirm_proposal().unwrap();
         state.toggle_placing_seed();
-        assert!(state.place_seed(Point::new(20.0, 34.0)));
+        assert!(state.place_seed(Point::new(75.0, 34.0)));
         assert_eq!(state.lift(), LiftType::Squat);
         state.note_run_start(state.seed.unwrap());
         let info = state.run_info(LiftType::Squat).unwrap();
