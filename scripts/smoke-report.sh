@@ -147,7 +147,7 @@ echo "$CHECK2_STATUS ($CHECK2_DETAIL)"
 # --- check 3: v4 accuracy ---------------------------------------------------
 echo
 echo "== check 3: v4 headless track accuracy vs ground truth =="
-grade_track "$V4" 300 "243,120" "groundtruth/v4.csv" 90
+grade_track "$V4" 299 "243,120" "groundtruth/v4.csv" 90
 CHECK3_STATUS="$GRADE_STATUS"; CHECK3_DETAIL="$GRADE_DETAIL"; V4_FILES="$GRADE_FILES"
 echo "$CHECK3_STATUS ($CHECK3_DETAIL)"
 
