@@ -166,6 +166,24 @@ run
 want "EXCEPTIONS: 1 found."
 want 'test `app` has fewer assertions'
 
+# A test outside the file it tests mutates nothing, so every change under tests/
+# has to be named: data and helpers hold rules too, not only `#[test]` bodies.
+mkdir -p crates/core/tests/recorded
+printf '1 2 3\n' > crates/core/tests/recorded/bar.txt
+printf 'const WANT: u8 = 8;\n#[test]\nfn rule() { assert_eq!(run(), WANT); }\n' \
+  > crates/core/tests/rules.rs
+git_ add -A
+git_ commit -qm fourth
+git_ branch -qf base
+printf '1 2 4\n' > crates/core/tests/recorded/bar.txt
+sed -i.bak 's/u8 = 8/u8 = 7/' crates/core/tests/rules.rs
+rm crates/core/tests/rules.rs.bak
+run
+want "EXCEPTIONS: none."
+want '### Existing tests whose code changed'
+want '`crates/core/tests/recorded/bar.txt`'
+want '`crates/core/tests/rules.rs`'
+
 if [ "$FAILURES" -ne 0 ]; then
   cat out.md
   echo "== list-exceptions test FAILED: $FAILURES assertion(s) =="

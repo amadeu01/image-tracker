@@ -10,6 +10,7 @@ Functions of the same name in one file are one unit, on both sides.
     units   LIST MISSED               the units with a miss
     patterns LIST UNITS               a `--re` pattern for each of their mutants
     covered LIST UNITS MUTANTS        exit 0 when a run has tested all of them
+    keep    LIST UNITS MISSED         the misses that are in the units
     todo    UNITS CACHE               the units with no base result yet
     split   LIST MISSED UNITS CACHE   keeps the base result of each unit
     cached  UNITS CACHE               what the base missed in the units
@@ -85,6 +86,14 @@ def covered(listed, units_path, tested):
     sys.exit(0 if names <= {m["name"] for m in load(tested)} else 1)
 
 
+def keep(listed, units_path, missed):
+    wanted = set(read_units(units_path))
+    names = {m["name"] for m in load(listed) if in_units(m, wanted)}
+    for name in lines(missed):
+        if name in names:
+            print(name)
+
+
 def todo(units_path, cache):
     for unit in read_units(units_path):
         if not os.path.exists(cache_file(cache, unit)):
@@ -108,7 +117,7 @@ def cached(units_path, cache):
 
 
 if __name__ == "__main__":
-    commands = {f.__name__: f for f in (units, patterns, covered, todo, split, cached)}
+    commands = {f.__name__: f for f in (units, patterns, covered, keep, todo, split, cached)}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](*sys.argv[2:])

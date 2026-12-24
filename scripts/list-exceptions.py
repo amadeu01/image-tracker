@@ -11,7 +11,8 @@ Markdown:
   * changes to the files that hold the rules;
   * tests that were removed or newly ignored or that assert less, and modules
     no longer compiled;
-  * for information only, existing tests whose code changed.
+  * for information only, existing tests whose code changed, and every changed
+    file under a crate's `tests/`.
 
 Anything in the first three groups means that the pull request waits for the
 owner. That is said on the marker line, which starts with `EXCEPTIONS:`. The
@@ -314,6 +315,14 @@ def compare(base):
         for key in sorted(new_exceptions_of(old_exceptions, new_exceptions))
     ]
     removed, changed = [], []
+    # A test under tests/ mutates nothing, and its data and helpers hold rules as
+    # much as its `#[test]` bodies do: name every change there, for a person to
+    # read.
+    changed += [
+        f"{show(p)}: file under tests/ changed or removed"
+        for p in paths
+        if fnmatch.fnmatchcase(p, "crates/*/tests/*") and before(base, p)
+    ]
     for key, olds in sorted(old_tests.items()):
         news = new_tests.get(key, [])
         for path, _, _ in olds[len(news) :]:

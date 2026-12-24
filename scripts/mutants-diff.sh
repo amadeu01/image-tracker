@@ -176,7 +176,10 @@ sed 's/\t/: /' "$OUT/units.txt"
 # The run on the changed lines may have tested all of these functions already.
 if ! select_ covered "$OUT/list.json" "$OUT/units.txt" "$OUT/mutants.out/mutants.json"; then
   echo "Mutating the whole of these functions."
-  args_for "$OUT/list.json" "$OUT/units.txt"
+  if ! args_for "$OUT/list.json" "$OUT/units.txt"; then
+    echo "No mutant was selected in the functions with a miss: the check is broken."
+    exit 1
+  fi
   whole_status=0
   cargo mutants --package "$PACKAGE" "${args[@]}" \
     --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/whole-run" || whole_status=$?
@@ -184,7 +187,17 @@ if ! select_ covered "$OUT/list.json" "$OUT/units.txt" "$OUT/mutants.out/mutants
     echo "cargo mutants failed on the whole functions (exit $whole_status)."
     exit "$whole_status"
   fi
-  MISSED="$OUT/whole-run/mutants.out/missed.txt"
+  if ! select_ covered "$OUT/list.json" "$OUT/units.txt" \
+    "$OUT/whole-run/mutants.out/mutants.json"; then
+    echo "The second run did not test all of those functions: the check is broken."
+    exit 1
+  fi
+  # Both runs count: the second must not wipe out a miss that it catches by
+  # chance. `--re` does not filter every kind of mutant ("delete field"), so
+  # only the misses of these functions are kept.
+  LC_ALL=C sort -u "$MISSED" "$OUT/whole-run/mutants.out/missed.txt" >"$OUT/both.txt"
+  select_ keep "$OUT/list.json" "$OUT/units.txt" "$OUT/both.txt" >"$OUT/now-missed.txt"
+  MISSED="$OUT/now-missed.txt"
 fi
 
 # What the base already misses in those functions. One that is new or renamed has

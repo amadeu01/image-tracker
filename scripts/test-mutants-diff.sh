@@ -3,7 +3,8 @@
 # `cargo` knows which mutants each side has and which of them its tests miss.
 #
 # A mutant is written `function/replacement/line/verdict`, the verdict being
-# `missed` or `caught`, with `*` after the line's number when it is on a changed
+# `missed`, `caught`, or `flaky` (missed on the changed lines, caught when the
+# function is run again), with `*` after the line's number when it is on a changed
 # line: `rep/+ with -/9*/missed`.
 set -euo pipefail
 
@@ -55,7 +56,9 @@ if in_diff:
     mutants = [m for m in mutants if m[1] or whole]
 wanted = values("--re")
 if wanted:
-    mutants = [m for m in mutants if any(re.search(w, m[0]["name"]) for w in wanted)]
+    # As cargo-mutants 27.1.0 does: `--re` does not filter "delete field".
+    mutants = [m for m in mutants if "delete field" in m[0]["name"]
+               or any(re.search(w, m[0]["name"]) for w in wanted)]
 elif not in_diff and "--list" not in args:
     sys.exit("stub: a run without any filter")
 
@@ -64,12 +67,15 @@ if "--list" in args:
     sys.exit(0)
 
 run = side if side == "base" else ("changed" if in_diff else "functions")
+if run == "functions" and os.path.exists(f"{stub}/nothing"):
+    mutants = []
 with open(f"{stub}/runs", "a") as handle:
     for m in mutants:
         handle.write(f"{run}: {m[0]['name']}\n")
 out = values("--output")[0] + "/mutants.out"
 os.makedirs(out, exist_ok=True)
-missed = [m[0]["name"] for m in mutants if m[2] == "missed"]
+bad = ("missed", "flaky") if run == "changed" else ("missed",)
+missed = [m[0]["name"] for m in mutants if m[2] in bad]
 with open(f"{out}/missed.txt", "w") as handle:
     handle.write("".join(f"{n}\n" for n in missed))
 with open(f"{out}/mutants.json", "w") as handle:
@@ -163,6 +169,28 @@ case_ "an old miss, first run" 0 "a/+ with -/1*/missed" "a/+ with -/1/missed"
 : >"$STUB/runs"
 run || true
 if ran base a; then fail "the base was mutated again"; else echo "  ok: the base result is cached"; fi
+
+# The second run adds to the first: it must not wipe out a miss.
+case_ "a miss that the second run catches by chance" 2 \
+  "a/+ with -/9*/flaky;a/+ with -/3/caught" "a/+ with -/3/caught"
+rm -rf "$STUB" target
+mkdir -p "$STUB"
+printf 'a/+ with -/9*/missed\na/+ with -/3/caught\n' >"$STUB/head"
+printf 'a/+ with -/3/caught\n' >"$STUB/base"
+echo 0 >"$STUB/status"
+touch "$STUB/nothing"
+status=0
+run || status=$?
+if [ "$status" -ne 0 ] && grep -q 'did not test' "$WORK/out.txt"; then
+  echo "  ok: a second run that tests nothing fails"
+else
+  fail "a second run that tests nothing: exit $status"
+fi
+
+# `--re` lets "delete field" through: one in a function without a miss is not new.
+case_ "an old delete-field miss in a function left alone" 0 \
+  "a/+ with -/9*/missed;a/+ with -/3/caught;z/delete field f/40/missed" \
+  "a/+ with -/9/missed;a/+ with -/3/caught;z/delete field f/40/missed"
 
 # The summary says when a run was cut short, so that a short list is not read as
 # a clean one. CI limits the app's run to 15 minutes.
