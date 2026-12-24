@@ -6,7 +6,8 @@
 #
 # One line per step. The output of each step is in target/check/<step>.log, and
 # the end of it is printed when a step fails. Every step runs, even after a
-# failure. The exit code is 0 only if all of them passed. Needs ffmpeg.
+# failure. The exit code is 0 only if all of them passed. Needs ffmpeg and
+# cargo-mutants 27.1.0 (cargo install --locked cargo-mutants --version 27.1.0).
 #
 # Keep the steps in line with .github/workflows/ci.yml. CI uses the latest
 # stable Rust: an older local one can miss a newer Clippy warning.
@@ -55,6 +56,7 @@ step build-release cargo build --workspace --release
 step smoke-gate-test ./scripts/test-smoke-gate.sh
 step exceptions-test ./scripts/test-list-exceptions.sh
 step smoke-accuracy smoke
+step mutants-core ./scripts/mutants-diff.sh core origin/main
 
 # Not a pass or a fail: what this change does to get around the rules. If the
 # list is not empty, the pull request waits for the owner.
