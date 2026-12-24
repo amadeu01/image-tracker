@@ -81,7 +81,8 @@ pub mod education {
     pub const TIP_SEARCH_RADIUS: &str =
         "How far (px) around the last position each frame is searched. \
          Must exceed the object's fastest per-frame movement; larger is \
-         slower and riskier for look-alike locks.";
+         slower and riskier for look-alike locks. Until you change it, \
+         Template uses the value shown and Color uses 25.";
     pub const TIP_MIN_SCORE: &str = "Minimum match score for a frame to count as Found — below it \
          the frame is a Miss (object lost) and a gap opens.";
     pub const TIP_UPDATE_THRESHOLD: &str =
@@ -265,14 +266,20 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                             super::state::PATCH_RADIUS_RANGE,
                             education::TIP_PATCH_RADIUS,
                         );
-                        advanced_tuning_row(
+                        let mut search_radius = state
+                            .settings()
+                            .search_radius
+                            .unwrap_or(crate::tracking::DEFAULT_SEARCH_RADIUS);
+                        if advanced_tuning_row(
                             ui,
                             "search radius (px)",
-                            &mut state.settings_mut().search_radius,
+                            &mut search_radius,
                             1.0,
                             5..=200,
                             education::TIP_SEARCH_RADIUS,
-                        );
+                        ) {
+                            state.settings_mut().search_radius = Some(search_radius);
+                        }
                         advanced_tuning_row_f64(
                             ui,
                             "min score",
@@ -414,12 +421,14 @@ fn advanced_tuning_row(
     speed: f64,
     range: std::ops::RangeInclusive<u32>,
     hover: &str,
-) {
+) -> bool {
     ui.horizontal(|ui| {
         ui.weak(format!("{label}:"));
         ui.add(egui::DragValue::new(value).speed(speed).range(range))
-            .on_hover_text(hover);
-    });
+            .on_hover_text(hover)
+            .changed()
+    })
+    .inner
 }
 
 fn advanced_tuning_row_f64(
