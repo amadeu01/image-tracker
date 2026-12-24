@@ -755,11 +755,11 @@ mod tests {
         assert_eq!(reps[0].order, PhaseOrder::ConcentricFirst);
         assert_eq!(reps[0].eccentric_start, 10);
         assert_eq!(reps[0].bottom, 39);
-        assert_eq!(reps[0].concentric_end, 68);
+        assert_eq!(reps[0].concentric_end, 67);
         assert_eq!(reps[0].concentric_span(), 10..=39);
         assert_eq!(reps[0].bottom_index(), 10);
         assert_eq!(reps[0].turn_index(), 39);
-        assert_eq!(reps[0].eccentric_span(), 39..=68);
+        assert_eq!(reps[0].eccentric_span(), 39..=67);
     }
 
     /// Owner ruling 2026-10-28: each pull is a rep, even when the bar only
@@ -777,9 +777,9 @@ mod tests {
             let s = 10 + 60 * k;
             assert_eq!(rep.order, PhaseOrder::ConcentricFirst);
             assert_eq!(rep.concentric_span(), s..=s + 29);
-            assert_eq!(rep.eccentric_span(), s + 29..=s + 58);
+            assert_eq!(rep.eccentric_span(), s + 29..=s + 57);
             assert_eq!(rep.bottom_index(), s);
-            assert_eq!(rep.end_index(), s + 58);
+            assert_eq!(rep.end_index(), s + 57);
         }
     }
 
@@ -827,7 +827,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].concentric_span(), 10..=41);
         assert_eq!(reps[0].turn_index(), 41);
-        assert_eq!(reps[0].eccentric_span(), 41..=72);
+        assert_eq!(reps[0].eccentric_span(), 41..=71);
     }
 
     #[test]
@@ -841,7 +841,7 @@ mod tests {
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[1].concentric_span(), 70..=101);
-        assert_eq!(reps[1].end_index(), 132);
+        assert_eq!(reps[1].end_index(), 131);
     }
 
     #[test]
@@ -867,9 +867,9 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 94);
-        assert_eq!(reps[1].end_index(), 152);
+        assert_eq!(reps[1].end_index(), 151);
     }
 
     #[test]
@@ -894,7 +894,7 @@ mod tests {
         vys.extend(leg(-200.0, 30));
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 70);
         assert_eq!(reps[1].turn_index(), 99);
         assert_eq!(reps[1].end_index(), 99);
@@ -947,7 +947,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].concentric_span(), 10..=43);
-        assert_eq!(reps[0].end_index(), 72);
+        assert_eq!(reps[0].end_index(), 71);
     }
 
     /// `n` samples ramping linearly from `a` to `b`, both inclusive.
@@ -1001,10 +1001,10 @@ mod tests {
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].turn_index(), 42);
-        assert_eq!(reps[0].end_index(), 73);
+        assert_eq!(reps[0].end_index(), 72);
         assert_eq!(reps[1].start_frame_index(), 81);
         assert_eq!(reps[1].turn_index(), 113);
-        assert_eq!(reps[1].end_index(), 144);
+        assert_eq!(reps[1].end_index(), 143);
     }
 
     /// Slow sustained drift after the set (the lifter walking away) is below
@@ -1018,7 +1018,7 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 1);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
     }
 
     #[test]
@@ -1055,11 +1055,12 @@ mod tests {
         assert_eq!(sq.eccentric_span(), 5..=20);
     }
 
-    // ---- task 13c: 95% lowering end, blips inside a lowering ----
+    // ---- task 13c: the lowering's end, blips inside a lowering ----
 
     /// Trailing noise above the dead-band after a clean lowering must not
     /// stretch the rep. Lowering = samples 40..=69 at 200 px/s (6.67 px per
-    /// step, 193.3 px total); 95% = 183.7 px is first reached at 40 + 28 = 68.
+    /// step); the bar is back within a tenth of the pull's 196.7 px at
+    /// sample 67.
     #[test]
     fn tail_noise_after_the_lowering_does_not_stretch_the_rep() {
         let mut vys = vec![0.0; 10];
@@ -1069,7 +1070,7 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].start_frame_index(), 10);
         assert_eq!(reps[0].turn_index(), 39);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
     }
 
     /// Mirror of v5: lowering, a ~5 px Ascending blip, lowering continues.
@@ -1104,7 +1105,7 @@ mod tests {
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
         assert_eq!(reps[0].concentric_span(), 10..=39);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         // Ascending, Idle, Ascending is one pull whatever the gap (unchanged
         // sticking-point rule), so the blip is absorbed into the next pull's
         // start; it is never a rep of its own and the neighbours stay apart.
@@ -1124,7 +1125,7 @@ mod tests {
         vys.extend(vec![0.0; 10]);
         let reps = segment_reps_for_lift(LiftType::Deadlift, &series(&vys), default_config());
         assert_eq!(reps.len(), 2);
-        assert_eq!(reps[0].end_index(), 68);
+        assert_eq!(reps[0].end_index(), 67);
         assert_eq!(reps[1].start_frame_index(), 70);
         assert_eq!(reps[1].turn_index(), 108);
         assert_eq!(reps[1].end_index(), 137);

@@ -62,7 +62,8 @@ pub(crate) fn segment(velocity: &[VelocitySample], config: RepSegmentationConfig
                 } else {
                     runs[p].end
                 };
-                (turn, lowering_end(velocity, lowering))
+                let end = rep_end(velocity, &height, start, runs[p].end, lowering);
+                (turn, end.0)
             } else {
                 (runs[p].end, runs[p].end)
             };
@@ -159,6 +160,43 @@ fn pull_start(velocity: &[VelocitySample], height: &[f64], pull: &[Run]) -> usiz
         }
     }
     start
+}
+
+/// A rest this long on the way down ends the search for the rep's end: what
+/// comes after it (the phone being picked up) is never part of the rep.
+const END_REST_SECONDS: f64 = 1.0;
+
+/// Last sample of the rep whose pull runs from `start` to `top` and whose
+/// `lowering` holds a Descending run, and whether the bar came back to the
+/// floor. It ends where the bar is first back within `FLOOR_TOLERANCE` of the
+/// pull's height; otherwise (blocks, a tilted camera, a bar that settles
+/// elsewhere) where the lowering is done. Both stop at the first rest of
+/// `END_REST_SECONDS` once the bar is half way down: a wobble and a long
+/// lockout before that do not end anything.
+fn rep_end(
+    velocity: &[VelocitySample],
+    height: &[f64],
+    start: usize,
+    top: usize,
+    lowering: &[Run],
+) -> (usize, bool) {
+    let rise = height[top] - height[start];
+    let half_way_down = height[top] - NEW_PULL_DROP * rise;
+    let cut = lowering
+        .iter()
+        .position(|r| {
+            r.phase == Phase::Idle
+                && seconds(velocity, r) >= END_REST_SECONDS
+                && height[r.start] <= half_way_down
+        })
+        .unwrap_or(lowering.len());
+    let lowering = &lowering[..cut];
+    let floor = height[start] + FLOOR_TOLERANCE * rise;
+    let until = lowering.last().map_or(top, |r| r.end);
+    match (top + 1..=until).find(|&k| height[k] <= floor) {
+        Some(back) => (back, true),
+        None => (lowering_end(velocity, lowering), false),
+    }
 }
 
 /// Fraction of a deadlift lowering's total travel after which the rep is
@@ -376,5 +414,76 @@ mod tests {
             ],
         );
         assert_eq!(reps(&v).len(), 2);
+    }
+
+    /// Rest, a 1 s pull from 500 to 200, lockout.
+    fn pulled(then: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let mut knots = vec![(1.0, 500.0), (1.0, 200.0), (0.5, 200.0)];
+        knots.extend_from_slice(then);
+        reps(&path(500.0, &knots))
+    }
+
+    #[test]
+    fn a_rep_ends_when_the_bar_is_back_within_a_tenth_of_the_floor() {
+        // Lowered in 1.5 s from 2.5 s: within 30 px of the floor at 3.85 s.
+        let r = pulled(&[(1.5, 500.0), (1.0, 500.0)]);
+        assert_eq!(r.len(), 1);
+        assert_near(r[0].1, 3.85);
+    }
+
+    #[test]
+    fn a_phone_moved_afterwards_does_not_make_the_rep_longer() {
+        let r = pulled(&[(1.5, 500.0), (3.0, 500.0), (1.0, 900.0), (1.0, 900.0)]);
+        assert_eq!(r.len(), 1);
+        assert_near(r[0].1, 3.85);
+    }
+
+    #[test]
+    fn a_bar_that_settles_19_percent_of_the_pull_below_the_start_ends_on_the_floor() {
+        let r = pulled(&[(1.5, 557.0), (3.0, 557.0)]);
+        assert_eq!(r.len(), 1);
+        assert_near(r[0].1, 3.63);
+    }
+
+    #[test]
+    fn blocks_and_a_deficit_count_from_where_the_pull_started() {
+        for (floor, top) in [(400.0, 200.0), (600.0, 200.0)] {
+            let v = path(
+                floor,
+                &[
+                    (1.0, floor),
+                    (1.0, top),
+                    (0.5, top),
+                    (1.5, floor),
+                    (1.0, floor),
+                ],
+            );
+            let r = reps(&v);
+            assert_eq!(r.len(), 1, "{r:?}");
+            assert_near(r[0].1, 3.85);
+        }
+    }
+
+    #[test]
+    fn a_bar_that_never_comes_back_ends_at_the_first_rest_on_the_way_down() {
+        // Settles a fifth of the way up (a tilted camera); the phone is moved
+        // 3 s later, past where the pull started.
+        let r = pulled(&[(1.5, 440.0), (3.0, 440.0), (1.0, 700.0), (1.0, 700.0)]);
+        assert_eq!(r.len(), 1);
+        assert!(r[0].1 > 3.5 && r[0].1 <= 4.0, "{r:?}");
+    }
+
+    #[test]
+    fn a_wobble_and_a_long_rest_at_the_lockout_do_not_end_the_rep() {
+        let r = pulled(&[(0.4, 220.0), (1.5, 220.0), (1.5, 500.0), (1.0, 500.0)]);
+        assert_eq!(r.len(), 1);
+        assert!(r[0].1 > 4.5, "{r:?}");
+    }
+
+    #[test]
+    fn a_slow_camera_drift_after_the_set_adds_nothing() {
+        let r = pulled(&[(1.5, 500.0), (10.0, 560.0), (10.0, 470.0)]);
+        assert_eq!(r.len(), 1);
+        assert_near(r[0].1, 3.85);
     }
 }
