@@ -17,8 +17,9 @@ use crate::velocity::velocity_series;
 const VELOCITY_WINDOW: usize = 5;
 
 /// What the whole `path` says about the lift, or `None` when it says nothing:
-/// no plate size, no rep, or a bar that rises from a rest until the top edge
-/// hides its plate, which is a deadlift or a squat first seen at the bottom.
+/// no plate size, no rep, or a bar that first goes up and may be a deadlift or
+/// a squat first seen at the bottom: from a rest until the top edge hides its
+/// plate, or without a rest.
 pub fn lift_from_path(
     path: &[PathPoint],
     plate_diameter_px: f64,
@@ -41,7 +42,8 @@ pub fn lift_from_path(
     let first_move = track.iter().find(|p| {
         (p.position.y - start_y).abs() >= config.deadlift_min_rise_plates() * plate_diameter_px
     });
-    if rests_at_start(&track, still) && first_move.is_some_and(|p| p.position.y < start_y) {
+    let up_first = first_move.is_some_and(|p| p.position.y < start_y);
+    if up_first && rests_at_start(&track, still) {
         return (first_pull_top(&track, still) >= plate_diameter_px / 2.0).then(|| {
             LiftClassification {
                 lift: LiftType::Deadlift,
@@ -52,6 +54,9 @@ pub fn lift_from_path(
     }
 
     let cut_off = cut_off_squat(&track, config);
+    if up_first {
+        return cut_off;
+    }
     let Some(travel) = usual_rep_travel(path, still) else {
         return cut_off;
     };
@@ -162,11 +167,10 @@ mod tests {
     }
 
     #[test]
-    fn a_squat_first_seen_on_its_way_down_or_up_is_a_squat() {
-        let mut moves = vec![(0.4, 390.0), (1.5, 200.0), (1.0, 200.0)];
+    fn a_squat_first_seen_early_on_its_way_down_is_a_squat() {
+        let mut moves = vec![(1.0, 390.0), (1.5, 200.0), (1.0, 200.0)];
         moves.extend(reps(190.0, 2));
-        assert_eq!(lift(&path(340.0, &moves)), Some(LiftType::Squat));
-        assert_eq!(lift(&path(390.0, &moves[1..])), Some(LiftType::Squat));
+        assert_eq!(lift(&path(250.0, &moves)), Some(LiftType::Squat));
     }
 
     #[test]
@@ -185,6 +189,19 @@ mod tests {
         assert_eq!(lift(&path(700.0, &one)), Some(LiftType::Deadlift));
         let more = [&one[..], &one[..], &[(0.5, 60.0), (0.5, 900.0)]].concat();
         assert_eq!(lift(&path(700.0, &more)), Some(LiftType::Deadlift));
+    }
+
+    /// Without a rest at the start it cannot be told from a squat first seen
+    /// at the bottom, so the answer given before tracking has to stay.
+    #[test]
+    fn a_bar_first_pulled_up_without_a_rest_is_not_named_from_its_reps() {
+        let pull = [(1.0, 550.0), (0.5, 550.0), (1.0, 700.0), (0.5, 700.0)];
+        let set = [&[(0.5, 700.0)], &pull[..], &pull[..], &pull[..]].concat();
+        assert_eq!(answer(&path(700.0, &set)), None);
+        // The same set, first seen while the bar is being put down.
+        assert_eq!(answer(&path(660.0, &set)), None);
+        let squat = [&[(1.5, 200.0), (1.0, 200.0)], &reps(190.0, 2)[..]].concat();
+        assert_eq!(answer(&path(390.0, &squat)), None);
     }
 
     #[test]
