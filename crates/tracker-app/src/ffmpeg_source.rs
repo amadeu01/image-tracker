@@ -12,7 +12,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
-use tracker_core::{Frame, FrameSource};
+use tracker_core::{Frame, FrameError, FrameSource};
 
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
@@ -33,6 +33,9 @@ pub enum FfmpegDecodeError {
     ShortRead { expected: usize, got: usize },
     /// The child process exited with a non-zero status.
     ProcessFailed { stderr: String },
+    /// The bytes read do not make a frame of the expected size. That would be
+    /// a bug in this adapter.
+    BadFrame(FrameError),
 }
 
 impl std::fmt::Display for FfmpegDecodeError {
@@ -52,6 +55,7 @@ impl std::fmt::Display for FfmpegDecodeError {
             FfmpegDecodeError::ProcessFailed { stderr } => {
                 write!(f, "ffmpeg exited with an error: {stderr}")
             }
+            FfmpegDecodeError::BadFrame(e) => write!(f, "ffmpeg gave a bad frame: {e}"),
         }
     }
 }
@@ -207,14 +211,9 @@ impl<R: Read> FrameSource for FfmpegFrameSource<R> {
 
     fn next_frame(&mut self) -> Result<Option<Frame>, Self::Error> {
         match self.read_frame_bytes()? {
-            Some(bytes) => {
-                let frame = Frame::new(self.width, self.height, bytes)
-                    // Buffer length is exactly frame_len by construction; a
-                    // mismatch here would be a bug in this adapter, not a
-                    // recoverable runtime condition.
-                    .unwrap_or_else(|e| unreachable!("frame_len invariant violated: {e}"));
-                Ok(Some(frame))
-            }
+            Some(bytes) => Frame::new(self.width, self.height, bytes)
+                .map(Some)
+                .map_err(FfmpegDecodeError::BadFrame),
             None => Ok(None),
         }
     }
@@ -226,10 +225,9 @@ impl FfmpegFrameSource<ChildStdout> {
     /// method when driving a spawned process to completion.
     pub fn next_frame_checked(&mut self) -> Result<Option<Frame>, FfmpegDecodeError> {
         match self.read_frame_bytes()? {
-            Some(bytes) => Ok(Some(
-                Frame::new(self.width, self.height, bytes)
-                    .unwrap_or_else(|e| unreachable!("frame_len invariant violated: {e}")),
-            )),
+            Some(bytes) => Frame::new(self.width, self.height, bytes)
+                .map(Some)
+                .map_err(FfmpegDecodeError::BadFrame),
             None => {
                 self.reap()?;
                 Ok(None)

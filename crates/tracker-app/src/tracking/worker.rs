@@ -113,15 +113,21 @@ fn run_tracking_worker(
         }
     };
 
-    // The circle tracker (17.5) is never chosen by `Auto`
-    // (`suggest_tracker`'s heuristic has no circular-edge detector yet, see
-    // `TrackerSelection::Circle`'s doc comment) — built directly here,
-    // bypassing the `TrackerKind` resolution the other two trackers share,
-    // but still feeding into the same session/loop/export path below.
-    if tracker_selection == TrackerSelection::Circle {
-        tracing::info!(kind = "circle", auto = false, "tracker kind resolved");
-        let tracker =
-            match CircleTracker::new(&seed_frame, seed_position, default_circle_tracker_config()) {
+    let resolved_kind = match tracker_selection {
+        TrackerSelection::Template => TrackerKind::Template,
+        TrackerSelection::Color => TrackerKind::Color,
+        // The circle tracker (17.5) is never chosen by `Auto`
+        // (`suggest_tracker`'s heuristic has no circular-edge detector yet, see
+        // `TrackerSelection::Circle`'s doc comment) — built directly here,
+        // bypassing the `TrackerKind` resolution the other two trackers share,
+        // but still feeding into the same session/loop/export path below.
+        TrackerSelection::Circle => {
+            tracing::info!(kind = "circle", auto = false, "tracker kind resolved");
+            let tracker = match CircleTracker::new(
+                &seed_frame,
+                seed_position,
+                default_circle_tracker_config(),
+            ) {
                 Ok(t) => AnyTracker::Circle(t),
                 Err(e) => {
                     tracing::error!(error = ?e, "no circle found at seed");
@@ -131,24 +137,19 @@ fn run_tracking_worker(
                     return;
                 }
             };
-        return finish_tracking_run(
-            tracker,
-            source,
-            seed_frame_index,
-            seed_position,
-            fps_num,
-            fps_den,
-            session_config,
-            tx,
-            reseed_rx,
-            control_rx,
-        );
-    }
-
-    let resolved_kind = match tracker_selection {
-        TrackerSelection::Template => TrackerKind::Template,
-        TrackerSelection::Color => TrackerKind::Color,
-        TrackerSelection::Circle => unreachable!("handled above"),
+            return finish_tracking_run(
+                tracker,
+                source,
+                seed_frame_index,
+                seed_position,
+                fps_num,
+                fps_den,
+                session_config,
+                tx,
+                reseed_rx,
+                control_rx,
+            );
+        }
         TrackerSelection::Auto => tracker_core::suggest_tracker(
             &seed_frame,
             seed_position,
@@ -207,7 +208,10 @@ fn run_tracking_worker(
 /// Circle directly, 17.5): builds the `TrackingSession`, drives
 /// `run_tracking_loop` to completion, reaps the ffmpeg child on a clean EOF,
 /// and sends the final `BarPath` as `Done`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one value per part of the run; grouping them is a later change"
+)]
 fn finish_tracking_run(
     tracker: AnyTracker,
     mut source: FfmpegFrameSource<std::process::ChildStdout>,

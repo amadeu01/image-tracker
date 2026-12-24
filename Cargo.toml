@@ -4,3 +4,21 @@ members = [
     "crates/tracker-core",
     "crates/tracker-app",
 ]
+
+# Clippy rules for the whole workspace, so that an editor, a terminal and CI
+# agree (docs/superpowers/specs/2026-12-24-quality-gates-design.md). CI adds
+# `-D warnings`. An exception is written as
+# `#[expect(clippy::name, reason = "...")]`, never as `#[allow]`.
+[workspace.lints.clippy]
+# Nothing outside tests may stop the program. clippy.toml lets tests do it.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+# `#[expect]` fails once it is not needed; `#[allow]` stays for ever. Neither
+# lint sees an inner `#![allow]`: scripts/list-exceptions.sh lists those.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

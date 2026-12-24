@@ -2,6 +2,7 @@
 //! it: the tracking worker (CLI `track` and the GUI) and the `compare`
 //! benchmark. Each run decodes a small lossless clip with the real ffmpeg.
 
+#[cfg(test)]
 mod common;
 
 use common::{Canvas, Clip};

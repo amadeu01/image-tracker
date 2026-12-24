@@ -29,15 +29,8 @@ mod test_support;
 #[cfg(test)]
 mod units_tests;
 
-// `ResultsQuality` isn't currently read from outside `state::review`
-// (nothing else needs the un-derived quality struct directly), but it was
-// public at `state::`'s top level before this split — re-exported here for
-// path stability even though that makes it a currently-unused import from
-// this binary crate's PoV.
-#[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
-#[allow(unused_imports)]
-pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
+pub use review::{format_clip_time, DisplayMode, SessionResults};
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::VecDeque;

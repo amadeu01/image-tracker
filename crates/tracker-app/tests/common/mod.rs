@@ -1,8 +1,9 @@
 //! Synthetic lossless clips, and a headless tracking run over one.
 
-// Each test binary uses its own part of this module.
-#![allow(dead_code)]
-
+#![allow(
+    dead_code,
+    reason = "each test binary uses its own part of this module"
+)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

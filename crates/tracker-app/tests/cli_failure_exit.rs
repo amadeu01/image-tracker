@@ -19,6 +19,7 @@ fn tracker_app(home: &Path) -> Command {
 }
 
 /// Concatenated contents of every log file under `dir`.
+#[cfg(test)]
 fn read_logs(dir: &Path) -> String {
     let mut text = String::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -35,6 +36,7 @@ fn read_logs(dir: &Path) -> String {
     text
 }
 
+#[cfg(test)]
 fn temp_home(name: &str) -> std::path::PathBuf {
     let home = std::env::temp_dir().join(format!("tracker-app-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);

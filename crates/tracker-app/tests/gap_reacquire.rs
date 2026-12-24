@@ -2,6 +2,7 @@
 //! (`--reacquire-min-score`) is a ZNCC threshold, so it applies to the
 //! Template tracker only.
 
+#[cfg(test)]
 mod common;
 
 use common::{Canvas, Clip, Run};

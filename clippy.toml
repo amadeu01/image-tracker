@@ -1,0 +1,7 @@
+# Tests may stop on a failure: that is how they fail. These cover `#[test]`
+# functions and `#[cfg(test)]` code only. A helper in tests/*.rs that is not
+# inside either needs its own `#[expect]`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true

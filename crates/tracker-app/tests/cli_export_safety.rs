@@ -1,6 +1,5 @@
 //! The CLI's text exports must never leave a truncated file, or touch the one
 //! already there before the new one is complete.
-
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ const PREVIOUS: &str = "the last good export";
 struct Fixture(PathBuf);
 
 impl Fixture {
+    #[cfg(test)]
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("tracker-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -37,6 +37,7 @@ impl Fixture {
     }
 
     /// `tracker-app track` on the clip, run by a shell after `setup`.
+    #[cfg(test)]
     fn track_after(&self, setup: &str) -> Output {
         Command::new("sh")
             .arg("-c")
@@ -60,6 +61,7 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(test)]
 fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
