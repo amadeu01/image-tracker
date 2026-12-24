@@ -28,10 +28,11 @@ next agent must be able to check it.
 1. **Clippy rules in `Cargo.toml`** (`[workspace.lints]`), so that an editor, a
    terminal and CI agree. Denied now: `unwrap_used`, `expect_used`, `panic`, `todo`,
    `unimplemented`, `unreachable`, `dbg_macro`, with tests allowed through
-   `clippy.toml`. Also the small readability rules that
-   need under 15 fixes each: `redundant_closure_for_method_calls`,
-   `manual_let_else`, `match_same_arms`, `wildcard_imports`,
-   `semicolon_if_nothing_returned`, `needless_pass_by_value`.
+   `clippy.toml`. **Left out for now**: the small readability rules
+   (`redundant_closure_for_method_calls`, `manual_let_else`, `match_same_arms`,
+   `wildcard_imports`, `semicolon_if_nothing_returned`, `needless_pass_by_value`).
+   Their fixes are spread over many files, so they come after the other large
+   branch that is open now is merged, to avoid conflicts with it.
 2. **Long functions**: `too_many_lines` is denied, and the functions that break them today get an `#[expect]` with a
    reason. New ones cannot be added, and the compiler says when an exception is no
    longer needed. Splitting the old ones is later work, a few at a time.
