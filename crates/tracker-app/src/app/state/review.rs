@@ -292,6 +292,12 @@ impl AppState {
         self.playback_error = Some(short);
     }
 
+    /// Plays the rep that could not be played once more.
+    pub fn play_rep_again(&mut self) {
+        self.rep_clip = None;
+        self.toggle_rep_clip(self.selected_rep.unwrap_or(0));
+    }
+
     /// Why the last rep clip could not be played.
     pub fn playback_error(&self) -> Option<&str> {
         self.playback_error.as_deref()
@@ -429,7 +435,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
+        card, meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
     };
     use super::*;
     use crate::app::state::AppState;
@@ -752,22 +758,24 @@ mod tests {
     }
 
     #[test]
-    fn calibrating_in_review_shows_the_calibration_banner() {
+    fn calibrating_in_review_shows_the_calibration_card() {
         let mut state = uncalibrated_two_rep_review();
         state.toggle_calibrating();
         let texts = rendered_text(&mut state);
         assert!(
-            texts.iter().any(|t| t.contains("0 of 2 points placed")),
+            texts.iter().any(|t| t == "Click the top edge of the plate"),
             "{texts:?}"
         );
-        // Seed placement keeps the finished-run banner.
+        // Seed placement keeps the finished run, and says so.
         state.toggle_placing_seed();
-        assert!(state.banner_text().starts_with("Done"));
+        assert!(state.results().is_some());
+        let told = card(&mut state);
+        assert!(told.text.contains("Your results stay"), "{}", told.text);
     }
 
     #[test]
     fn files_say_when_they_predate_the_calibration() {
-        const NOTE: &str = "The calibration changed after these files were written.";
+        const NOTE: &str = "Your saved files are out of date";
         let mut state = uncalibrated_two_rep_review();
         // What the auto-export of this px/s run leaves behind.
         state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];

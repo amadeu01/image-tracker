@@ -19,16 +19,9 @@
 
 use super::lift::AppAnswer;
 use super::{AppState, EventLevel, Job, Mode, Seed};
-use crate::lift_choice::{lift_label, lift_question};
+use crate::lift_choice::lift_label;
 use crate::prepass_job::{self, PrepassHandle, PrepassMessage};
 use tracker_core::{LiftType, SeedProposal};
-
-/// Banner text when the pre-pass produced nothing usable.
-pub const NO_BAR_FOUND_MESSAGE: &str =
-    "Could not find the bar automatically \u{2014} click on the bar end to seed manually";
-
-/// The same while a click sets a calibration point and no Seed.
-const NO_BAR_FOUND_CALIBRATING: &str = "Could not find the bar automatically.";
 
 impl AppState {
     /// The pending proposal, if the pre-pass found a bar and the user has not
@@ -110,79 +103,9 @@ impl AppState {
         self.acted_since_search = true;
     }
 
-    /// The first line about the pending proposal: what was found.
-    pub(in crate::app) fn proposal_found_line(&self) -> Option<String> {
-        let p = self.proposal.as_ref()?;
-        if self.proposal_unseen() {
-            return Some("The app found a bar. Look at it before you confirm.".to_string());
-        }
-        let half_calibrated = matches!(
-            self.mode,
-            Mode::Calibrating {
-                first_point: Some(_),
-                ..
-            }
-        );
-        let kept = if half_calibrated {
-            " Your first calibration point is kept."
-        } else {
-            ""
-        };
-        Some(format!(
-            "Proposed bar (confidence {:.0}%). Confirm only if this is the bar.{kept}",
-            p.confidence * 100.0
-        ))
-    }
-
-    /// What stands before the lift choice beside the proposal. The only place
-    /// in the banner that asks for the lift.
-    pub(in crate::app) fn proposal_lift_label(&self) -> Option<&'static str> {
-        let p = self.proposal.as_ref()?;
-        Some(if self.chosen_lift.is_some() {
-            "Lift (chosen by you):"
-        } else if p.lift.lift == LiftType::Unknown {
-            lift_question(p.lift.hint)
-        } else {
-            "Lift:"
-        })
-    }
-
     /// The proposal's frame, when some reps may have happened before it.
     pub fn proposal_counts_from(&self) -> Option<u64> {
         self.late_start(self.proposal.as_ref()?.frame_index)
-    }
-
-    /// From when on reps are counted, for a proposal later than the start.
-    pub(in crate::app) fn proposal_counting_note(&self) -> Option<String> {
-        self.counting_start_at(self.proposal.as_ref()?.frame_index)
-    }
-
-    /// Banner text for the pre-pass states, or `None` when it has nothing to
-    /// say (the caller falls through to the mode text). A proposal is one
-    /// thought per line; the banner draws the lift choice on the second.
-    pub(super) fn prepass_banner_text(&self) -> Option<String> {
-        if let Some(percent) = self.prepass_percent() {
-            return Some(format!("Finding the bar\u{2026} {percent}%"));
-        }
-        if let Some(found) = self.proposal_found_line() {
-            if self.proposal_unseen() {
-                return Some(found);
-            }
-            let lines = [
-                Some(found),
-                self.proposal_lift_label().map(str::to_string),
-                self.proposal_counting_note(),
-            ];
-            return Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"));
-        }
-        if self.seed.is_none() && self.prepass_notice.is_some() {
-            let text = match self.mode {
-                Mode::Calibrating { .. } => NO_BAR_FOUND_CALIBRATING,
-                _ => NO_BAR_FOUND_MESSAGE,
-            };
-            return Some(text.to_string());
-        }
-        None
     }
 
     /// Whether a background pre-pass may start: no Seed, no pending proposal,
@@ -216,6 +139,14 @@ impl AppState {
             frame_count,
         });
         self.attach_prepass(handle);
+    }
+
+    /// Searches once more, as if the video had just been opened.
+    pub fn search_again(&mut self) {
+        if self.can_start_prepass() {
+            self.mode = Mode::ViewOnly;
+            self.start_prepass();
+        }
     }
 
     /// Makes `handle` the running job. Split from `start_prepass` so tests can
@@ -401,6 +332,7 @@ impl AppState {
         }
         self.proposal = None;
         self.prepass_notice = None;
+        self.starting_earlier = false;
         self.confirmed_lift = LiftType::Unknown;
         self.app_answer = None;
     }
@@ -412,10 +344,14 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
 
-    use super::super::test_support::{deadlift_bar_path, meta, one_rep_bar_path};
+    use super::super::test_support::{
+        card, deadlift_bar_path, meta, one_rep_bar_path, rendered_text,
+    };
     use super::super::SessionResults;
     use super::*;
     use tracker_core::{LiftClassification, PhaseOrder, Point};
+
+    const NO_BAR_FOUND: &str = "The app looked for a moving plate and found none.";
 
     fn proposal(lift: LiftType) -> SeedProposal {
         SeedProposal {
@@ -624,30 +560,23 @@ mod tests {
                 "{what}"
             );
             assert!(state.proposal_unseen(), "{what}");
-            let banner = state.banner_text();
-            let mut lines = banner.lines();
-            assert_eq!(
-                lines.next(),
-                Some("The app found a bar. Look at it before you confirm."),
-                "{what}"
-            );
-            let instruction = lines.next().unwrap_or_default();
-            assert_eq!(
-                instruction.contains("Click"),
-                mode != Mode::ViewOnly,
-                "{what}"
-            );
+            let told = card(&mut state);
+            // What a click does stays said, with the bar beside it.
+            let armed = mode != Mode::ViewOnly;
+            assert_eq!(told.title.starts_with("Click"), armed, "{what}");
+            let also = told.also.iter().map(|c| &c.title);
+            let mut titles = std::iter::once(&told.title).chain(also);
+            assert!(titles.any(|t| t == "The app found a bar"), "{what}");
             assert_eq!(state.confirm_proposal(), None, "{what}: not seen yet");
             assert!(state.seed().is_none(), "{what}");
 
             state.show_proposal();
             assert_eq!((state.current_frame(), state.mode()), (7, mode), "{what}");
             assert!(!state.proposal_unseen(), "{what}");
-            let banner = state.banner_text();
-            assert!(
-                banner.contains("Confirm only if this is the bar."),
-                "{banner}"
-            );
+            let told = card(&mut state);
+            let also = told.also.iter().map(|c| &c.title);
+            let mut titles = std::iter::once(&told.title).chain(also);
+            assert!(titles.any(|t| t == "Is this your bar?"), "{what}");
             assert!(state.confirm_proposal().is_some(), "{what}");
         }
     }
@@ -661,21 +590,19 @@ mod tests {
         tx.send(PrepassMessage::Done(Ok(Some(proposal(LiftType::Squat)))))
             .unwrap();
         assert!(state.poll_prepass());
-        assert!(state.banner_text().contains("1 of 2 points placed"));
+        assert_eq!(card(&mut state).title, "Now click the bottom edge");
 
         state.show_proposal();
-        let banner = state.banner_text();
-        assert!(
-            banner.contains("Your first calibration point is kept."),
-            "{banner}"
-        );
+        let told = card(&mut state);
+        assert_eq!(told.text, "The top edge is set. Click straight below it.");
+        assert_eq!(told.also[0].title, "Is this your bar?");
         state.confirm_proposal().unwrap();
         assert_eq!(state.mode(), half_done);
-        assert!(state.banner_text().contains("1 of 2 points placed"));
+        assert_eq!(card(&mut state).title, "Now click the bottom edge");
     }
 
     #[test]
-    fn the_proposal_says_one_thing_per_line_and_asks_for_the_lift_once() {
+    fn the_proposal_says_one_thing_at_a_time_and_asks_for_the_lift_once() {
         let mut found = proposal(LiftType::Unknown);
         found.frame_index = 90;
         found.lift.hint = Some(tracker_core::LiftHint::SquatOrBench);
@@ -686,20 +613,21 @@ mod tests {
         tx.send(PrepassMessage::Done(Ok(Some(found)))).unwrap();
         assert!(state.poll_prepass());
 
-        assert_eq!(
-            state.banner_text(),
-            "Proposed bar (confidence 87%). Confirm only if this is the bar.\n\
-             Squat or bench press: please choose\n\
-             Counting starts at 0:03.0. Earlier reps are not included."
-        );
+        let told = card(&mut state);
+        assert_eq!(told.title, "Is this your bar?");
+        assert_eq!(told.also.len(), 1, "{:?}", told.also);
+        assert_eq!(told.also[0].title, "Reps before 0:03.0 are missing");
+        let texts = rendered_text(&mut state);
+        let asked = texts.iter().filter(|t| t.contains("please choose"));
+        assert_eq!(asked.count(), 1, "{texts:?}");
     }
 
     #[test]
     fn a_proposal_moves_the_picture_of_a_person_who_has_done_nothing() {
-        let state = state_with_proposal(LiftType::Squat);
+        let mut state = state_with_proposal(LiftType::Squat);
         assert_eq!(state.current_frame(), 7);
         assert!(!state.proposal_unseen());
-        assert!(!state.banner_text().contains("Show the bar"));
+        assert_eq!(card(&mut state).title, "Is this your bar?");
     }
 
     #[test]
@@ -742,24 +670,26 @@ mod tests {
     }
 
     #[test]
-    fn no_proposal_sets_a_clear_banner_message_not_a_seed() {
+    fn no_proposal_sets_a_clear_message_not_a_seed() {
         let (mut state, tx, _) = state_finding_bar();
         tx.send(PrepassMessage::Done(Ok(None))).unwrap();
         state.poll_prepass();
         assert!(state.seed.is_none());
         assert!(state.proposal().is_none());
         assert!(!state.can_start_tracking());
-        assert_eq!(state.banner_text(), NO_BAR_FOUND_MESSAGE);
+        assert_eq!(card(&mut state).text, NO_BAR_FOUND);
         assert_eq!(state.mode(), Mode::PlacingSeed, "click-to-seed is armed");
     }
 
     #[test]
-    fn prepass_error_is_a_banner_message_not_a_panic_or_a_run() {
+    fn prepass_error_is_a_message_not_a_panic_or_a_run() {
         let (mut state, tx, _) = state_finding_bar();
         tx.send(PrepassMessage::Done(Err("boom".into()))).unwrap();
         state.poll_prepass();
         assert!(state.seed.is_none());
-        assert_eq!(state.banner_text(), NO_BAR_FOUND_MESSAGE);
+        let told = card(&mut state);
+        assert_eq!(told.text, NO_BAR_FOUND);
+        assert_eq!(told.technical.as_deref(), Some("boom"));
     }
 
     #[test]
@@ -769,7 +699,7 @@ mod tests {
         assert!(state.poll_prepass());
         assert!(!state.is_finding_bar(), "job cleared, no endless spinner");
         assert!(state.seed.is_none());
-        assert_eq!(state.banner_text(), NO_BAR_FOUND_MESSAGE);
+        assert_eq!(card(&mut state).text, NO_BAR_FOUND);
         assert_eq!(state.mode(), Mode::PlacingSeed);
     }
 
@@ -968,23 +898,27 @@ mod tests {
     }
 
     #[test]
-    fn progress_shows_in_the_banner() {
+    fn progress_shows_on_the_card() {
         let (mut state, tx, _) = state_finding_bar();
-        assert_eq!(state.banner_text(), "Finding the bar\u{2026} 0%");
+        assert_eq!(card(&mut state).progress, Some(0.0));
         tx.send(PrepassMessage::Progress { done: 3, total: 12 })
             .unwrap();
         assert!(state.poll_prepass());
         assert_eq!(state.prepass_percent(), Some(25));
-        assert_eq!(state.banner_text(), "Finding the bar\u{2026} 25%");
+        assert_eq!(card(&mut state).progress, Some(0.25));
     }
 
     #[test]
-    fn proposal_banner_says_the_confidence_and_then_the_lift_choice() {
-        let state = state_with_proposal(LiftType::Squat);
-        assert_eq!(
-            state.banner_text(),
-            "Proposed bar (confidence 87%). Confirm only if this is the bar.\nLift:"
-        );
+    fn the_proposal_says_the_confidence_and_then_the_lift_choice() {
+        let mut state = state_with_proposal(LiftType::Squat);
+        let technical = card(&mut state).technical.unwrap();
+        assert!(technical.contains("(confidence 87%)"), "{technical}");
+        let texts = rendered_text(&mut state);
+        let at = |wanted: &str| texts.iter().position(|t| t == wanted);
+        let asked = at("Is this your bar?").expect("asked");
+        for lift in ["Squat", "Bench press", "Deadlift"] {
+            assert!(at(lift) > Some(asked), "{lift}: {texts:?}");
+        }
     }
 
     #[test]
@@ -1019,7 +953,7 @@ mod tests {
         let mut state = AppState::new(PathBuf::from("x.mp4"), meta(None));
         state.start_prepass();
         assert!(!state.is_finding_bar());
-        assert_eq!(state.banner_text(), NO_BAR_FOUND_MESSAGE);
+        assert_eq!(card(&mut state).text, NO_BAR_FOUND);
     }
 
     #[test]
@@ -1028,11 +962,13 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         state.attach_prepass(PrepassHandle::new(rx, Arc::default()));
         state.toggle_placing_seed();
-        assert!(state.banner_text().contains("Click the barbell"));
+        let text = card(&mut state).text;
+        assert!(text.contains("click the end of the bar"), "{text}");
         state.toggle_calibrating();
-        assert!(state.banner_text().contains("0 of 2 points"));
+        let first_click = "Click the top edge of the plate";
+        assert_eq!(card(&mut state).title, first_click);
         tx.send(PrepassMessage::Done(Ok(None))).unwrap();
         assert!(state.poll_prepass());
-        assert!(state.banner_text().contains("0 of 2 points"));
+        assert_eq!(card(&mut state).title, first_click);
     }
 }

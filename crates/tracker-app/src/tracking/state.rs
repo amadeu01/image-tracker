@@ -253,7 +253,7 @@ impl TrackingRunState {
         }
         match (self.last_frame_index, self.session_state) {
             (Some(idx), Some(SessionState::NeedsReseed)) => {
-                format!("tracking paused at frame {idx}: object lost, place a new seed then Resume")
+                format!("tracking paused at frame {idx}: object lost")
             }
             (Some(idx), _) if self.last_source == Some(SampleSource::Interpolated) => {
                 format!(

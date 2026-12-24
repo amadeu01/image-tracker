@@ -17,6 +17,12 @@ impl AppState {
         gaps.chain(end.filter(|_| self.gave_up())).collect()
     }
 
+    pub fn show_first_lost_moment(&mut self) {
+        if let Some(&frame) = self.lost_moments().first() {
+            self.scrub_frame(frame as i64);
+        }
+    }
+
     /// While a run is under way only its samples tell: a loss is a stretch of
     /// guessed positions.
     fn lost_so_far(&self) -> Vec<u64> {

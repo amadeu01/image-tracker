@@ -60,6 +60,7 @@ fn saving(state: &AppState) -> Option<Guidance> {
 }
 
 fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
+    let no_speeds = results.velocity.as_ref().err().map(ToString::to_string);
     if let Some(other) = state.path_looks_like() {
         let (chosen, several) = lift_words(state.shown_lift());
         let (looks_like, _) = lift_words(other.lift);
@@ -68,6 +69,8 @@ fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
         } else {
             "down first and then up"
         };
+        let named = format!("{}: {}", lift_label(other.lift), other.reason);
+        let raw: Vec<_> = [Some(named), no_speeds].into_iter().flatten().collect();
         return Some(
             Guidance::new(
                 Kind::CheckThis,
@@ -79,7 +82,7 @@ fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
                 GuidanceAction::ChooseLift(other.lift),
             )
             .button(format!("Keep {chosen}"), GuidanceAction::KeepLift)
-            .technical(format!("{}: {}", lift_label(other.lift), other.reason)),
+            .technical(raw.join("\n")),
         );
     }
     if !results.reps.is_empty() {
@@ -91,7 +94,7 @@ fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
         "Look at the line. If it isn't on your bar, start again from there.",
     )
     .button("Start again", GuidanceAction::StartAgain);
-    card.technical = results.velocity.as_ref().err().map(ToString::to_string);
+    card.technical = no_speeds;
     Some(card)
 }
 

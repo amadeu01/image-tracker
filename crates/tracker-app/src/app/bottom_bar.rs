@@ -46,42 +46,17 @@ pub fn show_status_bar(ctx: &egui::Context, state: Option<&AppState>, probing_la
                 state.status_line(),
             );
             let left_tooltip = format!("{}\n{}", state.video_path().display(), state.status_line());
-            let tracking_active = state.is_tracking()
-                || state.tracking_run().error.is_some()
-                || state.bar_path().is_some();
+            // What went wrong is said by the card.
+            let tracking_active = state.tracking_run().error.is_none()
+                && (state.is_tracking() || state.bar_path().is_some());
 
-            // Place errors and live tracking status on the right first so they
-            // are never clipped off-screen, while the left-hand file/mode
-            // summary truncates gracefully inside the remaining space.
-            let export_err = state
-                .export_errors()
-                .first()
-                .map(|e| format!("export failed: {e}"));
-            let error_line = if !state.status().is_empty() {
-                Some(state.status().to_string())
-            } else {
-                export_err
-            };
+            // Place the live tracking status on the right first so it is never
+            // clipped off-screen, while the left-hand file/mode summary
+            // truncates gracefully inside the remaining space.
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(err) = &error_line {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(err)
-                                    .monospace()
-                                    .color(palette::status_color(dark_mode, StatusKind::Error)),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(err);
-                        ui.separator();
-                    }
                     if tracking_active {
-                        let is_error = state.tracking_run().error.is_some();
-                        let is_paused = state.is_awaiting_reseed();
-                        let color = if is_error {
-                            palette::status_color(dark_mode, StatusKind::Error)
-                        } else if is_paused {
+                        let color = if state.is_awaiting_reseed() {
                             palette::status_color(dark_mode, StatusKind::Warn)
                         } else {
                             palette::status_color(dark_mode, StatusKind::Success)

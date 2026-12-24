@@ -112,19 +112,6 @@ impl AppState {
         &mut self.metadata
     }
 
-    /// Bottom status bar text (errors surface here).
-    pub fn status(&self) -> &str {
-        &self.status
-    }
-
-    pub fn set_status(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-    }
-
-    pub fn clear_status(&mut self) {
-        self.status.clear();
-    }
-
     /// Whether a manual seed click may take effect right now. A running or
     /// user-paused tracking run owns its seed (overwriting it would also be
     /// meaningless); but a run the tracker itself paused with `NeedsReseed`
@@ -141,6 +128,41 @@ impl AppState {
             | Job::Exporting { .. }
             | Job::Benchmarking { .. } => true,
         }
+    }
+
+    /// Whether a click on the picture sets the bar: in the mode for it, and
+    /// whenever the card asks for one.
+    pub fn click_places_the_bar(&self) -> bool {
+        let asked = self.is_awaiting_reseed() || (self.seed.is_none() && self.proposal.is_none());
+        let armed = match self.mode {
+            Mode::PlacingSeed => true,
+            Mode::ViewOnly => asked,
+            Mode::Calibrating { .. } => false,
+        };
+        armed && self.can_place_seed()
+    }
+
+    /// Asks for the bar on the picture on screen. Results stay until the next
+    /// run starts.
+    pub fn start_again(&mut self) {
+        if self.can_place_seed() {
+            self.mode = Mode::PlacingSeed;
+        }
+    }
+
+    /// Asks for the bar on the first picture. It is still the bar the app
+    /// found, so its lift and its plate stay.
+    pub fn start_earlier(&mut self) {
+        if !self.can_place_seed() {
+            return;
+        }
+        if let Some(p) = self.proposal.take() {
+            self.confirmed_lift = p.lift.lift;
+            self.app_answer = Some(super::lift::AppAnswer::of(&p));
+        }
+        self.starting_earlier = true;
+        self.scrub_frame(0);
+        self.mode = Mode::PlacingSeed;
     }
 
     /// Toggle between `ViewOnly` and `PlacingSeed`. Never arms
@@ -227,7 +249,6 @@ impl AppState {
 
     fn set_calibration(&mut self, calibration: tracker_core::Calibration) {
         self.calibration = Some(calibration);
-        self.status.clear();
         self.rebuild_results();
     }
 
@@ -263,8 +284,14 @@ impl AppState {
         // survives: it was inferred from the whole track, not the click
         // pixel) only when it lands within one plate diameter of it on the
         // proposal's frame; any other click carries no lift type.
-        let kept_lift = self.lift_kept_by_correction(position);
-        let kept_answer = self.answer_kept_by_correction(position);
+        let (kept_lift, kept_answer) = if std::mem::take(&mut self.starting_earlier) {
+            (self.confirmed_lift, self.app_answer.take())
+        } else {
+            (
+                self.lift_kept_by_correction(position),
+                self.answer_kept_by_correction(position),
+            )
+        };
         self.clear_seed_proposal_state();
         self.confirmed_lift = kept_lift;
         self.app_answer = kept_answer;
@@ -351,7 +378,6 @@ impl AppState {
                     Err(e) => {
                         tracing::warn!(error = %e, "calibration failed");
                         self.push_event(EventLevel::Error, format!("calibration failed: {e}"));
-                        self.status = format!("calibration failed: {e}");
                         self.scale_error = Some(e.to_string());
                     }
                 }
@@ -573,7 +599,7 @@ mod tests {
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
         assert!(state.calibration.is_none());
-        assert!(state.status.contains("calibration failed"));
+        assert!(state.scale_error().is_some());
         match state.mode {
             Mode::Calibrating { first_point, .. } => assert_eq!(first_point, None),
             _ => panic!("expected Calibrating mode"),

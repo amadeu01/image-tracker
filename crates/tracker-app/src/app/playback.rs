@@ -63,7 +63,6 @@ impl TrackerApp {
             self.failed_picture = None;
             state.note_frame_exists(index);
             state.set_frame(index as i64);
-            state.clear_status();
         }
         ctx.request_repaint_after(tick.wait);
     }

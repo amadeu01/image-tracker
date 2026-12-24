@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::test_support::{one_rep_bar_path, rendered_text, state_in_review};
-use super::{AppState, SessionResults};
+use super::{AppState, Mode, SessionResults};
 use crate::test_clips::TempDir;
 
 fn calibrate(state: &mut AppState, meters: f64) {
@@ -41,7 +41,9 @@ fn every_rep_table_column_and_the_chart_say_their_unit() {
 fn state_with_stale_files(dir: &Path) -> (AppState, Vec<PathBuf>) {
     let mut state = state_in_review();
     state.calibration = None;
-    state.rebuild_results();
+    state.choose_lift(tracker_core::LiftType::Squat);
+    state.data_basis = state.file_basis(tracker_core::LiftType::Squat);
+    state.overlay_basis = state.data_basis;
     state.video_path = dir.join("lift.mp4");
     let files: Vec<PathBuf> = [
         "lift.csv",
@@ -147,16 +149,15 @@ fn a_calibration_changed_during_the_rewrite_leaves_the_files_out_of_date() {
 fn the_rewrite_button_is_offered_only_while_the_files_are_out_of_date() {
     let dir = TempDir::new("rewrite-button");
     let (mut state, _) = state_with_stale_files(dir.path());
-    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(shows(&mut state, "Update the files"));
 
     state.start_data_rewrite();
     finish(&mut state);
-    assert!(!shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(!shows(&mut state, "Update the files"));
 }
 
-const OVERLAY_NOTE: &str = "The overlay video still uses the earlier calibration, so its rep \
-                            marks can differ. Re-track to update it.";
-const MIXED_NOTE: &str = "A rewrite failed, so these files may not match each other.";
+const OVERLAY_NOTE: &str = "The overlay video is out of date";
+const MIXED_NOTE: &str = "The last update did not finish, so they may not match each other.";
 
 #[test]
 fn after_a_rewrite_the_overlay_is_said_to_use_the_earlier_calibration() {
@@ -221,10 +222,15 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     state.start_data_rewrite();
     finish(&mut state);
     state.set_calibration_length(1.0);
+    state.set_mode(Mode::ViewOnly);
 
     assert!(state.exports_are_stale(), "the CSV holds 2 m values");
+    assert!(shows(&mut state, "The files were not saved"));
+    assert!(shows(&mut state, "Choose another folder…"));
+    // As exporting the rep clips does.
+    state.export_errors.clear();
     assert!(shows(&mut state, MIXED_NOTE));
-    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(shows(&mut state, "Update the files"));
 
     std::fs::remove_dir(&files[1]).expect("remove");
     state.start_data_rewrite();

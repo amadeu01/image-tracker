@@ -5,11 +5,9 @@
 //! `export_job`, `compare`) so `eframe::App::update` never blocks on IO or
 //! subprocesses (`docs/gui-threading.md`).
 
-mod banner;
 mod bottom_bar;
 #[cfg(test)]
 mod exit_tests;
-#[cfg(test)]
 mod guidance;
 mod icons;
 #[cfg(test)]
@@ -25,11 +23,12 @@ mod proposal_marker;
 mod results;
 mod settings_section;
 mod side_panel;
-mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
 mod tab_focus;
+#[cfg(test)]
+mod test_window;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;
@@ -76,6 +75,8 @@ pub struct TrackerApp {
     /// The frame that was clicked before its picture was on screen.
     early_click: Option<u64>,
     pub open_error: Option<OpenFailure>,
+    /// The titles of the problems on the card as last drawn.
+    problems_shown: Vec<String>,
     /// The rep clip being played.
     playback: Option<playback::Playback>,
     thumbnails: Option<ThumbnailHandle>,
@@ -130,6 +131,7 @@ impl TrackerApp {
             failed_picture: None,
             early_click: None,
             open_error: None,
+            problems_shown: Vec::new(),
             playback: None,
             thumbnails: None,
             thumbnail_textures: Vec::new(),
@@ -278,9 +280,6 @@ impl TrackerApp {
                             );
                             self.texture = Some(handle);
                             self.texture_frame = Some(frame_index);
-                            if frame_index == state.current_frame() {
-                                state.clear_status();
-                            }
                         }
                         if let Some((pending_frame, position)) = self.pending_seed_suggestion {
                             if pending_frame == frame_index {
@@ -306,9 +305,6 @@ impl TrackerApp {
                     if let Some(state) = &mut self.state {
                         if frame_index == state.current_frame() {
                             self.failed_picture = Some((frame_index, message.clone()));
-                            state.set_status(format!(
-                                "failed to decode frame {frame_index}: {message}"
-                            ));
                         }
                     }
                     if self.pending_seed_suggestion.map(|(f, _)| f) == Some(frame_index) {
@@ -348,7 +344,7 @@ impl TrackerApp {
         any
     }
 
-    /// Confirms the pending bar proposal (banner "Confirm"): it becomes the
+    /// Confirms the pending bar proposal ("Yes, that's my bar"): it becomes the
     /// Seed, and the tracker suggestion is requested for its frame exactly as
     /// for a click-placed seed.
     fn confirm_proposal(&mut self) {
@@ -385,7 +381,6 @@ impl TrackerApp {
     }
 
     /// Whether the person clicked on the current frame and saw another one.
-    #[cfg(test)]
     fn clicked_too_early(&self) -> bool {
         let current = self.state.as_ref().map(AppState::current_frame);
         self.early_click.is_some() && self.early_click == current && self.texture_frame != current
@@ -412,9 +407,6 @@ impl TrackerApp {
             self.texture = Some(handle);
             self.texture_frame = Some(target);
             self.requested_decode_frame = None;
-            if let Some(state) = &mut self.state {
-                state.clear_status();
-            }
             return;
         }
         if self.requested_decode_frame != Some(target) {
@@ -537,21 +529,23 @@ impl TrackerApp {
     fn draw(&mut self, ctx: &egui::Context, probing: Option<&str>) {
         toolbar::show(ctx, self);
         self.note_whether_the_bar_is_in_view();
-        match banner::show(ctx, self.state.as_mut()) {
-            Some(banner::BannerAction::ConfirmProposal) => self.confirm_proposal(),
-            Some(banner::BannerAction::ShowBar) => {
-                self.viewport.reset();
-                if let Some(state) = &mut self.state {
-                    state.show_proposal();
-                }
-            }
-            None => {}
-        }
+        guidance::step_strip::show(ctx, self);
         bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing);
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
         thumbnail_panel::show(ctx, self);
-        side_panel::show(ctx, self.state.as_mut());
+        let asked = side_panel::show(ctx, self);
         video_panel::show(self, ctx);
+        for action in asked {
+            self.carry_out(action, ctx);
+        }
+    }
+
+    /// Whether `card` tells of a problem that was not on screen before.
+    fn has_a_new_problem(&mut self, card: &guidance::Guidance) -> bool {
+        let problems = card.problems();
+        let new = problems.iter().any(|p| !self.problems_shown.contains(p));
+        self.problems_shown = problems;
+        new
     }
 
     /// Whether the proposed bar is in the picture as last drawn: its frame
@@ -737,12 +731,12 @@ mod tests {
         let _ = ctx.run(raw, |ctx| {
             palette::apply_chrome(ctx, true);
             toolbar::show(ctx, app);
-            banner::show(ctx, app.state.as_mut());
+            guidance::step_strip::show(ctx, app);
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
             before_side = ctx.available_rect();
-            side_panel::show(ctx, app.state.as_mut());
+            side_panel::show(ctx, app);
             central = ctx.available_rect();
             video_panel::show(app, ctx);
         });
@@ -967,7 +961,6 @@ mod tests {
             source: tracker_core::Source::Interpolated,
             state: tracker_core::SessionState::NeedsReseed,
         });
-        st.set_status("failed to decode frame 120: ffmpeg exited with code 1");
 
         for w in [900.0f32, 1280.0] {
             let raw = raw_input(w, 600.0);
@@ -1206,8 +1199,8 @@ mod tests {
         let state = app.state.as_ref().unwrap();
         assert_eq!(state.seed(), None);
         assert_eq!(
-            state.status(),
-            "This frame's picture is still loading. Click again when it shows."
+            guidance::guidance(&app).title,
+            "This picture is still loading"
         );
 
         app.texture_frame = Some(40);
@@ -1223,13 +1216,16 @@ mod tests {
         let state = app.state.as_mut().unwrap();
         state.toggle_placing_seed();
         state.set_frame(40);
-        state.set_status("failed to decode frame 40: broken");
         app.failed_picture = Some((40, "broken".to_string()));
 
         click_video_center(&ctx, &mut app);
         let state = app.state.as_ref().unwrap();
         assert_eq!(state.seed(), None);
-        assert_eq!(state.status(), "failed to decode frame 40: broken");
+        let technical = guidance::guidance(&app).technical;
+        assert_eq!(
+            technical.as_deref(),
+            Some("failed to decode frame 40: broken")
+        );
     }
 
     #[test]
@@ -1327,7 +1323,7 @@ mod tests {
         raw.events = events;
         let out = ctx.run(raw, |ctx| {
             toolbar::show(ctx, app);
-            side_panel::show(ctx, app.state.as_mut());
+            side_panel::show(ctx, app);
             video_panel::show(app, ctx);
         });
         let mut painted = Vec::new();

@@ -3,6 +3,7 @@
 
 mod order;
 mod results;
+mod window;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;

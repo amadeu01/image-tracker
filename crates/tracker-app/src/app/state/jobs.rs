@@ -14,7 +14,7 @@
 use super::review::SessionResults;
 use super::{AppState, EventLevel, Mode};
 use crate::bench::{BenchmarkHandle, BenchmarkMessage};
-use crate::export_job::{self, ExportHandle, ExportMessage};
+use crate::export_job::ExportHandle;
 use crate::prepass_job::PrepassHandle;
 use crate::save_error::{SaveError, SaveProblem};
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
@@ -514,95 +514,6 @@ impl AppState {
         any
     }
 
-    /// Kicks off the background auto-export job for a just-finished run
-    /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
-    /// the source video. Fire-and-forget from the caller's perspective —
-    /// progress/errors surface as events via `poll_export`.
-    pub(super) fn start_export(&mut self, results: &SessionResults) {
-        let job = self.export_job_for(results);
-        self.exported_files.clear();
-        self.export_errors.clear();
-        self.data_basis = self.file_basis(results.lift);
-        self.overlay_basis = self.data_basis;
-        self.clips_of_earlier_run |= self.clips_basis.take().is_some();
-        self.data_files_unsettled = false;
-        self.push_event(EventLevel::Info, "auto-export started".to_string());
-        self.job = Job::Exporting {
-            handle: export_job::spawn_export(job),
-            kind: ExportKind::Auto,
-        };
-    }
-
-    /// What the exports of `results` are written from.
-    pub(super) fn export_job_for(&self, results: &SessionResults) -> export_job::ExportJob {
-        export_job::ExportJob {
-            video_path: self.video_path.clone(),
-            width: self.metadata.display_width(),
-            height: self.metadata.display_height(),
-            fps_num: self.metadata.fps_num,
-            fps_den: self.metadata.fps_den,
-            bar_path: results.bar_path.clone(),
-            calibration: self.calibration,
-            velocity: results.velocity.as_ref().ok().cloned(),
-            metrics: results.metrics.clone(),
-            reps: results.reps.clone(),
-            run_info: self.run_info(results.lift),
-        }
-    }
-
-    /// Drains any pending messages from the active export job, applying
-    /// each as an event. Returns `true` if at least one message was
-    /// processed (the caller should request a repaint). Mirrors
-    /// `poll_tracking`'s drain-then-react shape.
-    pub fn poll_export(&mut self) -> bool {
-        let Job::Exporting { handle, .. } = &self.job else {
-            return false;
-        };
-        let mut any = false;
-        let mut done = false;
-        let (messages, worker_gone) = handle.drain();
-        for msg in messages {
-            any = true;
-            match msg {
-                ExportMessage::Written(path) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.display().to_string());
-                    self.push_event(EventLevel::Info, format!("exported: {name}"));
-                    // A rewrite writes files that are listed already.
-                    if !self.exported_files.contains(&path) {
-                        self.exported_files.push(path);
-                    }
-                }
-                ExportMessage::Error(e) => {
-                    self.export_errors.push(e.clone());
-                    self.push_event(EventLevel::Error, format!("export failed: {e}"));
-                }
-                ExportMessage::Done => done = true,
-            }
-        }
-        if worker_gone && !done {
-            let e = SaveError::other("the export stopped unexpectedly");
-            self.push_event(EventLevel::Error, format!("export failed: {e}"));
-            self.export_errors.push(e);
-            (any, done) = (true, true);
-        }
-        if done {
-            self.finish_data_rewrite();
-            self.job = Job::Idle;
-            if self.export_errors.is_empty() {
-                self.push_event(EventLevel::Info, "exports written".to_string());
-            } else {
-                self.push_event(
-                    EventLevel::Warn,
-                    format!("export finished with {} error(s)", self.export_errors.len()),
-                );
-            }
-        }
-        any
-    }
-
     /// Sends a reseed command to a paused tracking worker, using the
     /// current Seed (which must already be placed on the frame the run
     /// paused at — the UI only enables the Resume action once that's
@@ -800,11 +711,13 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        dummy_tracking_handle, meta, one_rep_bar_path, paint, state_in_review,
+        card, dummy_tracking_handle, meta, one_rep_bar_path, paint, rendered_text, state_in_review,
         state_with_active_run,
     };
     use super::*;
+    use crate::app::guidance::GuidanceAction;
     use crate::app::state::WorkflowStep;
+    use crate::export_job::ExportMessage;
     use crate::tracking::TrackingMessage;
 
     #[test]
@@ -1097,25 +1010,29 @@ mod tests {
     }
 
     #[test]
-    fn banner_text_reports_exporting_and_export_errors_honestly() {
+    fn the_card_reports_exporting_and_export_errors_honestly() {
         let mut state = state_in_review();
-        assert!(state.banner_text().contains("Exports written"));
+        state.choose_lift(tracker_core::LiftType::Squat);
+        assert_eq!(card(&mut state).title, "1 rep in 0.7 s");
 
-        // While a rep-clip export job is still running, the banner must say
-        // "Exporting rep clips", not prematurely claim "Exports written".
+        // While a rep-clip export job is still running, the panel must say
+        // "Exporting rep clips", not prematurely claim that it is done.
         state.start_rep_clip_export();
         assert!(state.is_exporting());
         assert_eq!(state.exporting_kind(), Some(ExportKind::RepClips));
+        assert_eq!(card(&mut state).title, "Saving your files");
+        let texts = rendered_text(&mut state);
         assert!(
-            state.banner_text().contains("Exporting rep clips"),
-            "got: {}",
-            state.banner_text()
+            texts.iter().any(|t| t.contains("Exporting rep clips")),
+            "{texts:?}"
         );
 
         // Once idle with an export error, surface the error directly.
         state.job = Job::Idle;
         state.export_errors.push(SaveError::other("disk full"));
-        assert!(state.banner_text().contains("disk full"));
+        let told = card(&mut state);
+        assert_eq!(told.title, "The files were not saved");
+        assert_eq!(told.technical.as_deref(), Some("disk full"));
     }
 
     #[test]
@@ -1580,7 +1497,7 @@ mod tests {
     }
 
     #[test]
-    fn the_banner_does_not_offer_track_while_a_strategy_test_runs() {
+    fn the_card_does_not_offer_track_while_a_strategy_test_runs() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
@@ -1588,13 +1505,19 @@ mod tests {
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         state.set_mode(Mode::ViewOnly);
+        state.choose_lift(tracker_core::LiftType::Squat);
         state.start_strategy_benchmark();
+        let offers_track = |state: &mut AppState| {
+            let mut buttons = card(state).buttons.into_iter();
+            buttons.any(|(_, action)| action == GuidanceAction::Track)
+        };
+        assert!(!offers_track(&mut state));
         assert_eq!(
-            state.banner_text(),
-            "Seed placed. Track is available when the strategy test finishes."
+            card(&mut state).text,
+            "You can track the set when the test ends."
         );
 
         poll_until_idle(&mut state);
-        assert!(state.banner_text().starts_with("Ready to track."));
+        assert!(offers_track(&mut state));
     }
 }

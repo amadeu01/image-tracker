@@ -6,14 +6,18 @@
 //! error is kept apart in [`Guidance::technical`].
 //! Design: `docs/superpowers/specs/2026-12-24-guidance-card-design.md`.
 
+mod actions;
+pub(super) mod card;
 mod review;
 mod run;
 mod setup;
+pub(super) mod step_strip;
 mod steps;
+mod symbols;
 #[cfg(test)]
 mod tests;
 
-pub(super) use steps::{steps, StepState};
+use steps::{steps, Step, StepState};
 
 use tracker_core::LiftType;
 
@@ -31,8 +35,21 @@ pub enum Kind {
     Done,
 }
 
-/// What the person asked for with a button on the card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Kind {
+    /// What the card's strip says beside the icon.
+    fn word(self) -> &'static str {
+        match self {
+            Self::YourTurn => "Your turn",
+            Self::Working => "Working",
+            Self::CheckThis => "Check this",
+            Self::Stopped => "Stopped",
+            Self::Done => "Done",
+        }
+    }
+}
+
+/// What the person asked for with a button or the field on the card.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GuidanceAction {
     OpenVideo,
     /// Open the last file once more.
@@ -49,6 +66,8 @@ pub enum GuidanceAction {
     ChooseLift(LiftType),
     SkipScale,
     UndoFirstClick,
+    /// The size of the plate, in metres.
+    PlateSize(f64),
     SetScale,
     Track,
     Pause,
@@ -73,6 +92,24 @@ pub enum GuidanceAction {
     ExportRepClips,
 }
 
+impl GuidanceAction {
+    /// Whether this leads on, so that its button stands out when it is the
+    /// first on a card of `kind`. The others undo, leave out or stop, or are
+    /// one of several equal answers.
+    fn is_the_way_on(self, kind: Kind) -> bool {
+        match self {
+            Self::ChooseLift(_) => kind == Kind::CheckThis,
+            Self::CancelSearch
+            | Self::SearchAgain
+            | Self::SkipScale
+            | Self::UndoFirstClick
+            | Self::Pause
+            | Self::KeepResults => false,
+            _ => true,
+        }
+    }
+}
+
 /// Something else to look at, listed under the card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
@@ -91,6 +128,14 @@ impl From<Guidance> for Check {
     }
 }
 
+/// The plate that gives the scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plate {
+    pub meters: f64,
+    /// The top edge comes first, then the bottom edge.
+    pub edges_clicked: usize,
+}
+
 /// The card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Guidance {
@@ -107,6 +152,8 @@ pub struct Guidance {
     pub progress: Option<f32>,
     /// A command to copy.
     pub command: Option<&'static str>,
+    /// Where to click on the plate and how big it is.
+    pub plate: Option<Plate>,
     pub also: Vec<Check>,
 }
 
@@ -121,6 +168,7 @@ impl Guidance {
             technical: None,
             progress: None,
             command: None,
+            plate: None,
             also: Vec::new(),
         }
     }
@@ -133,6 +181,13 @@ impl Guidance {
     fn technical(mut self, raw: impl Into<String>) -> Self {
         self.technical = Some(raw.into());
         self
+    }
+
+    /// The titles of everything on the card that needs a look.
+    pub(super) fn problems(&self) -> Vec<String> {
+        let first = self.is_a_problem().then_some(&self.title);
+        let also = self.also.iter().map(|check| &check.title);
+        first.into_iter().chain(also).cloned().collect()
     }
 
     /// A problem is never dropped for a more important one.

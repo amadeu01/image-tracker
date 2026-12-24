@@ -12,6 +12,8 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 
 use super::{AppState, ExportKind, Job};
+use crate::app::guidance::{guidance, Guidance};
+use crate::app::TrackerApp;
 use crate::bench::{BenchmarkHandle, BenchmarkMessage};
 use crate::export_job::{ExportHandle, ExportMessage};
 use crate::ffprobe::VideoMetadata;
@@ -174,6 +176,8 @@ pub(in crate::app) fn state_in_review() -> AppState {
     state.bar_path = Some(bar_path.clone());
     state.results = Some(super::SessionResults::build(bar_path, state.calibration, 0));
     assert_eq!(state.current_step(), super::WorkflowStep::Review);
+    // As a run leaves it.
+    state.mode = super::Mode::ViewOnly;
     state
 }
 
@@ -332,8 +336,27 @@ pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
     })
 }
 
-/// Every string the mode banner and the side panel paint for `state`, on a
-/// window tall enough that nothing is scrolled out of sight.
+/// Shows `state` in a window for the time of `act`.
+pub(in crate::app) fn in_window<R>(
+    state: &mut AppState,
+    act: impl FnOnce(&mut TrackerApp) -> R,
+) -> R {
+    let mut app = TrackerApp::empty();
+    app.texture_frame = Some(state.current_frame());
+    let stand_in = AppState::new(PathBuf::new(), meta(None));
+    app.state = Some(std::mem::replace(state, stand_in));
+    let result = act(&mut app);
+    *state = app.state.take().expect("still open");
+    result
+}
+
+/// The card a window on `state` shows.
+pub(in crate::app) fn card(state: &mut AppState) -> Guidance {
+    in_window(state, |app| guidance(app))
+}
+
+/// Every string the side panel paints for `state`, the card at its top among
+/// them, on a window tall enough that nothing is scrolled out of sight.
 pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
     fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
         match shape {
@@ -351,15 +374,16 @@ pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
         ..Default::default()
     };
     let mut texts = Vec::new();
-    // Panels settle their size over the first frames; keep only the last.
-    for _ in 0..3 {
-        let out = ctx.run(input(), |ctx| {
-            crate::app::banner::show(ctx, Some(state));
-            crate::app::side_panel::show(ctx, Some(state));
-        });
-        texts.clear();
-        out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
-    }
+    in_window(state, |app| {
+        // Panels settle their size over the first frames; keep only the last.
+        for _ in 0..3 {
+            let out = ctx.run(input(), |ctx| {
+                crate::app::side_panel::show(ctx, app);
+            });
+            texts.clear();
+            out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
+        }
+    });
     texts
 }
 

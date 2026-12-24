@@ -2,7 +2,7 @@
 
 use tracker_core::LiftType;
 
-use super::{Check, Guidance, GuidanceAction, Kind};
+use super::{Check, Guidance, GuidanceAction, Kind, Plate};
 use crate::app::state::{format_clip_time, AppState, Mode};
 use crate::lift_choice::{lift_label, LIFTS};
 
@@ -11,13 +11,28 @@ pub(super) fn card(state: &AppState) -> Option<Guidance> {
     if state.is_tracking() {
         return None;
     }
-    if let Mode::Calibrating { first_point, .. } = state.mode() {
+    if let Mode::Calibrating {
+        first_point,
+        known_length_meters,
+        ..
+    } = state.mode()
+    {
         let mut card = scale_click(state, first_point.is_some());
+        card.plate = Some(Plate {
+            meters: known_length_meters,
+            edges_clicked: usize::from(first_point.is_some()),
+        });
         // The clicks come first, and a bar found meanwhile is not forgotten.
         card.also.extend(found_bar(state).map(Check::from));
         return Some(card);
     }
     if let Some(card) = found_bar(state) {
+        if state.mode() == Mode::PlacingSeed && state.proposal_unseen() {
+            // The person is about to click it themselves.
+            let mut click = click_the_bar(HOW_TO_CLICK);
+            click.also.push(card.into());
+            return Some(click);
+        }
         return Some(card);
     }
     if state.results().is_some() {
@@ -84,27 +99,37 @@ fn no_bar_yet(state: &AppState) -> Guidance {
         card.progress = Some(percent as f32 / 100.0);
         return card;
     }
-    let card = |text| {
-        Guidance::new(Kind::YourTurn, "Click the end of your bar", text)
-            .button("Search again", GuidanceAction::SearchAgain)
-    };
     match state.prepass_notice() {
-        Some(why) => card("The app looked for a moving plate and found none.").technical(why),
-        None => card("Go to a picture that shows it. The app follows it from there."),
+        Some(why) => {
+            click_the_bar("The app looked for a moving plate and found none.").technical(why)
+        }
+        None => click_the_bar(HOW_TO_CLICK),
     }
+    .button("Search again", GuidanceAction::SearchAgain)
+}
+
+const HOW_TO_CLICK: &str = "Go to a picture that shows it. The app follows it from there.";
+
+fn click_the_bar(text: &str) -> Guidance {
+    Guidance::new(Kind::YourTurn, "Click the end of your bar", text)
 }
 
 /// Asked for a bar while results are on screen.
 fn click_the_bar_again() -> Guidance {
-    Guidance::new(
-        Kind::YourTurn,
-        "Click the end of your bar",
-        "Tracking starts at the picture you click. Your results stay until then.",
-    )
-    .button("Keep these results", GuidanceAction::KeepResults)
+    click_the_bar("Tracking starts at the picture you click. Your results stay until then.")
+        .button("Keep these results", GuidanceAction::KeepResults)
 }
 
 fn ready_to_track(state: &AppState) -> Guidance {
+    let card = next_before_tracking(state);
+    if state.results().is_some() {
+        card.button("Keep these results", GuidanceAction::KeepResults)
+    } else {
+        card
+    }
+}
+
+fn next_before_tracking(state: &AppState) -> Guidance {
     if state.shown_lift() == LiftType::Unknown {
         return which_lift();
     }

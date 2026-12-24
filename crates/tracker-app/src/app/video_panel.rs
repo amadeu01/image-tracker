@@ -7,7 +7,7 @@ use eframe::egui;
 
 use super::icons;
 use super::live_panel;
-use super::palette::{self, StatusKind};
+use super::palette;
 use super::proposal_marker::{draw_proposal_marker, LABEL_PAD};
 use super::state::{
     effective_patch_radius, format_clip_time, DisplayMode, Mode, PATCH_RADIUS_RANGE,
@@ -31,12 +31,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
         )
         .show(ctx, |ui| {
             if app.state.is_none() {
-                let want_open = empty_state_prompt(
-                    ui,
-                    app.open_error.as_ref().map(ToString::to_string).as_deref(),
-                    app.probing_label().as_deref(),
-                    dark_mode,
-                );
+                let want_open = empty_state_prompt(ui, app.probing_label().as_deref(), dark_mode);
                 if hovering_files {
                     paint_drop_overlay(ui.painter(), ui.max_rect(), &chrome);
                 }
@@ -46,24 +41,13 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             }
             let Some(texture) = app.texture.clone() else {
-                let failed = app.picture_error().is_some();
-                let msg = if failed {
-                    app.state
-                        .as_ref()
-                        .map(|s| s.status())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Failed to decode frame")
+                // The card says why there is none.
+                let msg = if app.picture_error().is_some() {
+                    "No picture"
                 } else {
                     "Decoding first frame…"
                 };
-                let color = if failed {
-                    palette::status_color(dark_mode, StatusKind::Error)
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                ui.centered_and_justified(|ui| {
-                    ui.label(egui::RichText::new(msg).color(color));
-                });
+                ui.centered_and_justified(|ui| ui.weak(msg));
                 if hovering_files {
                     paint_drop_overlay(ui.painter(), ui.max_rect(), &chrome);
                 }
@@ -96,13 +80,14 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             // While tracking is actively running (outside a NeedsReseed pause),
             // suppress seed/calibration interaction so hovering/clicking/scrolling
             // cannot overwrite the seed or mutate locked tuning mid-run.
-            let can_edit_seed = app.state.as_ref().is_some_and(|s| s.can_place_seed());
+            let placing_seed = app.state.as_ref().is_some_and(|s| s.click_places_the_bar());
             // A run keeps the patch radius it started with.
             let tracking = app.state.as_ref().is_some_and(|s| s.is_tracking());
             let can_edit_cal = app.state.as_ref().is_some_and(|s| s.can_edit_calibration());
-            let mode = match app.state.as_ref().map(|s| s.mode()) {
-                Some(Mode::PlacingSeed) if can_edit_seed => Mode::PlacingSeed,
+            let armed = app.state.as_ref().map(|s| s.mode());
+            let mode = match armed {
                 Some(m @ Mode::Calibrating { .. }) if can_edit_cal => m,
+                _ if placing_seed => Mode::PlacingSeed,
                 _ => Mode::ViewOnly,
             };
             let space_held = !ctx.wants_keyboard_input()
@@ -141,7 +126,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 || response.dragged_by(egui::PointerButton::Secondary)
                 || (space_held && response.dragged_by(egui::PointerButton::Primary))
                 || (app.viewport.is_zoomed()
-                    && mode == Mode::ViewOnly
+                    && armed == Some(Mode::ViewOnly)
                     && response.dragged_by(egui::PointerButton::Primary));
             if pan_drag {
                 if space_held {
@@ -188,7 +173,6 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                 return;
             };
             let calibrating = can_edit_cal && matches!(state.mode(), Mode::Calibrating { .. });
-            let placing_seed = can_edit_seed && state.mode() == Mode::PlacingSeed;
             let zoom_chip_rect = app.viewport.is_zoomed().then(|| {
                 let chip_size = egui::vec2(126.0, 24.0);
                 egui::Rect::from_min_size(
@@ -212,16 +196,9 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
                         ) {
                             if placing_seed && app.texture_frame != Some(state.current_frame()) {
                                 // The click was aimed at another frame's picture.
-                                // A failed decode already says why on screen.
                                 app.early_click = Some(state.current_frame());
-                                let failed = app.failed_picture.as_ref();
-                                if failed.map(|f| f.0) != Some(state.current_frame()) {
-                                    state.set_status(
-                                        "This frame's picture is still loading. \
-                                         Click again when it shows.",
-                                    );
-                                }
                             } else if placing_seed {
+                                state.set_mode(Mode::PlacingSeed);
                                 state.place_seed(image_px);
                                 if let Some(seed) = state.seed() {
                                     if let Some(frame) = app.frames.get(&seed.frame_index) {
@@ -692,13 +669,9 @@ fn draw_patch_hint(
 }
 
 /// Empty-state central prompt (U1.4): inline primary CTA button, platform
-/// shortcut hint, drag-and-drop cue, probing spinner text, and theme-aware error.
-fn empty_state_prompt(
-    ui: &mut egui::Ui,
-    open_error: Option<&str>,
-    probing_label: Option<&str>,
-    dark_mode: bool,
-) -> bool {
+/// shortcut hint, drag-and-drop cue and probing spinner text. A video that
+/// could not be opened is the card's to explain.
+fn empty_state_prompt(ui: &mut egui::Ui, probing_label: Option<&str>, dark_mode: bool) -> bool {
     let mut clicked_open = false;
     let chrome = palette::chrome_palette(dark_mode);
     ui.vertical_centered(|ui| {
@@ -731,10 +704,6 @@ fn empty_state_prompt(
                         .clicked()
                     {
                         clicked_open = true;
-                    }
-                    if let Some(err) = open_error {
-                        ui.add_space(10.0);
-                        ui.colored_label(palette::status_color(dark_mode, StatusKind::Error), err);
                     }
                 });
             });

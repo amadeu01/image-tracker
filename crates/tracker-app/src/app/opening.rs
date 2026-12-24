@@ -101,6 +101,13 @@ impl TrackerApp {
         }
     }
 
+    /// Opens the file that could not be opened once more.
+    pub(super) fn retry_opening(&mut self) {
+        if let Some(failure) = self.open_error.take() {
+            self.open_video(failure.path);
+        }
+    }
+
     /// Starts an off-thread `ffprobe` for `video_path` (PLAN 18.2 / U4.1).
     pub fn open_video(&mut self, video_path: PathBuf) {
         tracing::info!(video = %video_path.display(), "probing video off-thread");
@@ -131,7 +138,6 @@ impl TrackerApp {
                 tracing::error!(video = %path.display(), error = %error, "failed to probe video");
                 let failure = OpenFailure { path, error };
                 if let Some(state) = &mut self.state {
-                    state.set_status(failure.to_string());
                     state.note_error(failure.to_string());
                 }
                 self.open_error = Some(failure);

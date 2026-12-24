@@ -20,7 +20,7 @@ pub(super) fn finished(frame: u64, lift: LiftType, path: BarPath) -> TrackerApp 
     app
 }
 
-fn squats() -> TrackerApp {
+pub(super) fn squats() -> TrackerApp {
     finished(0, LiftType::Squat, two_rep_bar_path())
 }
 
@@ -55,7 +55,7 @@ fn still() -> BarPath {
     BarPath::new(&samples, &[], Timebase::new(30, 1).unwrap(), 0)
 }
 
-fn fail_to_save(app: &mut TrackerApp, kind: ExportKind, problems: &[SaveProblem]) {
+pub(super) fn fail_to_save(app: &mut TrackerApp, kind: ExportKind, problems: &[SaveProblem]) {
     let tx = start_export(state(app), kind);
     for &problem in problems {
         let message = format!("{problem:?} for x.csv");
