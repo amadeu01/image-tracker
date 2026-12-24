@@ -319,10 +319,12 @@ fn paint_timeline(
 ) {
     let chrome = palette::chrome_palette(ui.visuals().dark_mode);
     let painter = ui.painter_at(rect);
+    // Lighter than the window, so that an empty track is seen as one; the
+    // border inside, or half of it would be cut off.
     painter.rect(
-        rect,
+        rect.shrink(0.5),
         4.0,
-        chrome.app_bg,
+        chrome.panel_bg,
         egui::Stroke::new(1.0f32, chrome.border),
     );
 

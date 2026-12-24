@@ -37,6 +37,9 @@ pub(in crate::app) fn show(
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.set_width(ui.available_width());
+                    // Sentences to read, not the grey of captions.
+                    let text = palette::card_colors(dark, Kind::Working).text;
+                    ui.visuals_mut().override_text_color = Some(text);
                     body(ui, card, &colors, why_it_waits, &mut pressed);
                 });
         });
@@ -87,7 +90,11 @@ fn body(
     for (number, step) in (1..).zip(&card.steps) {
         ui.horizontal_top(|ui| {
             symbols::numbered(ui, number, colors);
-            ui.add(egui::Label::new(step).wrap());
+            ui.vertical(|ui| {
+                // Beside the middle of the number.
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(step).wrap());
+            });
         });
     }
     if let Some(command) = card.command {
@@ -116,6 +123,8 @@ fn body(
 fn also(ui: &mut egui::Ui, check: &Check, why_it_waits: WhyItWaits) -> Option<GuidanceAction> {
     let colors = palette::card_colors(ui.visuals().dark_mode, Kind::CheckThis);
     let mut pressed = None;
+    // Its height, so that the words stand in the middle beside the button.
+    ui.spacing_mut().interact_size.y = BUTTON_HEIGHT;
     ui.horizontal_wrapped(|ui| {
         symbols::show(ui, Kind::CheckThis, colors.text);
         ui.label(&check.title);
@@ -174,6 +183,7 @@ fn command_to_copy(ui: &mut egui::Ui, command: &str) {
         .inner_margin(egui::Margin::symmetric(10.0, 6.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = BUTTON_HEIGHT;
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(command).monospace());
                 let copied_at = ui.id().with("copied at");
@@ -209,7 +219,7 @@ fn plate_help(ui: &mut egui::Ui, plate: &Plate) -> Option<GuidanceAction> {
                 typed = Some(GuidanceAction::PlateSize(meters));
             }
             let hint = "0.450 is a competition plate. Measure yours if you are not sure.";
-            ui.add(egui::Label::new(RichText::new(hint).small()).wrap());
+            ui.add(egui::Label::new(RichText::new(hint).size(12.0)).wrap());
         });
     });
     typed
