@@ -298,4 +298,18 @@ mod tests {
         // Below start_frame: no such video frame in this path.
         assert!(path.position_at(10).is_none());
     }
+
+    #[test]
+    fn duration_is_counted_from_the_first_point_not_from_the_start_of_the_video() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let point = |frame_index| PathPoint {
+            frame_index,
+            t_seconds: tb.timestamp(frame_index),
+            position: Point::new(1.0, 2.0),
+            source: Source::Tracked,
+            confidence: None,
+        };
+        let path = BarPath::from_points(vec![point(300), point(360)], tb, 0);
+        assert!((path.duration_seconds() - 2.0).abs() < 1e-9);
+    }
 }

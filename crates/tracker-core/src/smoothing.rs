@@ -212,4 +212,15 @@ mod tests {
         let smoothed = smooth_positions(&[], 5).unwrap();
         assert!(smoothed.is_empty());
     }
+
+    #[test]
+    fn a_wide_window_averages_all_its_points() {
+        let points: Vec<PathPoint> = [0.0, 0.0, 10.0, 0.0, 0.0]
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| point(i as u64, 0.0, y, Source::Tracked))
+            .collect();
+        let smoothed = smooth_positions(&points, 5).unwrap();
+        assert_eq!(smoothed[2].position, Point::new(0.0, 2.0));
+    }
 }

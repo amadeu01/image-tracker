@@ -205,6 +205,17 @@ mod tests {
     }
 
     #[test]
+    fn speed_is_the_length_of_the_velocity_vector() {
+        // 6 px right and 8 px down per second.
+        let pts: Vec<PathPoint> = (0..3)
+            .map(|i| point(i, i as f64, 6.0 * i as f64, 8.0 * i as f64, Source::Tracked))
+            .collect();
+        for s in velocity_series(&pts, 1, None).unwrap() {
+            assert!((s.speed - 10.0).abs() < 1e-9, "{}", s.speed);
+        }
+    }
+
+    #[test]
     fn rejects_non_monotonic_time() {
         let pts = vec![
             point(0, 1.0, 0.0, 0.0, Source::Tracked),

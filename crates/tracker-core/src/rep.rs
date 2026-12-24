@@ -581,4 +581,26 @@ mod tests {
         assert_eq!(reps.len(), 2);
         assert!(reps[0].concentric_end < reps[1].eccentric_start);
     }
+
+    #[test]
+    fn a_jolt_shorter_than_a_phase_is_not_a_rep() {
+        // Three samples down and three up, fast enough to pass the
+        // displacement gate, but each only 0.07 s long.
+        let mut vys = vec![0.0; 30];
+        vys.extend([3000.0; 3]);
+        vys.extend([-3000.0; 3]);
+        vys.extend([0.0; 30]);
+        assert!(segment_reps(&series(&vys), default_config()).is_empty());
+    }
+
+    #[test]
+    fn a_slow_drift_that_covers_too_little_distance_is_not_a_rep() {
+        // 1.5 s down and 1.5 s up at 20 px/s: 30 px each way, under the
+        // 40 px gate.
+        let mut vys = vec![0.0; 15];
+        vys.extend([20.0; 45]);
+        vys.extend([-20.0; 45]);
+        vys.extend([0.0; 15]);
+        assert!(segment_reps(&series(&vys), default_config()).is_empty());
+    }
 }
