@@ -1131,6 +1131,36 @@ mod tests {
         assert_eq!(merged.len(), 2);
     }
 
+    /// Whether two parts of a track are joined, the second `size` times as
+    /// large and reached at `speed` plates per frame.
+    fn are_joined(size: f64, speed: f64) -> bool {
+        let part = |start: usize, y: f64, d: f64| -> Track {
+            (start..start + 5).map(|s| linked(s, 300.0, y, d)).collect()
+        };
+        let (end, start) = (4, 10);
+        let y = Y0 - speed * (start - end) as f64 * D;
+        let parts = vec![part(0, Y0, D), part(start, y, D * size)];
+        merge_tracks(parts, &ClipLimits::at(FPS)).len() == 1
+    }
+
+    #[test]
+    fn parts_of_a_track_may_differ_in_size_by_15_percent() {
+        for size in [0.855, 1.145] {
+            assert!(are_joined(size, 0.0), "{size}");
+        }
+        for size in [0.845, 1.155] {
+            assert!(!are_joined(size, 0.0), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_gap_may_be_crossed_at_a_fifth_of_a_plate_per_frame() {
+        for up_or_down in [1.0, -1.0] {
+            assert!(are_joined(1.0, 0.195 * up_or_down));
+            assert!(!are_joined(1.0, 0.205 * up_or_down));
+        }
+    }
+
     /// Linking and then merging, as `propose_seed` does.
     fn link_tracks(dets: &[FrameDetections], limits: &ClipLimits) -> Vec<Track> {
         merge_tracks(link_samples(dets, limits), limits)

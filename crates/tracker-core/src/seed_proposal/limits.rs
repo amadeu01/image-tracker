@@ -1,10 +1,12 @@
 //! The limits of `propose_seed`: plate diameters, fractions and numbers of
-//! samples, never pixels.
+//! samples, never pixels. Initial values, to be tuned against labelled clips.
 
-/// Allowed relative diameter deviation when linking (0.3 = +-30%).
+/// Allowed relative diameter deviation when linking (0.3 = +-30%), and from
+/// the median inside the stability window.
 pub(super) const LINK_SIZE_TOLERANCE: f64 = 0.3;
-/// Allowed relative diameter deviation when merging. Tighter than when linking
-/// so a smaller false circle cannot bridge a plate track.
+/// Allowed relative diameter deviation when merging, and when following the
+/// plate back in time. Tighter than when linking so a smaller false circle
+/// cannot bridge a plate track.
 pub(super) const MERGE_SIZE_TOLERANCE: f64 = 0.15;
 /// Minimum linked detections for a track to count.
 pub(super) const MIN_TRACK_POINTS: usize = 5;
@@ -58,7 +60,8 @@ pub(super) struct ClipLimits {
     pub stable_window: usize,
     /// Samples that must be present inside it.
     pub min_stable: usize,
-    /// Share of its samples in which a track must be found.
+    /// Always `MIN_PERSISTENCE`. A field only so that a test can move it, to show
+    /// that this limit, and not the length of the gaps, drops a plate.
     pub min_persistence: f64,
     /// Track length from which on the length term of confidence is full.
     pub full_confidence_points: usize,
