@@ -299,7 +299,7 @@ fn movements(tracks: &[Track], limits: &ClipLimits) -> Vec<Movement> {
         // Sporadic false circles chained across gaps are sparse; a real plate
         // is present most of the time.
         let seen = persistence(track);
-        if seen < MIN_PERSISTENCE {
+        if seen < limits.min_persistence {
             continue;
         }
         let Some(start) = first_stable(track, limits) else {
@@ -464,7 +464,10 @@ pub fn propose_seed(
     detections: &[FrameDetections],
     frames_per_second: f64,
 ) -> Option<SeedProposal> {
-    let limits = &ClipLimits::at(frames_per_second);
+    propose_within(detections, &ClipLimits::at(frames_per_second))
+}
+
+fn propose_within(detections: &[FrameDetections], limits: &ClipLimits) -> Option<SeedProposal> {
     let samples = &clean_samples(detections);
     let tracks = link_samples(samples, limits);
     let found = movements(&tracks, limits);
@@ -867,13 +870,6 @@ mod tests {
             ],
         ));
         let _ = propose_seed(&dets, FPS);
-        // Beside a good plate they change nothing.
-        let good = to_frames(rising(0, 30, 3.0));
-        let mut spoiled = good.clone();
-        for f in &mut spoiled {
-            f.candidates.extend(dets[31].candidates.clone());
-        }
-        assert_eq!(propose_seed(&spoiled, FPS), propose_seed(&good, FPS));
         let all_bad = vec![frame(0, vec![cand(f64::NAN, f64::NAN, f64::NAN)]); 10];
         assert!(propose_seed(&all_bad, FPS).is_none());
     }
@@ -1040,6 +1036,18 @@ mod tests {
         assert!(propose_seed(&kept, FPS).is_some());
         let dropped = plate_with_absent_samples(&ABSENT_45);
         assert!(propose_seed(&dropped, FPS).is_none());
+        // The filter, not the gaps, decides: a lower threshold keeps it.
+        let lenient = ClipLimits {
+            min_persistence: 0.4,
+            ..ClipLimits::at(FPS)
+        };
+        assert!(propose_within(&dropped, &lenient).is_some());
+        // And a stricter one drops the 0.55 plate.
+        let strict = ClipLimits {
+            min_persistence: 0.6,
+            ..ClipLimits::at(FPS)
+        };
+        assert!(propose_within(&kept, &strict).is_none());
     }
 
     #[test]
@@ -1123,6 +1131,11 @@ mod tests {
         assert_eq!(merged.len(), 2);
     }
 
+    /// Linking and then merging, as `propose_seed` does.
+    fn link_tracks(dets: &[FrameDetections], limits: &ClipLimits) -> Vec<Track> {
+        merge_tracks(link_samples(dets, limits), limits)
+    }
+
     #[test]
     fn merge_only_gates_do_not_loosen_linking() {
         // Two stretches 0.14 plate/frame apart on consecutive samples.
@@ -1132,12 +1145,14 @@ mod tests {
                 frame(k * 4, vec![cand(300.0, y, R)])
             })
             .collect();
-        // Linking alone must not bridge the gap; merging does, with its looser
-        // gate.
-        let limits = ClipLimits::at(FPS);
-        let links = link_samples(&dets, &limits);
-        assert_eq!(links.len(), 2);
-        let merged = merge_tracks(links, &limits);
+        // Merge disabled: only linking happens, and it must not bridge.
+        let link_only = ClipLimits {
+            merge_gap: 0,
+            ..ClipLimits::at(FPS)
+        };
+        assert_eq!(link_tracks(&dets, &link_only).len(), 2);
+        // Default merge bridges the short gap with its looser gate.
+        let merged = link_tracks(&dets, &ClipLimits::at(FPS));
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].len(), 8);
     }
@@ -1274,6 +1289,19 @@ mod tests {
             })
             .collect();
         assert_eq!(propose_seed(&parts, FPS), expected);
+    }
+
+    #[test]
+    fn a_circle_without_a_size_beside_a_good_plate_changes_nothing() {
+        let good = to_frames(rising(0, 30, 3.0));
+        let mut spoiled = good.clone();
+        for f in &mut spoiled {
+            for radius in [f64::NAN, 0.0, -5.0, f64::INFINITY] {
+                f.candidates.push(cand(300.0, Y0, radius));
+            }
+            f.candidates.push(cand(f64::NAN, Y0, R));
+        }
+        assert_eq!(propose_seed(&spoiled, FPS), propose_seed(&good, FPS));
     }
 
     #[test]

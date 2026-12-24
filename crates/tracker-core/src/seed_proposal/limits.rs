@@ -58,6 +58,8 @@ pub(super) struct ClipLimits {
     pub stable_window: usize,
     /// Samples that must be present inside it.
     pub min_stable: usize,
+    /// Share of its samples in which a track must be found.
+    pub min_persistence: f64,
     /// Track length from which on the length term of confidence is full.
     pub full_confidence_points: usize,
 }
@@ -81,6 +83,7 @@ impl ClipLimits {
             merge_gap: samples(10.0),
             stable_window: samples(6.0),
             min_stable: samples(4.0),
+            min_persistence: MIN_PERSISTENCE,
             full_confidence_points: samples(30.0),
         }
     }

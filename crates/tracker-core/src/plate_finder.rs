@@ -388,6 +388,10 @@ fn refine_in_crop(
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
 pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
+    plates_scoring(frame, MIN_SCORE)
+}
+
+fn plates_scoring(frame: &Frame, min_score: f64) -> Vec<PlateCandidate> {
     let whole = Rect::sized(frame.width() as usize, frame.height() as usize);
     let short = whole.w().min(whole.h());
     if short < MIN_SHORT_SIDE {
@@ -404,7 +408,7 @@ pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {
     for p in hough(&edges, small.rect(), radii, MAX_CANDIDATES, |p| p.support) {
         let rough = (full_pixel(p.cx, s), full_pixel(p.cy, s), p.r * s);
         let ((cx, cy, r), score) = refine_in_crop(frame, rough, s * 2.5, s * 3.0);
-        if score < MIN_SCORE {
+        if score < min_score {
             continue;
         }
         let center = Point::new(cx, cy);
@@ -720,6 +724,17 @@ mod tests {
 
     #[test]
     fn candidates_below_min_score_are_dropped() {
+        let mut f = blank(300, 400, 90);
+        fill_disc(&mut f, 150.0, 200.0, 60.0, [20, 40, 200]);
+        let all = plates_scoring(&f, 0.0);
+        assert!(!all.is_empty());
+        let none = plates_scoring(&f, 100.0);
+        assert!(none.is_empty(), "{:?}", none);
+        const { assert!(MIN_SCORE > 0.0) };
+    }
+
+    #[test]
+    fn a_plate_of_which_a_third_is_seen_is_too_little_to_go_by() {
         // The same plate with its lower half and with all but a third hidden.
         for (hidden_from, plates) in [(200, 1), (175, 0)] {
             let mut f = blank(300, 400, 90);
@@ -744,7 +759,7 @@ mod tests {
                 f.set_pixel(x, y, [90, 90, 90]);
             }
         }
-        let found = find_plates(&f);
+        let found = plates_scoring(&f, 0.0);
         assert!(found.len() >= 2);
         assert!(found[0].score != found[1].score);
     }
