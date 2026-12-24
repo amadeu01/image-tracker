@@ -39,6 +39,6 @@ pub use runner::{
     BenchmarkHandle, BenchmarkMessage, StrategyRun, DEFAULT_COMPARE_FRAMES,
 };
 pub use strategy::{
-    compute_metrics, gate_reason, recommend, recommend_viable, strategy_matrix, BenchmarkRow,
-    FilterKind, FrameOutcome, Strategy, StrategyMetrics,
+    compute_metrics, gate_reason, no_winner_reason, recommend, recommend_viable, strategy_matrix,
+    BenchmarkRow, FilterKind, FrameOutcome, Strategy, StrategyMetrics,
 };

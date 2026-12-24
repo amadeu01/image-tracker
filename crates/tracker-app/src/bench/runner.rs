@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use tracker_core::{
-    BarPath, CircleTracker, ColorModel, ColorModelConfig, ColorTracker, FrameSource, Point, Sample,
-    Source, StepOutcome, TemplateTracker, Timebase, Track, Tracker, TrackerKind,
-    TrackerSuggestionConfig,
+    BarPath, CircleTracker, ColorTracker, FrameSource, Point, Sample, Source, StepOutcome,
+    TemplateTracker, Timebase, Track, Tracker, TrackerKind, TrackerSuggestionConfig,
 };
 
 use crate::ffmpeg_source::FfmpegFrameSource;
@@ -97,6 +97,8 @@ pub fn run_strategy(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     strategy: Strategy,
     base_tuning: &TrackerTuning,
@@ -104,11 +106,11 @@ pub fn run_strategy(
     let mut tuning = base_tuning.clone();
     tuning.preprocessor = strategy.filter.chain();
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
-    let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index)
+    let seed_frame = tracking::decode_up_to(&mut source, seed_frame_index, &AtomicBool::new(false))
         .map_err(|e| format!("failed to decode up to seed frame: {e}"))?
-        .ok_or_else(|| "video ended before reaching the seed frame".to_string())?;
+        .ok_or_else(|| "the video ends before the seed frame".to_string())?;
 
     let mut note = None;
     let mut suggestion = None;
@@ -121,8 +123,8 @@ pub fn run_strategy(
         suggestion = Some(suggested);
         if suggested == TrackerKind::Template {
             note = Some(
-                "seed color is not distinct from the background per suggest_tracker \
-                 (would recommend Template); running Color anyway for comparison"
+                "Template is the better choice for this seed; Color was still tested for \
+                 comparison"
                     .to_string(),
             );
         }
@@ -132,28 +134,23 @@ pub fn run_strategy(
     let tracker_config = tracking::tracker_config(tuning.clone());
     let color_tracker_config = tracking::color_tracker_config(tuning);
 
+    const AT_THE_EDGE: &str = "the seed is too close to the edge of the picture";
     let mut tracker = match strategy.tracker {
         TrackerSelection::Template => AnyTracker::Template(
             TemplateTracker::new(&seed_frame, seed_position, tracker_config)
-                .map_err(|e| format!("seed patch out of bounds: {e:?}"))?,
+                .map_err(|_| AT_THE_EDGE)?,
         ),
-        TrackerSelection::Color => {
-            let model = ColorModel::learn(
-                &seed_frame,
-                seed_position,
-                tracker_config.patch_radius(),
-                ColorModelConfig::default(),
-            )
-            .map_err(|e| format!("seed patch out of bounds for color model: {e:?}"))?;
-            AnyTracker::Color(ColorTracker::new(model, color_tracker_config))
-        }
+        TrackerSelection::Color => AnyTracker::Color(
+            ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config)
+                .map_err(|_| AT_THE_EDGE)?,
+        ),
         TrackerSelection::Circle => AnyTracker::Circle(
             CircleTracker::new(
                 &seed_frame,
                 seed_position,
                 tracking::default_circle_tracker_config(),
             )
-            .map_err(|e| format!("no circle found at seed: {e:?}"))?,
+            .map_err(|_| "no plate rim found at the seed")?,
         ),
         TrackerSelection::Auto => unreachable!("strategy_matrix never produces Auto"),
     };
@@ -189,12 +186,32 @@ pub fn run_strategy(
         }
     }
 
+    if outcomes.is_empty() {
+        return Err(if frames == 0 {
+            "no frames were asked for".to_string()
+        } else {
+            "the video ends at the seed frame".to_string()
+        });
+    }
+
     Ok(StrategyRun {
         strategy,
         outcomes,
         note,
         gated_reason,
     })
+}
+
+/// The row of a strategy that could not run. Only Circle's verdict holds
+/// without having looked at the seed.
+pub(super) fn failed_row(strategy: Strategy, error: &str, coast_limit: u32) -> BenchmarkRow {
+    BenchmarkRow {
+        strategy,
+        metrics: compute_metrics(&[], coast_limit),
+        note: Some(format!("could not run: {error}")),
+        gated_reason: gate_reason(strategy.tracker, None)
+            .filter(|_| strategy.tracker == TrackerSelection::Circle),
+    }
 }
 
 /// Runs every strategy in `strategy_matrix()` over the segment and returns
@@ -210,6 +227,8 @@ pub fn run_benchmark(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     coast_limit: u32,
     base_tuning: &TrackerTuning,
@@ -224,6 +243,8 @@ pub fn run_benchmark(
                 seed_frame_index,
                 seed_position,
                 frames,
+                fps_num,
+                fps_den,
                 dt,
                 strategy,
                 base_tuning,
@@ -234,12 +255,7 @@ pub fn run_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
+                Err(e) => failed_row(strategy, &e, coast_limit),
             }
         })
         .collect()
@@ -268,9 +284,23 @@ pub struct BenchmarkHandle {
 }
 
 impl BenchmarkHandle {
-    /// Takes every message the worker has sent so far, without blocking.
-    pub fn drain(&self) -> Vec<BenchmarkMessage> {
-        self.messages.try_iter().collect()
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<BenchmarkMessage>) -> Self {
+        Self { messages }
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. The
+    /// flag is true once the worker has ended and nothing more can arrive.
+    pub fn drain(&self) -> (Vec<BenchmarkMessage>, bool) {
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return (messages, false),
+                Err(TryRecvError::Disconnected) => return (messages, true),
+            }
+        }
     }
 }
 
@@ -287,6 +317,8 @@ pub fn spawn_benchmark(
     seed_frame_index: u64,
     seed_position: Point,
     frames: u64,
+    fps_num: u64,
+    fps_den: u64,
     dt: f64,
     coast_limit: u32,
     base_tuning: TrackerTuning,
@@ -294,21 +326,16 @@ pub fn spawn_benchmark(
     let (tx, rx) = mpsc::channel();
 
     thread::spawn(move || {
-        let matrix = strategy_matrix();
-        let total = matrix.len();
-        let mut rows = Vec::with_capacity(total);
-        for (i, strategy) in matrix.into_iter().enumerate() {
-            let _ = tx.send(BenchmarkMessage::Progress {
-                strategy_index: i,
-                total,
-            });
-            let row = match run_strategy(
+        run_matrix(&tx, |strategy| {
+            match run_strategy(
                 &video_path,
                 width,
                 height,
                 seed_frame_index,
                 seed_position,
                 frames,
+                fps_num,
+                fps_den,
                 dt,
                 strategy,
                 &base_tuning,
@@ -319,25 +346,39 @@ pub fn spawn_benchmark(
                     note: run.note,
                     gated_reason: run.gated_reason,
                 },
-                Err(e) => BenchmarkRow {
-                    strategy,
-                    metrics: compute_metrics(&[], coast_limit),
-                    note: Some(format!("strategy failed: {e}")),
-                    gated_reason: gate_reason(strategy.tracker, None),
-                },
-            };
-            rows.push(row);
-        }
-        let _ = tx.send(BenchmarkMessage::Done(rows));
+                Err(e) => failed_row(strategy, &e, coast_limit),
+            }
+        });
     });
 
     BenchmarkHandle { messages: rx }
+}
+
+/// Runs each strategy of the matrix through `run`, reporting progress and
+/// then the rows on `tx`. Once the receiving end is gone, no further strategy
+/// starts.
+fn run_matrix(tx: &Sender<BenchmarkMessage>, mut run: impl FnMut(Strategy) -> BenchmarkRow) {
+    let matrix = strategy_matrix();
+    let total = matrix.len();
+    let mut rows = Vec::with_capacity(total);
+    for (i, strategy) in matrix.into_iter().enumerate() {
+        let progress = BenchmarkMessage::Progress {
+            strategy_index: i,
+            total,
+        };
+        if tx.send(progress).is_err() {
+            return;
+        }
+        rows.push(run(strategy));
+    }
+    let _ = tx.send(BenchmarkMessage::Done(rows));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bench::strategy::tests::found;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     // --- overlay_output_path (14.1) ---
 
@@ -392,5 +433,60 @@ mod tests {
         let path = outcomes_to_bar_path(&[], 5, Point::new(7.0, 8.0), timebase);
         assert_eq!(path.points().len(), 1);
         assert_eq!(path.points()[0].frame_index, 5);
+    }
+
+    /// A `side` x `side`-ish clip of `seconds` seconds at 10 fps.
+    fn clip(path: &Path, seconds: u32) {
+        let source = format!("testsrc=s=64x48:r=10:d={seconds}");
+        ffmpeg(&["-f", "lavfi", "-i", &source, "-c:v", "mpeg2video"], path);
+    }
+
+    #[test]
+    fn a_color_strategy_with_no_frame_to_test_shows_that_as_its_failure() {
+        let dir = TempDir::new("compare-no-frame");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+
+        // The seed is on the last of the 10 frames.
+        let rows = run_benchmark(
+            &video,
+            64,
+            48,
+            9,
+            Point::new(32.0, 24.0),
+            3,
+            10,
+            1,
+            0.1,
+            5,
+            &TrackerTuning::default(),
+        );
+
+        let color = &rows[1];
+        assert_eq!(color.strategy.tracker, TrackerSelection::Color);
+        assert_eq!(
+            color.excluded_reason(),
+            Some("could not run: the video ends at the seed frame")
+        );
+        assert_eq!(color.gated_reason, None);
+    }
+
+    #[test]
+    fn a_benchmark_nobody_is_listening_to_starts_no_further_strategy() {
+        let (tx, rx) = mpsc::channel();
+        let mut rx = Some(rx);
+        let mut started = 0;
+        run_matrix(&tx, |strategy| {
+            started += 1;
+            // The handle is dropped while the first strategy runs.
+            drop(rx.take());
+            BenchmarkRow {
+                strategy,
+                metrics: compute_metrics(&[], 0),
+                note: None,
+                gated_reason: None,
+            }
+        });
+        assert_eq!(started, 1);
     }
 }

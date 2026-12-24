@@ -58,6 +58,125 @@ impl CorrelationMetric for Zncc {
     }
 }
 
+/// Precomputed zero-mean, unit-L2-norm template for fast repeated ZNCC
+/// evaluation over strided candidate windows inside an ROI plane.
+///
+/// Mathematically equivalent to [`Zncc::score`] while avoiding redundant
+/// template mean/variance recomputation and per-candidate `Patch` allocations.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PreparedZncc {
+    side: usize,
+    /// Row-major `(a_i - mean_a) / ||a - mean_a||_2`. Empty when the template
+    /// is constant (zero variance) or empty, in which case all scores are `0.0`.
+    normalized: Vec<f64>,
+}
+
+impl PreparedZncc {
+    /// Precomputes zero-mean, unit-L2-norm weights from row-major `side x side`
+    /// luma samples.
+    pub(crate) fn from_values(side: usize, values: &[f32]) -> Self {
+        if side == 0 || values.len() != side * side {
+            return Self {
+                side,
+                normalized: Vec::new(),
+            };
+        }
+        let n = values.len() as f64;
+        let mean: f64 = values.iter().map(|&v| v as f64).sum::<f64>() / n;
+        let mut var = 0.0;
+        for &v in values {
+            let d = v as f64 - mean;
+            var += d * d;
+        }
+        if var == 0.0 {
+            return Self {
+                side,
+                normalized: Vec::new(),
+            };
+        }
+        let inv_norm = 1.0 / var.sqrt();
+        let normalized = values
+            .iter()
+            .map(|&v| (v as f64 - mean) * inv_norm)
+            .collect();
+        Self { side, normalized }
+    }
+
+    pub(crate) fn is_constant(&self) -> bool {
+        self.normalized.is_empty()
+    }
+
+    /// Scores the `side x side` candidate window at `(top_left_x, top_left_y)`
+    /// in `plane` (row stride `stride`), returning `(score, b0, inv_std_b)`.
+    ///
+    /// Shifting candidate values by the top-left sample `b0` keeps constant
+    /// windows exact (`d == 0.0` everywhere, avoiding catastrophic cancellation
+    /// in `sum_dd - sum_d^2 / n`) and leaves `dot(a_hat, b)` invariant since
+    /// `sum(a_hat) == 0`.
+    pub(crate) fn score_window_with_stats(
+        &self,
+        plane: &[f32],
+        stride: usize,
+        top_left_x: usize,
+        top_left_y: usize,
+    ) -> (f64, f64, f64) {
+        if self.normalized.is_empty() {
+            return (0.0, 0.0, 0.0);
+        }
+        let side = self.side;
+        let n = (side * side) as f64;
+        let b0 = plane[top_left_y * stride + top_left_x] as f64;
+        let mut sum_d = 0.0;
+        let mut sum_dd = 0.0;
+        let mut dot = 0.0;
+        for row in 0..side {
+            let p_start = (top_left_y + row) * stride + top_left_x;
+            let p_row = &plane[p_start..p_start + side];
+            let a_row = &self.normalized[row * side..(row + 1) * side];
+            for col in 0..side {
+                let d = p_row[col] as f64 - b0;
+                sum_d += d;
+                sum_dd += d * d;
+                dot += a_row[col] * d;
+            }
+        }
+        let var_b = sum_dd - (sum_d * sum_d) / n;
+        if var_b <= 0.0 {
+            return (0.0, b0, 0.0);
+        }
+        let inv_std_b = 1.0 / var_b.sqrt();
+        let score = (dot * inv_std_b).clamp(-1.0, 1.0);
+        (score, b0, inv_std_b)
+    }
+
+    /// Evaluates ZNCC against a candidate window whose `(b0, inv_std_b)` were
+    /// already computed by [`Self::score_window_with_stats`].
+    pub(crate) fn score_window_dot_only(
+        &self,
+        plane: &[f32],
+        stride: usize,
+        top_left_x: usize,
+        top_left_y: usize,
+        b0: f64,
+        inv_std_b: f64,
+    ) -> f64 {
+        if self.normalized.is_empty() || inv_std_b == 0.0 {
+            return 0.0;
+        }
+        let side = self.side;
+        let mut dot = 0.0;
+        for row in 0..side {
+            let p_start = (top_left_y + row) * stride + top_left_x;
+            let p_row = &plane[p_start..p_start + side];
+            let a_row = &self.normalized[row * side..(row + 1) * side];
+            for col in 0..side {
+                dot += a_row[col] * (p_row[col] as f64 - b0);
+            }
+        }
+        (dot * inv_std_b).clamp(-1.0, 1.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +253,55 @@ mod tests {
         let small = extract_patch(&frame, 1, 1, 0).unwrap();
         let big = extract_patch(&big_frame, 5, 5, 1).unwrap();
         assert_eq!(Zncc.score(&small, &big), None);
+    }
+
+    #[test]
+    fn prepared_zncc_matches_zncc_across_strided_windows_and_constant_patches() {
+        // Textured 7x7 plane so multiple overlapping 3x3 candidate windows exist.
+        let width = 7usize;
+        let height = 7usize;
+        let plane: Vec<f32> = (0..(width * height))
+            .map(|i| ((i * 37 + (i / width) * 19) % 251) as f32)
+            .collect();
+
+        let plane_ref: &[f32] = &plane;
+        let template_vals: Vec<f32> = (0..3)
+            .flat_map(|dy| (0..3).map(move |dx| plane_ref[(2 + dy) * width + (2 + dx)]))
+            .collect();
+        let template_patch = Patch::from_values(1, template_vals.clone()).unwrap();
+        let prepared = PreparedZncc::from_values(3, &template_vals);
+
+        for y in 0..=(height - 3) {
+            for x in 0..=(width - 3) {
+                let cand_vals: Vec<f32> = (0..3)
+                    .flat_map(|dy| (0..3).map(move |dx| plane_ref[(y + dy) * width + (x + dx)]))
+                    .collect();
+                let cand_patch = Patch::from_values(1, cand_vals).unwrap();
+                let expected = Zncc.score(&template_patch, &cand_patch).unwrap();
+                let (actual, b0, inv_std_b) = prepared.score_window_with_stats(&plane, width, x, y);
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "at ({x},{y}): prepared={actual} vs zncc={expected}"
+                );
+                let dot_only = prepared.score_window_dot_only(&plane, width, x, y, b0, inv_std_b);
+                assert!(
+                    (dot_only - expected).abs() < 1e-12,
+                    "dot_only at ({x},{y}): {dot_only} vs {expected}"
+                );
+            }
+        }
+
+        // Constant candidate plane must score 0.0 (not NaN) even at large brightness.
+        let flat = vec![213.75f32; width * height];
+        let (flat_score, _, inv_std) = prepared.score_window_with_stats(&flat, width, 1, 1);
+        assert_eq!(flat_score, 0.0);
+        assert_eq!(inv_std, 0.0);
+        assert!(!flat_score.is_nan());
+
+        // Constant template must also score 0.0 against textured candidates.
+        let const_tpl = PreparedZncc::from_values(3, &[100.0; 9]);
+        let (const_score, _, _) = const_tpl.score_window_with_stats(&plane, width, 1, 1);
+        assert_eq!(const_score, 0.0);
+        assert!(!const_score.is_nan());
     }
 }

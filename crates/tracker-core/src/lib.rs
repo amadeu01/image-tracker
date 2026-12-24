@@ -48,7 +48,10 @@ pub use geometry::{Frame, FrameError, Point};
 pub use lift::{classify_lift, LiftClassification, LiftClassifierConfig, LiftType, TrackPoint};
 pub use metric::{CorrelationMetric, Zncc};
 pub use motion::Track;
-pub use overlay::{render_overlay, render_rep_bottoms, Color, OverlayStyle, OverlayStyleBuilder};
+pub use overlay::{
+    render_overlay, render_rep_bottoms, segment_crosses_gap, Color, OverlayStyle,
+    OverlayStyleBuilder,
+};
 pub use patch::{extract_patch, Patch};
 pub use plate_finder::{find_plates, PlateCandidate, PlateFinderConfig, PlateFinderConfigBuilder};
 pub use preprocessor::{Preprocessor, PreprocessorChain};

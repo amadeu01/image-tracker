@@ -499,11 +499,14 @@ patch around the seed, converts every pixel to HSV
 (`rgb_to_hsv`, standard formula: hue via the max-channel case split,
 saturation as `(max−min)/max`, value as `max`), and learns:
 
-- **hue** — the circular mean of sampled hues (`median_angle_deg`: sum unit
-  vectors, take the angle of the resultant). A plain numeric median would
-  be pulled toward 180° for a hue cluster straddling the 0°/360° wrap
-  (reds); the circular mean handles this correctly (tested:
-  `learn_handles_hue_wraparound_near_red`).
+- **hue** — the saturation-weighted circular mean of sampled hues
+  (`weighted_mean_angle_deg`: sum one vector per pixel, as long as the
+  pixel's saturation, take the angle of the resultant). A plain numeric
+  median would be pulled toward 180° for a hue cluster straddling the
+  0°/360° wrap (reds); the circular mean handles this correctly (tested:
+  `learn_handles_hue_wraparound_near_red`). The weighting matters because a
+  grey pixel has no hue but reports 0°: unweighted, the grey around a marker
+  votes for red (tested: `learn_ignores_grey_pixels_when_taking_the_hue`).
 - **saturation** and **value** — plain numeric medians (no wraparound
   issue: both are linear `[0, 1]` ranges).
 
@@ -685,6 +688,16 @@ Central differencing is second-order accurate (error `O(dt²)`) versus
 first-order (`O(dt)`) for a one-sided difference, which is why it's
 preferred everywhere it's available.
 
+**Holes in the path.** A reseed leaves frames with no point at all, so two
+neighbouring points in the series can be far apart in time. Averaging or
+differencing by array position across such a hole mixes positions from
+different moments: a steady 180 px/s bar with a 5-frame hole used to read
+360 px/s beside it. The smoothing window therefore shrinks symmetrically,
+as at the series ends, until it covers consecutive frames only, and a
+velocity sample whose difference spans a missing frame is flagged
+`from_interpolated` (excluded from peak velocity). The divisor stays the
+real elapsed time.
+
 **VBT mean-velocity standard.** Velocity-based training tools (GymAware,
 Vitruve, and the like — see the README's "Why") report *mean concentric
 velocity* as their primary metric, because peak velocity within a rep is
@@ -692,9 +705,12 @@ sensitive to exactly where the instantaneous sample lands and to
 measurement noise, while the mean over the whole concentric phase is a
 stable, load-comparable number lifters use to autoregulate training
 intensity. `rep.rs`'s `segment_reps` produces the `eccentric_start` /
-`bottom` / `concentric_end` indices into the velocity series specifically
-so that per-rep metrics (mean and peak concentric velocity, depth) can be
-computed over the correctly bounded concentric phase — matching the metric
+`bottom` / `concentric_start` / `concentric_end` indices into the velocity
+series specifically so that per-rep metrics (mean and peak concentric
+velocity, depth) can be computed over the correctly bounded concentric
+phase. That phase starts at `concentric_start`, the first ascending sample,
+and not at the `bottom` turnaround, which sits mid-pause after a paused
+descent and would count the pause as ascent time — matching the metric
 definition this domain's target users (lifters, per the README) already
 expect from commercial VBT devices.
 
@@ -865,9 +881,14 @@ them.
 *Learn* (`ColorModel::learn`, `color.rs`): sample every pixel of the
 `(2r+1)²` seed patch, convert to HSV (`rgb_to_hsv`, the standard
 max-channel case split — see §4), and keep three summary values: the
-**circular mean** of hue (unit vectors summed, angle of the resultant —
-wraparound-safe for reds, §4) and the plain **medians** of saturation and
-value.
+**circular mean** of hue (vectors summed, each as long as its pixel's
+saturation, angle of the resultant — wraparound-safe for reds and deaf to
+grey pixels, §4) and the plain **medians** of saturation and value.
+`r` is the radius `suggest_tracker` judged the seed with (5), not the
+Template tracker's `patch_radius`: a patch that wide around a small Marker is
+mostly background. `ColorTracker::at_seed` is the one constructor both the
+tracking run and `compare` use, and it filters the seed patch through the same
+Preprocessor chain as every search window.
 
 *Match + track* (`ColorModel::matches` + `ColorTracker::step`,
 `color_tracker.rs`): a pixel matches iff it passes three independent band
@@ -906,9 +927,9 @@ background collapses the hue band's selectivity — §4's
 
 **Rust walkthrough.** `ColorModel` is a `Copy` struct of six `f64`s
 (learned h/s/v + three tolerances). `matches` is three early-return band
-checks; `median_angle_deg` is a fold over `(sin, cos)` accumulators.
+checks; `weighted_mean_angle_deg` is a fold over `(sin, cos)` accumulators.
 
-<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:148</summary>
+<details><summary>Per-pixel match — crates/tracker-core/src/color.rs:152</summary>
 
 ```rust
     pub fn matches(&self, rgb: [u8; 3]) -> bool {
@@ -929,16 +950,13 @@ checks; `median_angle_deg` is a fold over `(sin, cos)` accumulators.
 
 </details>
 
-<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:206</summary>
+<details><summary>Circular hue mean — crates/tracker-core/src/color.rs:210</summary>
 
 ```rust
-fn median_angle_deg(hues: &[f64]) -> f64 {
-    if hues.is_empty() {
-        return 0.0;
-    }
-    let (sum_sin, sum_cos) = hues.iter().fold((0.0, 0.0), |(s, c), h| {
+fn weighted_mean_angle_deg(hues: &[f64], weights: &[f64]) -> f64 {
+    let (sum_sin, sum_cos) = hues.iter().zip(weights).fold((0.0, 0.0), |(s, c), (h, w)| {
         let rad = h.to_radians();
-        (s + rad.sin(), c + rad.cos())
+        (s + w * rad.sin(), c + w * rad.cos())
     });
     let mean = sum_sin.atan2(sum_cos).to_degrees();
     mean.rem_euclid(360.0)
@@ -947,7 +965,7 @@ fn median_angle_deg(hues: &[f64]) -> f64 {
 
 </details>
 
-<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:271</summary>
+<details><summary>Centroid scan — crates/tracker-core/src/color_tracker.rs:314</summary>
 
 ```rust
         let mut count: u64 = 0;
@@ -984,7 +1002,7 @@ Note the search window is filtered per RGB channel plane through the same
 module-doc quote for why that's the same computation as the template path.
 
 **Worked example (circular hue mean).** Seed patch hues sampled as
-`{350°, 10°}` — a red cluster straddling the 0°/360° wrap. A naive numeric
+`{350°, 10°}`, both fully saturated (weight 1) — a red cluster straddling the 0°/360° wrap. A naive numeric
 median/mean gives `180°` (cyan — completely wrong). The circular mean:
 `sin 350° + sin 10° = −0.1736 + 0.1736 = 0`;
 `cos 350° + cos 10° = 0.9848 + 0.9848 = 1.9697`;
@@ -1102,9 +1120,9 @@ them up from darkest to brightest, and keep the one in the middle — so one
 crazy bright speck gets outvoted by its normal neighbors.
 
 **Engineer.** A nonlinear order-statistic filter: each output pixel is the
-median of the `k × k` input neighborhood around it (`k` odd; an even `k`
-degrades to `k−1` since only the integer radius `k/2` is used),
-clamp-to-edge at borders:
+median of the `k × k` input neighborhood around it (`k` odd; only the integer
+radius `⌊k/2⌋` is used, so an even `k` acts as `k+1`), clamp-to-edge at
+borders:
 
 ```
 out(x, y) = median{ in(x+dx, y+dy) : |dx|, |dy| ≤ ⌊k/2⌋ }
@@ -1176,9 +1194,10 @@ once, still outvoted 8-to-1, so they stay 50 too.
 ### 7.5 "Test strategies": what the benchmark measures
 
 The `compare` benchmark (`crates/tracker-app/src/compare.rs`; GUI's "Test
-strategies" button, CLI `tracker-app compare`) runs the fixed 6-strategy
-matrix — {none, gaussian:1.5, median:3} × {template, color} — over the same
-frames with the same seed, then reports per strategy:
+strategies" button, CLI `tracker-app compare`) runs the fixed 7-strategy
+matrix — {none, gaussian:1.5, median:3} × {template, color}, plus the
+plate-circle tracker — over the same frames with the same seed, then reports
+per strategy:
 
 - **tracked %** — fraction of stepped frames that ended `Found` (or were
   coasted over and later interpolated); the primary "did it stay on the
@@ -1193,8 +1212,11 @@ frames with the same seed, then reports per strategy:
   it with §8's 11.4 caveat — a coarse color centroid can post artificially
   low jitter while not actually locked onto the right pixels.
 
-`recommend` picks the winner mechanically: highest `tracked_pct`; exact
-tie → lowest `mean_jitter` (a strategy with no tracked samples sorts as
+`recommend_viable` picks the winner mechanically, for the CLI and the GUI
+alike. It passes over rows that are ruled out (Circle always; Color unless
+`suggest_tracker` picks Color for the seed), strategies that failed, and any
+that tracked less than half of the frames (`MIN_TRACKED_PCT`). Among
+the rest: highest `tracked_pct`; exact tie → lowest `mean_jitter` (a strategy with no tracked samples sorts as
 infinite jitter and loses every tie); still tied → the earlier strategy in
 the matrix's fixed order wins. The notes column (e.g. the
 indistinct-color warning from `suggest_tracker`'s heuristic) is part of
@@ -1629,17 +1651,23 @@ Keeping them separate is why a *cheap* tracker works: the motion model narrows
 
 ### 11.1 WHERE: the constant-velocity prediction
 
-`Track` (`motion.rs`) is deliberately tiny — three numbers: `position`,
-`velocity` (px/**second**, so it composes with `dt` at any frame rate), and a
-single scalar `uncertainty`. It is **not a Kalman filter** (PLAN 17.2):
+`Track` (`motion.rs`) is deliberately tiny: `position`, `velocity`
+(px/**second**, so it composes with `dt` at any frame rate), a single scalar
+`uncertainty`, and the last real observation (`last_observed`, plus `unseen_for`
+seconds since it). It is **not a Kalman filter** (PLAN 17.2):
 `uncertainty` is a growing radius, not a covariance matrix. Four operations:
 
 ```rust
 predicted(dt)  -> position + velocity*dt     // the guess the search centers on
-observed(p,dt) -> velocity = (p - position)/dt;  uncertainty = 0   // a real hit
-coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt   // a miss: coast + widen
+observed(p,dt) -> velocity = (p - last_observed)/(unseen_for + dt);  uncertainty = 0   // a real hit
+coasted(dt,g)  -> position = predicted(dt);  uncertainty += g*dt;  unseen_for += dt   // a miss: coast + widen
 new(p)         -> velocity = 0;  uncertainty = 0                    // seed / reseed
 ```
+
+After a gap, velocity is the displacement between the two real observations
+divided by all the time between them. `position` is only a guess while coasting,
+and differencing against it can even flip the sign: a bar moving at +3 px/frame
+whose guess ran ahead would read as moving backwards.
 
 Three decisions worth understanding:
 

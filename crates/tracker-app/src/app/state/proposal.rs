@@ -670,21 +670,20 @@ mod tests {
     }
 
     #[test]
-    fn benchmarking_job_still_refuses_seed() {
+    fn benchmarking_job_accepts_seed_and_keeps_running() {
         let mut state = state_with_proposal(LiftType::Squat);
         state.confirm_proposal().unwrap();
-        let seed = state.seed;
         state.job = Job::Benchmarking {
             handle: super::super::test_support::dummy_benchmark_handle(&state),
             progress: None,
         };
         state.toggle_placing_seed();
-        assert_eq!(state.mode(), Mode::ViewOnly);
-        state.set_mode(Mode::PlacingSeed);
-        state.place_seed(Point::new(9.0, 9.0));
-        assert_eq!(state.seed, seed);
-        assert_eq!(state.confirmed_lift(), LiftType::Squat);
-        assert_eq!(state.mode(), Mode::ViewOnly);
+        assert_eq!(state.mode(), Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(9.0, 9.0)));
+        assert_eq!(state.seed.map(|s| s.position), Some(Point::new(9.0, 9.0)));
+        assert!(state.is_benchmarking(), "the test goes on");
+        // A click away from the proposal carries no lift, as when idle.
+        assert_eq!(state.confirmed_lift(), LiftType::Unknown);
     }
 
     /// Expected `place_seed` outcome per `Job` variant. Exhaustive on
@@ -697,7 +696,7 @@ mod tests {
             Job::Tracking { .. } => {
                 state.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
             }
-            Job::Benchmarking { .. } => false,
+            Job::Benchmarking { .. } => true,
             Job::Exporting { .. } => true,
         }
     }
@@ -710,6 +709,7 @@ mod tests {
         let mut exporting = state_with_proposal(LiftType::Squat);
         exporting.job = Job::Exporting {
             handle: super::super::test_support::dummy_export_handle(),
+            kind: super::super::ExportKind::Auto,
         };
         let mut idle = state_with_proposal(LiftType::Squat);
         idle.job = Job::Idle;

@@ -42,7 +42,7 @@ graph TD
         Mod["mod.rs - TrackerApp, the eframe update loop"]
         State["state/ - AppState, private fields, accessors"]
         Proposal["state/proposal.rs - seed proposal + FindingBar"]
-        SidePanel["side_panel.rs - guide/status/results"]
+        SidePanel["side_panel.rs + results/* - guide/status/results"]
         VideoPanel[video_panel.rs]
         Toolbar[toolbar.rs]
         BottomBar[bottom_bar.rs]
@@ -137,13 +137,12 @@ graph TD
     classDef warning fill:#ffd43b,stroke:#e67700
     classDef clean fill:#51cf66,stroke:#2b8a3e,color:#fff
 
-    class State critical
-    class SidePanel,Compare warning
-    class Mod,Proposal,Prepass,RunInfo,Detect,Tracking,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
+    class Compare,Mod,State,SidePanel,Proposal,Prepass,RunInfo,Detect,Tracking,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
 ```
 
-Colours are the 2026-07-23 audit verdict: 🔴 has a Critical finding, 🟡 a
-Warning, 🟢 clean. See §7.
+Colours reflect current post-remediation status after Milestones 20.1–20.5 and
+the `tracking/` and `bench/` splits: every module is 🟢 clean, and the
+`scripts/check-file-sizes.sh` allow-list is empty. See §7.
 
 ---
 
@@ -201,6 +200,13 @@ ultimately gets — the overlay, the CSV/JSON export, reps, velocities, the
 accuracy grade — is derived from a `BarPath`. It owns its invariants
 (monotonic frame indices, rational fps rather than a lossy float).
 
+A frame index is a time, not a stored picture: **index N means the picture on
+screen at time N / fps**. `tracker-app`'s `timeline.rs` owns that rule and
+builds the decode arguments, so the sequential decoder (tracking, overlay) and
+the seek decoder (scrubbing, thumbnails) resample the first video stream the
+same way. Where a variable-rate clip holds a picture for more than 30 frames,
+the seek decoder shows the later picture instead of the held one.
+
 ### The state machine
 
 `TrackingSession` (`session.rs`) is the domain's behavioural core, not an
@@ -224,8 +230,8 @@ Four traits in `tracker-core` are the only doors in or out:
 | `Tracker` | "follow this thing" | template / color / circle | scripted trackers |
 
 Every one is dependency-free and substitutable without editing the module under
-test — which is why 310 of the 667 tests are pure domain tests that run in
-under a second with no ffmpeg on the PATH.
+test — which is why 357 of the 897 workspace tests are pure domain tests
+that run in under a second with no ffmpeg on the PATH.
 
 ### `Job`: illegal states unrepresentable (task 20.5)
 
@@ -249,10 +255,32 @@ enum Job {
 }
 ```
 
-Mutual exclusion is a compile-time fact — there is exactly one `job` field,
-and its variant *is* which job (if any) is active — so "start X while Y
-runs" is a match arm that doesn't exist rather than a guarded-against field
-combination. `TrackingRunState` (the tracking reducer's accumulated
+The enum makes the *field* exclusive, not the thread. There is exactly one
+`job` field, and its variant says which job `AppState` is listening to, but
+replacing the variant only drops a handle: the thread behind it runs on. One
+job at a time is therefore a rule kept at run time:
+
+- Every `can_*` predicate that leads to a new job, and `can_start_new_session`,
+  requires `is_idle()`. Nothing cancels a running job to make room; the
+  toolbar disables Track, Re-track and New session and says what they are
+  waiting for.
+- Dropping a `TrackingHandle` sends Stop and cancels its thread, so a run nobody
+  can reach any more (another video was opened, the run was discarded) ends with
+  its ffmpeg, also while it still decodes up to the Seed's frame. A benchmark
+  whose handle is gone finishes the strategy it is on and starts no other.
+- Opening another video drops an export's handle, and it writes its files to
+  the end, unreported. The new session starts idle, so reopening the same video
+  meanwhile can run a second export to the same paths, and whichever finishes
+  last wins. Each file stays whole, because every export (MP4, CSV, JSON and
+  both reps files) is written to its own temporary file and renamed
+  (`partial_file.rs`).
+- Closing the window is the one thing that cancels an export. Tracking and
+  export threads are `background::Worker`s; `TrackerApp` keeps those of videos
+  since replaced, and `on_exit` cancels them all and waits up to a second, so
+  their ffmpegs are reaped and unfinished files removed. A killed or crashed
+  process skips this.
+
+`TrackingRunState` (the tracking reducer's accumulated
 state — last frame, error, gap count) deliberately stays a top-level
 `AppState` field rather than a `Job::Tracking` payload: several call sites
 (the bottom status bar's error/paused line) read it *after* the job has
@@ -282,7 +310,7 @@ caller only runs the tracker suggestion when it was:
 | `Tracking`, user-paused (not `NeedsReseed`) | refused | kept |
 | `Tracking`, `NeedsReseed` | accepted (the reseed flow needs it); seed only | lift kept |
 | `Exporting` | accepted (export owns clones of its inputs) | reset |
-| `Benchmarking` | refused | kept |
+| `Benchmarking` | accepted; the strategy test goes on and its result is dropped as stale | reset |
 
 `AppState`'s fields are all private; call sites use read accessors
 (`video_path()`, `metadata()`, `current_frame()`, `seed()`, `calibration()`,
@@ -353,7 +381,10 @@ reintroduce — by humans and by LLMs alike.
 - TDD is mandatory for new work: one failing test, minimal code to green,
   refactor.
 - No `unwrap()` outside tests.
-- Tests needing real ffmpeg are `#[ignore]`d and run manually.
+- Tests needing real ffmpeg run with the rest (CI installs it). They use the
+  tracked `test_videos/` clips or generate their own with ffmpeg in a temp dir,
+  with the built-in `mpeg4` encoder unless the point is the H.264 output,
+  or with lossless `ffv1` when the test depends on exact colours.
 
 ### Correctness is graded, not self-reported
 
@@ -365,8 +396,8 @@ lock onto a rack upright. They cannot referee themselves.
 The referee is `groundtruth/*.csv` — hand-labelled positions — scored by the
 `grade` subcommand against an exported run. Any change to tracking behaviour is
 validated by re-grading, not by watching a metric go up. `scripts/smoke-report.sh`
-runs that grading in CI. Current proven baseline: v3 85 % within 0.1 plate-dia,
-v4 100 % (mean 3.2 px). Background:
+runs that grading in CI. Current proven baseline: v3 85 % (11 of 13 labels) within 0.1 plate-dia,
+v4 100 % (mean 3.3 px). Background:
 [docs/design/tracking-audit-2026-07-21.md](design/tracking-audit-2026-07-21.md),
 [groundtruth/README.md](../groundtruth/README.md).
 
@@ -469,7 +500,8 @@ graph LR
   next pull; the pull and that whole span must each reach `min_displacement`,
   so a stalled lowering is one lowering. `Ascending, Idle, Ascending` with no
   Descending between is one pull. A qualifying pull at the end of the clip is
-  kept even when its lowering is truncated or absent. The rep ends at the
+  kept even when its lowering is truncated or absent, unless it is still
+  unfinished (rule 5 in `rep.rs`). The rep ends at the
   first sample where 95% of the lowering's total travel is done (named
   `LOWERING_END_FRACTION`; near-dead-band tail samples never extend it), and a
   sub-gate Ascending blip between Descending runs of one lowering does not
@@ -481,6 +513,10 @@ graph LR
   meaning; use the phase-neutral accessors `start_frame_index`, `end_index`,
   `turn_index`, `bottom_index`, `eccentric_span`, `concentric_span`.
   `rep_metrics`, the overlay and the exporters use the accessors.
+  Concentric velocity is measured over `concentric_motion()`, not the phase
+  span: a pause at the bottom of a squat or at the lockout of a deadlift is
+  not ascent time. A pull still under way at the last sample is held back
+  like any unfinished ascent (`rep.rs`, rule 5).
 - **`tuning`** - the pure tuning-to-config mapping (`default_tracker_config`,
   `session_config`, `rep_segmentation_config`, ...), moved out of the app so
   the CLI, GUI and bench build configs through one place.
@@ -586,8 +622,9 @@ lines was right early. Both have since been split: `compare.rs` into the
 `bench/` module and `tracking.rs` into `tracking/`. Rather than refactor two
 stable, well-tested files that milestone, `scripts/check-file-sizes.sh` was
 made to fail CI on any non-test `.rs` body over 800 lines, with these two as
-an explicit, commented allow-list entry — so this stops being rediscovered by a
-manual audit and instead gets caught at the PR that introduces new bloat.
+an explicit, commented allow-list entry until their module splits — so bloat
+gets caught at the PR that introduces it rather than rediscovered by a manual
+audit. The allow-list is now empty.
 
 ### ✅ Resolved: two disproven tracker strategies in the compare matrix — PLAN 17.6, closed by 20.3
 

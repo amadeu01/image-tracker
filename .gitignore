@@ -14,6 +14,12 @@
 *.csv
 !tests/fixtures/**/*.csv
 
+# An export killed part-way leaves its temporary file behind: truncated, and
+# easy to commit by mistake from test_videos/. A video still plays.
+*.partial.mp4
+tracker-app-*.partial.csv
+tracker-app-*.partial.json
+
 # NOTE: test_videos/ is intentionally TRACKED — do not add it here.
 
 # Ground-truth sampled frames are regenerable via groundtruth/extract_frames.sh;

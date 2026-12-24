@@ -51,13 +51,7 @@ pub struct Strategy {
 
 impl Strategy {
     pub fn label(&self) -> String {
-        let tracker = match self.tracker {
-            TrackerSelection::Template => "template",
-            TrackerSelection::Color => "color",
-            TrackerSelection::Circle => "circle",
-            TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
-        };
-        format!("{}/{tracker}", self.filter.label())
+        format!("{}/{}", self.filter.label(), tracker_name(self.tracker))
     }
 
     /// Filename-safe slug for this strategy (14.1), used in overlay video
@@ -78,6 +72,15 @@ impl Strategy {
             TrackerSelection::Auto => "auto", // never produced by strategy_matrix
         };
         format!("{filter}-{tracker}")
+    }
+}
+
+pub(super) fn tracker_name(tracker: TrackerSelection) -> &'static str {
+    match tracker {
+        TrackerSelection::Template => "template",
+        TrackerSelection::Color => "color",
+        TrackerSelection::Circle => "circle",
+        TrackerSelection::Auto => "auto", // never actually produced by strategy_matrix
     }
 }
 
@@ -257,33 +260,31 @@ pub fn recommend(results: &[StrategyMetrics]) -> Option<usize> {
 /// - `Template`/`Auto` are never gated.
 pub fn gate_reason(tracker: TrackerSelection, suggestion: Option<TrackerKind>) -> Option<String> {
     match tracker {
-        TrackerSelection::Circle => Some(
-            "Circle is a documented negative result (PLAN 17.5): 17%/0% accuracy vs Template's \
-             85%/100% on the graded test videos. Kept for its research value, not recommended as \
-             a default."
-                .to_string(),
-        ),
-        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => Some(
-            "seed color is not distinct from the background per suggest_tracker (would \
-             recommend Template instead); Color is not recommended for this seed."
-                .to_string(),
-        ),
+        TrackerSelection::Circle => Some("not reliable enough to recommend yet".to_string()),
+        TrackerSelection::Color if suggestion != Some(TrackerKind::Color) => {
+            Some("the marker's colour does not stand out from the background".to_string())
+        }
         _ => None,
     }
 }
+
+/// A strategy that lost the bar in more than half of the frames is no use,
+/// however it ranks against the others.
+const MIN_TRACKED_PCT: f64 = 50.0;
 
 /// (20.3) Like `recommend`, but never picks a gated row (`gate_reason`):
 /// disproven strategies must never be recommended as if they were viable,
 /// no matter how good their raw numbers look (that's precisely Color's
 /// deceptively-smooth-jitter failure mode this task exists to close).
 /// Ties among the remaining viable rows still break the same way `recommend`
-/// does. Returns `None` when every row is gated (nothing viable to
-/// recommend), not the best of the gated rows.
+/// does. A row that processed no frame (its strategy failed) or tracked less
+/// than `MIN_TRACKED_PCT` is never picked either. Returns `None` when no row
+/// is left (nothing viable to recommend), not the best of the excluded rows.
 pub fn recommend_viable(rows: &[BenchmarkRow]) -> Option<usize> {
     let viable_indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.gated_reason.is_none())
+        .filter(|(_, r)| r.excluded_reason().is_none())
         .map(|(i, _)| i)
         .collect();
     if viable_indices.is_empty() {
@@ -302,6 +303,38 @@ pub struct BenchmarkRow {
     pub metrics: StrategyMetrics,
     pub note: Option<String>,
     pub gated_reason: Option<String>,
+}
+
+impl BenchmarkRow {
+    /// Whether the strategy processed any frame at all.
+    pub fn ran(&self) -> bool {
+        self.metrics.frames_total > 0
+    }
+
+    /// Why `recommend_viable` passes over this row, `None` when it does not.
+    pub fn excluded_reason(&self) -> Option<&str> {
+        if !self.ran() {
+            Some(self.note.as_deref().unwrap_or("processed no frame"))
+        } else if self.gated_reason.is_some() {
+            self.gated_reason.as_deref()
+        } else if self.metrics.tracked_pct < MIN_TRACKED_PCT {
+            Some("lost the bar for more than half of the test")
+        } else {
+            None
+        }
+    }
+}
+
+/// Why `rows` have no winner, in words for the screen.
+pub fn no_winner_reason(rows: &[BenchmarkRow]) -> &'static str {
+    if !rows.iter().any(BenchmarkRow::ran) {
+        "No strategy ran."
+    } else if rows.iter().all(|r| !r.ran() || r.gated_reason.is_some()) {
+        "Every strategy that ran is ruled out."
+    } else {
+        "No usable strategy kept hold of the bar for half of the test. Try placing the \
+         seed on a clearer spot."
+    }
 }
 
 #[cfg(test)]

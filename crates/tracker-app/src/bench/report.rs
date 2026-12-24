@@ -1,6 +1,6 @@
 use crate::tracking::TrackerSelection;
 
-use super::strategy::{recommend_viable, BenchmarkRow};
+use super::strategy::{no_winner_reason, recommend_viable, tracker_name, BenchmarkRow};
 
 /// Score unit label for a strategy's tracker kind, used by both the table
 /// and the JSON export so a reader never mistakes a color fill-fraction for
@@ -56,12 +56,15 @@ pub fn format_table(rows: &[BenchmarkRow]) -> String {
     }
     if let Some(w) = winner {
         out.push_str(&format!(
-            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter, gated \
-             strategies excluded)\n",
+            "\nrecommendation: {} (highest tracked%, tie-break: lowest jitter; gated \
+             strategies and those that tracked under half the frames excluded)\n",
             rows[w].strategy.label()
         ));
     } else if !rows.is_empty() {
-        out.push_str("\nrecommendation: none (every strategy is gated)\n");
+        out.push_str(&format!(
+            "\nrecommendation: none. {}\n",
+            no_winner_reason(rows)
+        ));
     }
     out
 }
@@ -81,7 +84,7 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
                  \"gated\":{},\"gated_reason\":{}}}",
                 row.strategy.label(),
                 row.strategy.filter.label(),
-                score_unit(row.strategy.tracker),
+                tracker_name(row.strategy.tracker),
                 m.frames_total,
                 m.tracked_pct,
                 m.misses,
@@ -120,7 +123,9 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
 mod tests {
     use super::*;
     use crate::bench::strategy::tests::{gated_row, row};
-    use crate::bench::strategy::{FilterKind, Strategy};
+    use crate::bench::strategy::{
+        gate_reason, recommend_viable, strategy_matrix, FilterKind, Strategy,
+    };
 
     #[test]
     fn format_table_marks_the_recommended_row() {
@@ -212,7 +217,7 @@ mod tests {
             "documented negative result",
         )];
         let table = format_table(&rows);
-        assert!(table.contains("recommendation: none (every strategy is gated)"));
+        assert!(table.contains("recommendation: none. Every strategy that ran is ruled out."));
     }
 
     #[test]
@@ -241,5 +246,73 @@ mod tests {
         assert!(json.contains("\"gated\":true"));
         assert!(json.contains("\"gated_reason\":\"indistinct color\""));
         assert!(json.contains("\"recommendation\":\"none/template\""));
+    }
+
+    #[test]
+    fn a_strategy_that_never_ran_is_not_recommended() {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        let mut failed = row(template, 0.0, None);
+        failed.metrics.frames_total = 0;
+
+        assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
+        assert!(format_table(&[failed]).contains("recommendation: none. No strategy ran."));
+    }
+
+    #[test]
+    fn reasons_for_ruling_a_strategy_out_are_in_plain_words() {
+        for (tracker, expected) in [
+            (
+                TrackerSelection::Circle,
+                "not reliable enough to recommend yet",
+            ),
+            (
+                TrackerSelection::Color,
+                "the marker's colour does not stand out from the background",
+            ),
+        ] {
+            assert_eq!(gate_reason(tracker, None).as_deref(), Some(expected));
+        }
+    }
+
+    fn template_row(tracked_pct: f64) -> BenchmarkRow {
+        let template = Strategy {
+            filter: FilterKind::None,
+            tracker: TrackerSelection::Template,
+        };
+        row(template, tracked_pct, Some(1.0))
+    }
+
+    #[test]
+    fn a_strategy_that_tracked_under_half_the_frames_is_not_recommended() {
+        let rows = [template_row(49.9)];
+        assert_eq!(recommend_viable(&rows), None);
+        let table = format_table(&rows);
+        assert!(
+            table.contains("No usable strategy kept hold of the bar for half of the test."),
+            "{table}"
+        );
+        assert!(to_json(&rows).ends_with("\"recommendation\":null}"));
+        assert_eq!(recommend_viable(&[template_row(50.0)]), Some(0));
+    }
+
+    #[test]
+    fn to_json_names_the_tracker_apart_from_the_score_unit() {
+        let rows: Vec<BenchmarkRow> = strategy_matrix()
+            .into_iter()
+            .map(|strategy| row(strategy, 90.0, Some(1.0)))
+            .collect();
+
+        let json: serde_json::Value = serde_json::from_str(&to_json(&rows)).expect("json");
+
+        let field = |i: usize, name: &str| json["strategies"][i][name].clone();
+        assert_eq!(field(0, "tracker"), "template");
+        assert_eq!(field(0, "score_unit"), "correlation");
+        assert_eq!(field(1, "tracker"), "color");
+        assert_eq!(field(1, "score_unit"), "fill-fraction");
+        assert_eq!(field(6, "tracker"), "circle");
+        assert_eq!(field(6, "score_unit"), "edge-support");
     }
 }

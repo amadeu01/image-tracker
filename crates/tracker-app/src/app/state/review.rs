@@ -24,11 +24,8 @@ pub enum DisplayMode {
 }
 
 /// Gap/interpolation/reseed summary shown in the Results section's quality
-/// line (10.3). `gap_count` and `reseed_count` are currently the same
-/// number — every gap this run hit paused for a reseed (`TrackingRunState`
-/// has no concept of a gap that self-heals without one) — but they're kept
-/// as separate named fields since that's not a guarantee of the type, just
-/// of the current session/reseed wiring.
+/// line (10.3). `gap_count` is every Gap in the `BarPath`, including the ones
+/// coasted over; `reseed_count` is how often the run paused and was reseeded.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ResultsQuality {
     pub gap_count: u64,
@@ -75,24 +72,27 @@ pub struct SessionResults {
     /// 13.3/13.4 rep table and velocity chart consume this directly rather
     /// than recomputing it, so both agree on the same numbers.
     pub loss_percent: Vec<Option<f64>>,
+    /// The lift the reps were segmented for, kept so that rebuilding them
+    /// (after a Calibration change) gives the same phase order.
+    pub lift: tracker_core::LiftType,
 }
 
 impl SessionResults {
     /// Builds results from a finished run's `bar_path`, the calibration (if
-    /// any) in effect, and how many gaps the run needed reseeding through
-    /// (`TrackingRunState::gap_count`). Smoothing window (5) and the
+    /// any) in effect, and how many times the run was reseeded
+    /// (`TrackingRunState::reseed_count`). Smoothing window (5) and the
     /// calibrated/uncalibrated rep dead-band match the CLI's `run_track`
     /// (`cli.rs`) exactly (`tracking::rep_segmentation_config`), so GUI and
     /// CLI runs of the same video/seed never disagree on rep count.
     pub fn build(
         bar_path: tracker_core::BarPath,
         calibration: Option<tracker_core::Calibration>,
-        gap_count: u64,
+        reseed_count: u64,
     ) -> Self {
         Self::build_for_lift(
             bar_path,
             calibration,
-            gap_count,
+            reseed_count,
             tracker_core::LiftType::Unknown,
         )
     }
@@ -103,7 +103,7 @@ impl SessionResults {
     pub fn build_for_lift(
         bar_path: tracker_core::BarPath,
         calibration: Option<tracker_core::Calibration>,
-        gap_count: u64,
+        reseed_count: u64,
         lift: tracker_core::LiftType,
     ) -> Self {
         let velocity = tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref());
@@ -136,8 +136,8 @@ impl SessionResults {
             .filter(|p| p.source == tracker_core::Source::Interpolated)
             .count();
         let quality = ResultsQuality {
-            gap_count,
-            reseed_count: gap_count,
+            gap_count: bar_path.gaps().len() as u64,
+            reseed_count,
             interpolated_points,
             total_points,
         };
@@ -149,6 +149,7 @@ impl SessionResults {
             unit,
             quality,
             loss_percent,
+            lift,
         }
     }
 
@@ -235,13 +236,10 @@ pub fn format_clip_time(frame: u64, fps_num: u64, fps_den: u64) -> String {
     } else {
         frame as f64 * fps_den as f64 / fps_num as f64
     };
-    let minutes = (seconds / 60.0).floor();
-    let rest = seconds - minutes * 60.0;
-    format!(
-        "{}:{}{rest:.1}",
-        minutes as u64,
-        if rest < 10.0 { "0" } else { "" }
-    )
+    // Round to tenths *before* splitting, so 9.97s carries into "0:10.0"
+    // instead of printing "0:010.0" (or "0:60.0" at the minute).
+    let tenths = (seconds * 10.0).round() as u64;
+    format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
 }
 
 impl AppState {
@@ -253,6 +251,55 @@ impl AppState {
     /// The selected rep (0-based), if any.
     pub fn selected_rep(&self) -> Option<usize> {
         self.selected_rep
+    }
+
+    /// Stores `results` along with what is derived from them. The selected rep
+    /// and armed clip survive only if every rep keeps its frame bounds.
+    pub(super) fn set_results(&mut self, results: SessionResults) {
+        let bounds = |r: &SessionResults| -> Vec<_> {
+            (0..r.reps.len()).map(|i| r.rep_frame_bounds(i)).collect()
+        };
+        if self
+            .results
+            .as_ref()
+            .is_some_and(|old| bounds(old) != bounds(&results))
+        {
+            self.selected_rep = None;
+            self.rep_clip = None;
+        }
+        self.live_reps = Some(results.reps.len());
+        if let Ok(timebase) =
+            tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
+        {
+            self.live_summary =
+                self.tracking_run
+                    .live_summary(timebase, self.calibration, results.lift);
+        }
+        self.results = Some(results);
+    }
+
+    /// Recomputes the results under the current Calibration. No-op without
+    /// results.
+    pub(super) fn rebuild_results(&mut self) {
+        let (Some(bar_path), Some(old)) = (&self.bar_path, &self.results) else {
+            return;
+        };
+        let reseed_count = old.quality.reseed_count;
+        let results = SessionResults::build_for_lift(
+            bar_path.clone(),
+            self.calibration,
+            reseed_count,
+            old.lift,
+        );
+        self.set_results(results);
+    }
+
+    /// Whether the files listed were written under a different Calibration
+    /// from the one the results now use.
+    pub fn exports_predate_calibration(&self) -> bool {
+        let exported = self.exporting_kind() == Some(super::ExportKind::Auto)
+            || !self.exported_files.is_empty();
+        self.results.is_some() && exported && self.calibration != self.exported_calibration
     }
 
     pub fn display_mode(&self) -> DisplayMode {
@@ -360,11 +407,10 @@ impl AppState {
     }
 
     /// Whether "Export all rep clips" (task 13.3) is currently available:
-    /// results with at least one rep, and no export job (auto-export or a
-    /// previous clip export) still running — both share `self.job`, so
-    /// one at a time.
+    /// results with at least one rep, and no job still running — they all
+    /// share `self.job`, so one at a time.
     pub fn can_export_rep_clips(&self) -> bool {
-        !self.is_exporting()
+        self.is_idle()
             && self
                 .results
                 .as_ref()
@@ -400,11 +446,12 @@ impl AppState {
         // `push_event` needs `&mut self` and `results` still borrows
         // `self.results` immutably.
         let overlay = burn_overlay.then(|| export_job::RepClipOverlayInput {
-            width: self.metadata.width,
-            height: self.metadata.height,
+            width: self.metadata.display_width(),
+            height: self.metadata.display_height(),
             bar_path: results.bar_path.clone(),
             reps: results.reps.clone(),
         });
+        self.export_errors.clear();
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
         self.push_event(
             EventLevel::Info,
@@ -422,6 +469,7 @@ impl AppState {
                 bounds,
                 overlay,
             }),
+            kind: super::ExportKind::RepClips,
         };
     }
 
@@ -435,7 +483,9 @@ impl AppState {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::test_support::{meta, one_rep_bar_path, state_in_review, two_rep_bar_path};
+    use super::super::test_support::{
+        meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
+    };
     use super::*;
     use crate::app::state::AppState;
 
@@ -443,7 +493,10 @@ mod tests {
     fn show_path_defaults_to_false_ie_per_rep_view_by_default() {
         // 19.1: the whole-set polyline is opt-in; default is the per-rep
         // segment view.
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(
             !state.show_path,
             "whole-set path overlay must be opt-in, not on by default"
@@ -452,7 +505,10 @@ mod tests {
 
     #[test]
     fn show_path_toggles_off_and_back_on() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.show_path = !state.show_path;
         assert!(state.show_path);
         state.show_path = !state.show_path;
@@ -714,6 +770,12 @@ mod tests {
     }
 
     #[test]
+    fn format_clip_time_carries_a_rounded_up_second_into_the_next_digit() {
+        assert_eq!(format_clip_time(299, 30, 1), "0:10.0");
+        assert_eq!(format_clip_time(1799, 30, 1), "1:00.0");
+    }
+
+    #[test]
     fn rep_clip_export_gate_requires_reps_and_no_active_export() {
         let mut state = state_in_review();
         assert!(state.can_export_rep_clips());
@@ -726,6 +788,32 @@ mod tests {
 
         let fresh = AppState::new(PathBuf::from("v.mp4"), meta(Some(100)));
         assert!(!fresh.can_export_rep_clips(), "no results yet");
+    }
+
+    #[test]
+    fn results_count_gaps_from_the_path_and_reseeds_from_the_run() {
+        // Two gaps that both closed by themselves: no reseed.
+        let tb = tracker_core::Timebase::new(30, 1).unwrap();
+        let samples: Vec<_> = (0..30)
+            .map(|i| {
+                let source = if (5..8).contains(&i) || (15..18).contains(&i) {
+                    tracker_core::Source::Interpolated
+                } else {
+                    tracker_core::Source::Tracked
+                };
+                sample(i, 0.0, i as f64, source)
+            })
+            .collect();
+        let gaps = [
+            tracker_core::Gap { start: 5, end: 7 },
+            tracker_core::Gap { start: 15, end: 17 },
+        ];
+        let bar_path = tracker_core::BarPath::new(&samples, &gaps, tb, 0);
+
+        let results = SessionResults::build(bar_path, None, 0);
+
+        assert_eq!(results.quality.gap_count, 2);
+        assert_eq!(results.quality.reseed_count, 0);
     }
 
     #[test]
@@ -743,5 +831,176 @@ mod tests {
     fn results_quality_interpolated_percent_is_zero_for_empty_path() {
         let q = ResultsQuality::default();
         assert_eq!(q.interpolated_percent(), 0.0);
+    }
+
+    /// A finished, uncalibrated two-rep run that was reseeded once.
+    fn uncalibrated_two_rep_review() -> AppState {
+        let mut state = state_in_review();
+        state.calibration = None;
+        let bar_path = two_rep_bar_path();
+        for point in bar_path.points() {
+            state
+                .tracking_run
+                .apply(tracking::TrackingMessage::Progress {
+                    video_frame_index: point.frame_index,
+                    position: point.position,
+                    source: point.source,
+                    state: tracker_core::SessionState::Tracking,
+                });
+        }
+        state.bar_path = Some(bar_path.clone());
+        state.results = Some(SessionResults::build(bar_path, None, 1));
+        state.metadata.frame_count = Some(100);
+        state
+    }
+
+    fn calibrate_100_px(state: &mut AppState) {
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+    }
+
+    #[test]
+    fn calibrating_in_review_rebuilds_results() {
+        let mut state = uncalibrated_two_rep_review();
+        state.select_rep(1);
+        state.toggle_rep_clip(1);
+
+        calibrate_100_px(&mut state);
+        let results = state.results.as_ref().unwrap();
+        assert_eq!(
+            results.unit,
+            Some(tracker_core::VelocityUnit::MetersPerSecond)
+        );
+        assert_eq!(results.quality.reseed_count, 1);
+        assert_eq!(state.live_reps(), Some(2));
+        assert!(state.live_summary().is_some_and(|s| s.calibrated));
+        // Same rep bounds, so the selection and the clip stay.
+        assert_eq!((state.selected_rep, state.rep_clip()), (Some(1), Some(1)));
+
+        // 100 px is now 5 cm: too small a movement to count as a rep.
+        state.set_calibration_length(0.05);
+        assert!(state.results.as_ref().unwrap().reps.is_empty());
+        assert_eq!(state.live_reps(), Some(0));
+        assert_eq!((state.selected_rep, state.rep_clip()), (None, None));
+    }
+
+    #[test]
+    fn calibrating_in_review_shows_the_calibration_banner() {
+        let mut state = uncalibrated_two_rep_review();
+        state.toggle_calibrating();
+        let texts = rendered_text(&mut state);
+        assert!(
+            texts.iter().any(|t| t.contains("0 of 2 points placed")),
+            "{texts:?}"
+        );
+        // Seed placement keeps the finished-run banner.
+        state.toggle_placing_seed();
+        assert!(state.banner_text().starts_with("Done"));
+    }
+
+    #[test]
+    fn files_say_when_they_predate_the_calibration() {
+        const NOTE: &str = "The calibration changed after these files were written. \
+                            Re-track to update them.";
+        let mut state = uncalibrated_two_rep_review();
+        // What the auto-export of this px/s run leaves behind.
+        state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];
+        assert!(!rendered_text(&mut state).iter().any(|t| t == NOTE));
+
+        calibrate_100_px(&mut state);
+        let texts = rendered_text(&mut state);
+        assert!(texts.iter().any(|t| t == NOTE), "{texts:?}");
+    }
+
+    /// A finished 30 fps run of two 100 px reps whose lifts take `lifts`
+    /// frames each, shown in `mode`.
+    fn two_reps_shown_in(lifts: [u64; 2], mode: DisplayMode) -> AppState {
+        let mut state = state_in_review();
+        let mut ys: Vec<f64> = Vec::new();
+        for lift in lifts {
+            ys.extend((0..=10).map(|i| i as f64 * 10.0));
+            ys.extend((1..=lift).map(|i| 100.0 - i as f64 * 100.0 / lift as f64));
+            ys.extend([0.0; 10]);
+        }
+        for (frame, &y) in ys.iter().enumerate() {
+            state
+                .tracking_run
+                .apply(tracking::TrackingMessage::Progress {
+                    video_frame_index: frame as u64,
+                    position: tracker_core::Point::new(0.0, y),
+                    source: tracker_core::Source::Tracked,
+                    state: tracker_core::SessionState::Tracking,
+                });
+        }
+        let samples: Vec<_> = (0..ys.len())
+            .map(|i| sample(i as u64, 0.0, ys[i], tracker_core::Source::Tracked))
+            .collect();
+        let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+        let bar_path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
+        state.bar_path = Some(bar_path.clone());
+        state.calibration = None;
+        state.set_results(SessionResults::build(bar_path, None, 0));
+        assert_eq!(state.results.as_ref().unwrap().reps.len(), 2);
+        state.set_display_mode(mode);
+        state
+    }
+
+    #[test]
+    fn a_faster_rep_reads_as_a_gain_in_results_and_live() {
+        for mode in [DisplayMode::Results, DisplayMode::Live] {
+            let mut state = two_reps_shown_in([20, 10], mode);
+            let texts = rendered_text(&mut state);
+            let gains: Vec<_> = texts
+                .iter()
+                .filter(|t| t.starts_with('+') && t.ends_with('%'))
+                .collect();
+            // Results: headline card and rep table. Live: bar and rep list.
+            assert_eq!(gains.len(), 2, "{mode:?}: {texts:?}");
+            assert!(
+                !texts
+                    .iter()
+                    .any(|t| t.starts_with("--") || t == "-0.0%" || t == "−0.0%"),
+                "{mode:?}: {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fractional_stop_threshold_is_shown_in_full() {
+        for (mode, expected) in [
+            (DisplayMode::Results, "over your 12.5% threshold"),
+            (DisplayMode::Live, "stop at 12.5%"),
+        ] {
+            let mut state = two_reps_shown_in([10, 20], mode);
+            state.settings_mut().stop_threshold_pct = 12.5;
+            let texts = rendered_text(&mut state);
+            assert!(
+                texts.iter().any(|t| t.contains(expected)),
+                "{mode:?}: {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rebuilding_after_a_calibration_keeps_the_lift_the_reps_were_segmented_for() {
+        let mut state = super::super::test_support::state_in_review();
+        let bar_path = super::super::test_support::deadlift_bar_path();
+        let results = SessionResults::build_for_lift(
+            bar_path.clone(),
+            None,
+            0,
+            tracker_core::LiftType::Deadlift,
+        );
+        state.bar_path = Some(bar_path);
+        state.set_results(results);
+
+        state.rebuild_results();
+
+        let rebuilt = state.results().expect("results");
+        assert_eq!(
+            rebuilt.reps[0].order,
+            tracker_core::PhaseOrder::ConcentricFirst
+        );
     }
 }

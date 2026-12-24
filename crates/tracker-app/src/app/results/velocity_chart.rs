@@ -155,23 +155,43 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
         .rounding(6.0)
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
-            // Header row: section label left, threshold hint right.
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("MEAN CONCENTRIC VELOCITY BY REP")
-                        .size(10.0)
-                        .color(weak_color)
-                        .strong(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Header row: section label left, threshold hint right (wraps
+            // cleanly onto a second line when the side panel is narrowed so
+            // the two texts never collide or force the panel wider).
+            if ui.available_width() >= 330.0 {
+                ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("dashed: 10 / 20 / 30% loss")
+                        egui::RichText::new("MEAN CONCENTRIC VELOCITY BY REP")
                             .size(10.0)
-                            .color(weak_color),
-                    )
-                    .on_hover_text(education::EXPLAIN_VELOCITY_LOSS);
+                            .color(weak_color)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("dashed: 10 / 20 / 30% loss")
+                                .size(10.0)
+                                .color(weak_color),
+                        )
+                        .on_hover_text(education::EXPLAIN_VELOCITY_LOSS);
+                    });
                 });
-            });
+            } else {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new("MEAN CONCENTRIC VELOCITY BY REP")
+                            .size(10.0)
+                            .color(weak_color)
+                            .strong(),
+                    )
+                    .wrap(),
+                );
+                ui.label(
+                    egui::RichText::new("dashed: 10 / 20 / 30% loss")
+                        .size(10.0)
+                        .color(weak_color),
+                )
+                .on_hover_text(education::EXPLAIN_VELOCITY_LOSS);
+            }
             ui.add_space(4.0);
 
             let width = ui.available_width();
@@ -301,11 +321,11 @@ pub fn velocity_chart(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(i) = response.hover_pos().and_then(hit_at) {
                 let tip = match losses.get(i).copied().flatten() {
                     Some(loss) => format!(
-                        "Rep {} — {} {} (−{:.0}%)",
+                        "Rep {} — {} {} ({})",
                         i + 1,
                         fmt_v(means[i]),
                         unit_label,
-                        loss.max(0.0)
+                        palette::format_velocity_loss(loss)
                     ),
                     None => format!("Rep {} — {} {}", i + 1, fmt_v(means[i]), unit_label),
                 };
@@ -340,12 +360,16 @@ pub fn headline_card(
         .rounding(6.0)
         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(label)
-                        .small()
-                        .weak()
-                        .text_style(egui::TextStyle::Small),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(label)
+                            .small()
+                            .weak()
+                            .text_style(egui::TextStyle::Small),
+                    )
+                    .truncate(),
                 );
                 let mut text = egui::RichText::new(value)
                     .text_style(egui::TextStyle::Monospace)
@@ -354,7 +378,7 @@ pub fn headline_card(
                 if let Some(color) = value_color {
                     text = text.color(color);
                 }
-                ui.label(text);
+                ui.add(egui::Label::new(text).truncate());
             });
         })
         .response

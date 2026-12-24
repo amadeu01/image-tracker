@@ -3,8 +3,9 @@
 //! `TrackingHandle`, `TrackingJob`). No threads are spawned here.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
+use crate::background::Worker;
 use tracker_core::{
     BarPath, Calibration, ColorTrackerConfig, Point, SessionState, Source as SampleSource,
     TemplateTrackerConfig, Timebase, TrackingSessionConfig,
@@ -19,6 +20,35 @@ use super::config::{rep_segmentation_config, TrackerSelection};
 /// every several dozen — 30 keeps the "reps so far" counter visibly live
 /// without doing real work on every `poll_tracking` drain.
 pub const LIVE_REP_RECOMPUTE_INTERVAL: u64 = 30;
+
+/// How often (in processed frames) the live VBT HUD recomputes velocity,
+/// phase, and completed reps during tracking (PLAN 13.6 / UI U2.2).
+pub const LIVE_HUD_RECOMPUTE_INTERVAL: u64 = 10;
+
+/// Instantaneous movement phase derived from the latest vertical velocity
+/// during an active tracking run (PLAN 13.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivePhase {
+    Idle,
+    Eccentric,
+    Bottom,
+    Concentric,
+}
+
+/// Snapshot of live VBT metrics derived from `TrackingRunState::samples` while
+/// a run is in progress (PLAN 13.6 / UI U2.2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveSummary {
+    pub completed_reps: usize,
+    /// Mean concentric velocity per completed rep (m/s if calibrated, else px/s).
+    pub rep_means: Vec<f64>,
+    /// Velocity loss (%) per completed rep vs rep 1 (`None` for rep 1).
+    pub rep_losses: Vec<Option<f64>>,
+    /// Magnitude of current vertical velocity (m/s or px/s).
+    pub current_velocity: Option<f64>,
+    pub current_phase: LivePhase,
+    pub calibrated: bool,
+}
 
 /// A message sent from the tracking worker thread to the UI thread.
 #[derive(Debug, Clone)]
@@ -99,10 +129,16 @@ pub struct TrackingRunState {
     pub last_tracked_position: Option<Point>,
     pub session_state: Option<SessionState>,
     pub frames_processed: u64,
-    /// How many times this run has transitioned into `SessionState::NeedsReseed`
-    /// (i.e. how many gaps the user has had to reseed through), used by the
-    /// side panel's tracking status section (task 7.2).
+    /// Gaps opened so far, whether they closed by themselves or paused the
+    /// run; the side panel's tracking status and the live footer show this.
+    /// Replaced by the `BarPath`'s own count at `Done`.
     pub gap_count: u64,
+    /// Pauses (`SessionState::NeedsReseed`) the run has been reseeded out of.
+    pub reseed_count: u64,
+    /// The worker paused and has not yet answered with a reseeded frame.
+    /// Kept apart from `session_state`, which the UI clears optimistically
+    /// as soon as it sends a reseed.
+    awaiting_reseed: bool,
     pub error: Option<String>,
     pub bar_path: Option<BarPath>,
     /// Every sample reported so far this run (task 10.8), mirroring what the
@@ -134,10 +170,15 @@ impl TrackingRunState {
                 source,
                 state,
             } => {
-                if state == SessionState::NeedsReseed
-                    && self.session_state != Some(SessionState::NeedsReseed)
+                if source == SampleSource::Interpolated
+                    && self.last_source != Some(SampleSource::Interpolated)
                 {
                     self.gap_count += 1;
+                }
+                if state == SessionState::NeedsReseed {
+                    self.awaiting_reseed = true;
+                } else if std::mem::take(&mut self.awaiting_reseed) {
+                    self.reseed_count += 1;
                 }
                 self.last_frame_index = Some(video_frame_index);
                 self.last_position = Some(position);
@@ -147,7 +188,7 @@ impl TrackingRunState {
                 }
                 self.session_state = Some(state);
                 self.frames_processed += 1;
-                self.samples.push(tracker_core::Sample {
+                let new_sample = tracker_core::Sample {
                     frame_index: video_frame_index,
                     position,
                     source,
@@ -155,10 +196,26 @@ impl TrackingRunState {
                     // the exported path is the session's own BarPath (Done),
                     // which carries the real per-frame confidence.
                     confidence: None,
-                });
+                };
+                // Reseed emits a Progress at the same paused `video_frame_index`
+                // as the NeedsReseed message before it; overwrite instead of
+                // pushing a duplicate so `velocity_series` stays strictly
+                // monotonic and the Live HUD never breaks after recovery.
+                if let Some(last) = self.samples.last_mut() {
+                    if video_frame_index <= last.frame_index {
+                        *last = new_sample;
+                    } else {
+                        self.samples.push(new_sample);
+                    }
+                } else {
+                    self.samples.push(new_sample);
+                }
                 false
             }
             TrackingMessage::Done(bar_path) => {
+                // The path does not record a gap that was still coasting when
+                // the run ended; agree with Results and the exports.
+                self.gap_count = bar_path.gaps().len() as u64;
                 self.bar_path = Some(bar_path);
                 self.running = false;
                 true
@@ -225,6 +282,75 @@ impl TrackingRunState {
                 .is_multiple_of(LIVE_REP_RECOMPUTE_INTERVAL)
     }
 
+    /// Whether this frame's `Progress` should trigger a live VBT HUD recompute
+    /// (every `LIVE_HUD_RECOMPUTE_INTERVAL` processed frames).
+    pub fn should_recompute_live_hud(&self) -> bool {
+        self.frames_processed > 0
+            && self
+                .frames_processed
+                .is_multiple_of(LIVE_HUD_RECOMPUTE_INTERVAL)
+    }
+
+    /// Derives the live VBT HUD snapshot (completed reps, per-rep mean
+    /// velocity & velocity loss %, instantaneous velocity, and movement phase)
+    /// from the partial samples collected so far (PLAN 13.6). Pure — never
+    /// panics, returns `None` until enough samples exist to differentiate.
+    pub fn live_summary(
+        &self,
+        timebase: Timebase,
+        calibration: Option<Calibration>,
+        lift: tracker_core::LiftType,
+    ) -> Option<LiveSummary> {
+        if self.samples.len() < 2 {
+            return None;
+        }
+        let bar_path = BarPath::new(&self.samples, &[], timebase, 0);
+        let velocity =
+            tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref()).ok()?;
+        let cfg = rep_segmentation_config(calibration.is_some());
+        let reps = tracker_core::segment_reps_for_lift(lift, &velocity, cfg);
+        let metrics = tracker_core::all_rep_metrics(
+            &reps,
+            &velocity,
+            bar_path.points(),
+            calibration.as_ref(),
+        );
+        let rep_losses = tracker_core::velocity_loss_percent(&metrics);
+        let rep_means = metrics.iter().map(|m| m.mean_concentric_velocity).collect();
+
+        let min_v = cfg.min_velocity();
+        let last = velocity.last()?;
+        let current_phase = if last.vy < -min_v {
+            LivePhase::Concentric
+        } else if last.vy > min_v {
+            LivePhase::Eccentric
+        } else {
+            // Near zero velocity: if the most recent non-idle motion in the
+            // last ~1.0s was descending, report Bottom; otherwise Idle.
+            let lookback = (timebase.fps().round() as usize).clamp(10, 240);
+            let recent_desc = velocity
+                .iter()
+                .rev()
+                .take(lookback)
+                .find(|s| s.vy.abs() > min_v)
+                .is_some_and(|s| s.vy > min_v);
+            if recent_desc {
+                LivePhase::Bottom
+            } else {
+                LivePhase::Idle
+            }
+        };
+
+        Some(LiveSummary {
+            completed_reps: reps.len(),
+            rep_means,
+            rep_losses,
+            current_velocity: Some(last.vy.abs()),
+            current_phase,
+            calibrated: calibration.is_some(),
+        })
+    }
+
     /// Recomputes a rep count from the samples collected so far, using the
     /// same smoothing window/dead-band tuning `SessionResults::build` uses
     /// for the final result (`rep_segmentation_config`) so the live counter
@@ -271,6 +397,8 @@ pub struct TrackingHandle {
     pub messages: Receiver<TrackingMessage>,
     pub(super) reseed_tx: Sender<ReseedCommand>,
     pub(super) control_tx: Sender<ControlCommand>,
+    /// `None` when no thread feeds `messages` (tests).
+    pub(super) worker: Option<Worker>,
 }
 
 impl TrackingHandle {
@@ -287,14 +415,54 @@ impl TrackingHandle {
                 messages: rx,
                 reseed_tx,
                 control_tx,
+                worker: None,
             },
             tx,
         )
     }
 
-    /// Takes every message the worker has sent so far, without blocking.
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<TrackingMessage>) -> Self {
+        let (reseed_tx, _) = std::sync::mpsc::channel();
+        let (control_tx, _) = std::sync::mpsc::channel();
+        Self {
+            messages,
+            reseed_tx,
+            control_tx,
+            worker: None,
+        }
+    }
+
+    /// Stops the run, handing back its thread to be waited for.
+    pub(crate) fn into_worker(mut self) -> Option<Worker> {
+        let worker = self.worker.take()?;
+        worker.cancel();
+        Some(worker)
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. A
+    /// worker that ended without saying how the run did is reported by a
+    /// final `Error`.
     pub fn drain(&self) -> Vec<TrackingMessage> {
-        self.messages.try_iter().collect()
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return messages,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        // `Done` or `Error` is the last thing a worker sends.
+        if !matches!(
+            messages.last(),
+            Some(TrackingMessage::Done(_) | TrackingMessage::Error(_))
+        ) {
+            messages.push(TrackingMessage::Error(
+                "the tracking run stopped unexpectedly".to_string(),
+            ));
+        }
+        messages
     }
 
     /// Sends a reseed command to a paused worker, so it resumes tracking
@@ -325,6 +493,18 @@ impl TrackingHandle {
     }
 }
 
+/// Dropping the handle ends the run: with no one left to read it, the worker
+/// and its ffmpeg would otherwise decode to the end of the video. `stop` alone
+/// is not seen before the seed frame is reached, hence the cancel.
+impl Drop for TrackingHandle {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(worker) = &self.worker {
+            worker.cancel();
+        }
+    }
+}
+
 /// All the inputs `spawn_tracking`/`run_tracking_worker` need to run one
 /// tracking pass: the video to decode, its dimensions/framerate, where to
 /// seed, and the tuning to track with. Grouped into one struct (task 3.7)
@@ -350,6 +530,25 @@ pub struct TrackingJob {
 mod tests {
     use super::*;
     use tracker_core::Timebase;
+
+    #[test]
+    fn dropping_the_handle_cancels_its_thread() {
+        let (ended_tx, ended) = std::sync::mpsc::channel();
+        let (_messages_tx, messages) = std::sync::mpsc::channel();
+        let mut handle = TrackingHandle::from_receiver(messages);
+        handle.worker = Some(Worker::spawn(move |cancel| {
+            while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let _ = ended_tx.send(());
+        }));
+
+        drop(handle);
+
+        ended
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the thread kept running");
+    }
 
     #[test]
     fn started_state_is_running_with_no_data_yet() {
@@ -455,6 +654,22 @@ mod tests {
         });
         state.apply(paused(9));
         assert_eq!(state.gap_count, 2);
+    }
+
+    #[test]
+    fn a_finished_run_reports_the_gap_count_of_its_bar_path() {
+        // Ended while still coasting: the path records no gap for it.
+        let mut state = TrackingRunState::started();
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 3,
+            position: Point::new(0.0, 0.0),
+            source: SampleSource::Interpolated,
+            state: SessionState::Tracking,
+        });
+        assert_eq!(state.gap_count, 1);
+        let tb = Timebase::new(30, 1).unwrap();
+        state.apply(TrackingMessage::Done(BarPath::new(&[], &[], tb, 0)));
+        assert_eq!(state.gap_count, 0);
     }
 
     #[test]
@@ -613,5 +828,125 @@ mod tests {
 
         let err = TrackingMessage::Error("x".to_string());
         assert_eq!(err.video_frame_index(), None);
+    }
+
+    #[test]
+    fn live_summary_detects_eccentric_bottom_concentric_and_completed_reps() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        assert_eq!(
+            state.live_summary(tb, None, tracker_core::LiftType::Unknown),
+            None
+        );
+
+        // Descent (y increasing -> vy > 0 -> Eccentric)
+        for i in 0..=10u64 {
+            state.apply(progress(i, i as f64 * 12.0));
+        }
+        let desc = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
+        assert_eq!(desc.current_phase, LivePhase::Eccentric);
+        assert_eq!(desc.completed_reps, 0);
+
+        // Brief pause at the bottom -> Bottom (recent motion was descending)
+        for i in 11..=16u64 {
+            state.apply(progress(i, 120.0));
+        }
+        let bot = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
+        assert_eq!(bot.current_phase, LivePhase::Bottom);
+
+        // Ascent (y decreasing -> vy < 0 -> Concentric) completing 1 rep
+        for i in 17..=26u64 {
+            state.apply(progress(i, (26 - i) as f64 * 12.0));
+        }
+        let asc = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
+        assert_eq!(asc.current_phase, LivePhase::Concentric);
+        assert_eq!(asc.completed_reps, 1);
+        assert_eq!(asc.rep_means.len(), 1);
+        assert_eq!(asc.rep_losses, vec![None]);
+        assert!(asc.current_velocity.unwrap() > 0.0);
+
+        // Rest at lockout -> Idle (recent motion was ascending, not descending)
+        for i in 27..=34u64 {
+            state.apply(progress(i, 0.0));
+        }
+        let rest = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
+        assert_eq!(rest.current_phase, LivePhase::Idle);
+    }
+
+    #[test]
+    fn live_summary_does_not_count_an_ascent_that_is_only_half_done() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        // One full rep and a short rest, then down again and half way up.
+        let mut ys: Vec<f64> = (0..=30).map(|i| i as f64 * 6.0).collect();
+        ys.extend((1..=30).map(|i| 180.0 - i as f64 * 6.0));
+        ys.extend([0.0; 15]);
+        ys.extend((1..=30).map(|i| i as f64 * 6.0));
+        ys.extend((1..=15).map(|i| 180.0 - i as f64 * 6.0));
+        for (frame, &y) in (0u64..).zip(&ys) {
+            state.apply(progress(frame, y));
+        }
+        assert_eq!(
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .unwrap()
+                .completed_reps,
+            1
+        );
+
+        for (frame, i) in (ys.len() as u64..).zip(16..=30) {
+            state.apply(progress(frame, 180.0 - f64::from(i) * 6.0));
+        }
+        assert_eq!(
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .unwrap()
+                .completed_reps,
+            2
+        );
+    }
+
+    #[test]
+    fn reseed_at_same_frame_index_overwrites_sample_so_live_summary_stays_valid() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let mut state = TrackingRunState::started();
+        for i in 0..=10u64 {
+            state.apply(progress(i, i as f64 * 12.0));
+        }
+        // Pause at frame 11, then reseed at the same frame 11.
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 11,
+            position: Point::new(0.0, 120.0),
+            source: SampleSource::Interpolated,
+            state: SessionState::NeedsReseed,
+        });
+        state.apply(TrackingMessage::Progress {
+            video_frame_index: 11,
+            position: Point::new(0.0, 125.0),
+            source: SampleSource::Tracked,
+            state: SessionState::Tracking,
+        });
+        state.apply(progress(12, 130.0));
+        assert!(
+            state
+                .samples
+                .windows(2)
+                .all(|w| w[1].frame_index > w[0].frame_index),
+            "sample frame indices must stay strictly increasing after reseed"
+        );
+        assert!(
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .is_some(),
+            "live_summary must keep working after reseed instead of failing NonMonotonicTime"
+        );
     }
 }

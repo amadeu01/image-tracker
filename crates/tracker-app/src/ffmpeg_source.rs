@@ -9,10 +9,13 @@
 //! buffer without spawning a real process.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 use tracker_core::{Frame, FrameSource};
+
+use crate::stderr_tail::StderrTail;
+use crate::timeline;
 
 /// Everything that can go wrong decoding a video via ffmpeg.
 #[derive(Debug)]
@@ -71,6 +74,11 @@ pub struct FfmpegFrameSource<R: Read> {
     /// Held only to keep the child alive and reap/kill it on drop; `None`
     /// when constructed directly from an in-memory reader (tests).
     child: Option<Child>,
+    /// The child's stderr, drained as it runs.
+    log: StderrTail,
+    /// The video the child decodes, to name it in an error; `None` for a
+    /// source that is not decoding a file (tests).
+    input: Option<PathBuf>,
 }
 
 impl<R: Read> FfmpegFrameSource<R> {
@@ -84,6 +92,8 @@ impl<R: Read> FfmpegFrameSource<R> {
             height,
             frame_len: width as usize * height as usize * 3,
             child: None,
+            log: StderrTail::drain(None),
+            input: None,
         }
     }
 
@@ -110,27 +120,39 @@ impl<R: Read> FfmpegFrameSource<R> {
 }
 
 impl FfmpegFrameSource<ChildStdout> {
-    /// Spawns `ffmpeg -v error -i <path> -f rawvideo -pix_fmt rgb24 -` and
-    /// streams frames from its stdout. `width`/`height` come from the
-    /// ffprobe adapter (task 2.1) — rawvideo has no dimension header, so the
-    /// caller must supply them.
-    pub fn spawn(path: &Path, width: u32, height: u32) -> Result<Self, FfmpegDecodeError> {
+    /// Spawns ffmpeg with `timeline::sequential_decode_args` and streams
+    /// frames from its stdout: the Nth frame yielded is frame index N.
+    /// `width`/`height`/`fps_num`/`fps_den` come from the ffprobe adapter
+    /// (task 2.1) — rawvideo has no dimension header, so the caller must
+    /// supply them.
+    pub fn spawn(
+        path: &Path,
+        width: u32,
+        height: u32,
+        fps_num: u64,
+        fps_den: u64,
+    ) -> Result<Self, FfmpegDecodeError> {
         tracing::debug!(
             video = %path.display(),
             width,
             height,
             "spawning ffmpeg decode process"
         );
-        let mut child = Command::new("ffmpeg")
-            .arg("-v")
-            .arg("error")
-            .arg("-i")
-            .arg(path)
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgb24")
-            .arg("-")
+        let mut command = Command::new("ffmpeg");
+        command.args(timeline::sequential_decode_args(path, fps_num, fps_den));
+        let mut source = Self::from_command(command, width, height)?;
+        source.input = Some(path.to_owned());
+        Ok(source)
+    }
+
+    /// Spawns `command`, which must write raw RGB24 frames of
+    /// `width x height` to stdout.
+    fn from_command(
+        mut command: Command,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FfmpegDecodeError> {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -138,6 +160,7 @@ impl FfmpegFrameSource<ChildStdout> {
             .map_err(|_| FfmpegDecodeError::FfmpegNotFound)?;
 
         let stdout = child.stdout.take().ok_or(FfmpegDecodeError::NoStdout)?;
+        let log = StderrTail::drain(child.stderr.take());
 
         Ok(Self {
             reader: stdout,
@@ -145,6 +168,8 @@ impl FfmpegFrameSource<ChildStdout> {
             height,
             frame_len: width as usize * height as usize * 3,
             child: Some(child),
+            log,
+            input: None,
         })
     }
 
@@ -163,12 +188,11 @@ impl FfmpegFrameSource<ChildStdout> {
 
     fn reap(&mut self) -> Result<(), FfmpegDecodeError> {
         if let Some(mut child) = self.child.take() {
-            // stdout was already taken/consumed; stderr may still be open.
-            let mut stderr_buf = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut stderr_buf);
-            }
             let status = child.wait()?;
+            let mut stderr_buf = self.log.join();
+            if let Some(input) = &self.input {
+                stderr_buf = timeline::without_file_arg(&stderr_buf, input);
+            }
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg decode process exited with an error");
                 return Err(FfmpegDecodeError::ProcessFailed { stderr: stderr_buf });
@@ -314,11 +338,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run manually: spawns real ffmpeg against test_videos/ (path contains spaces)"]
     fn decodes_first_ten_frames_of_real_test_video() {
         let path = Path::new("../../test_videos/WhatsApp Video 2026-07-05 at 14.03.30.mp4");
         // Dimensions from the 2.1 ffprobe integration test on this file.
-        let mut source = FfmpegFrameSource::spawn(path, 1024, 576).expect("ffmpeg should spawn");
+        let mut source =
+            FfmpegFrameSource::spawn(path, 1024, 576, 600, 19).expect("ffmpeg should spawn");
 
         for i in 0..10 {
             let frame = source
@@ -328,5 +352,43 @@ mod tests {
             assert_eq!(frame.width(), 1024);
             assert_eq!(frame.height(), 576);
         }
+    }
+
+    /// A shell standing in for ffmpeg: more on stderr than a pipe holds,
+    /// before anything on stdout.
+    #[cfg(unix)]
+    #[test]
+    fn a_decoder_that_logs_more_than_a_pipe_holds_still_delivers_its_frames() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r"head -c 200000 /dev/zero | tr '\0' x >&2; printf abcdefghijkl",
+        ]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut source = FfmpegFrameSource::from_command(command, 2, 2).expect("spawn");
+            let frames =
+                std::iter::from_fn(|| source.next_frame_checked().expect("decode")).count();
+            let _ = tx.send(frames);
+        });
+
+        let frames = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("decoder hung on its child's stderr");
+        assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn a_decode_failure_names_the_video_as_the_user_does() {
+        let missing = std::env::temp_dir().join("tracker-app-no-such-video.mp4");
+        let mut source = FfmpegFrameSource::spawn(&missing, 4, 4, 30, 1).expect("spawn");
+
+        let message = source
+            .next_frame_checked()
+            .expect_err("no such file")
+            .to_string();
+
+        assert!(message.contains(&*missing.to_string_lossy()), "{message}");
+        assert!(!message.contains("file:"), "{message}");
     }
 }

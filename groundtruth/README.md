@@ -33,15 +33,31 @@ ground truth rather than the tracker's opinion of itself.
 - **`label.html`** + **`serve.py`** — a small local browser tool for
   labelling/re-labelling and inspecting frames. Its DOM-free logic is in
   **`label_lib.js`**, tested by `node --test groundtruth/label_lib.test.js`.
-- **`extract_frames.sh`** — regenerates `frames/` from `test_videos/`. It uses
-  `-fps_mode passthrough` (it used to be `-vsync 0`, which ffmpeg 9 rejects);
-  that flag needs **ffmpeg >= 5.1**.
+- **`extract_frames.sh`** — regenerates `frames/` from `test_videos/`,
+  decoding the frames the tracker decodes (see "Frame indices"). Needs
+  **ffmpeg >= 5.1**.
 - **`clips.json`** — the manifest for the auto-lift clips v5-v8 (below).
 - **`check_clips.sh`** — consistency check for the manifest.
 
+## Frame indices
+
+A `frame_index` is the **tracker's** frame number: frame N is the picture on
+screen at time N / fps (`crates/tracker-app/src/timeline.rs`), not the Nth
+picture stored in the video file. `extract_frames.sh` decodes with the same
+ffmpeg options as the tracker, and
+`crates/tracker-app/tests/extract_frames.rs` fails if the pictures differ, or
+if a label sits on a frame that is not sampled.
+
+The `v1`-`v4` labels were first placed on stored frames and were renumbered to
+the tracker's frames on the same pictures; positions were not touched.
+`label.html` keeps unsaved work in the browser by frame number, so clear the
+`labels_v1` ... `labels_v4` local storage entries of any older labelling
+session before opening those clips again.
+
 ## How to use (fresh clone)
 
-1. Extract the sampled frames (needs the clips under `test_videos/`):
+1. Extract the sampled frames (needs the clips under `test_videos/`, and
+   `ffmpeg`/`ffprobe` on `PATH`):
 
    ```bash
    ./groundtruth/extract_frames.sh
@@ -106,6 +122,15 @@ indices match the `grab` call in `extract_frames.sh` (it needs no PNGs and no
 videos).
 
 ## Labelling v5-v8 (owner)
+
+**Redo the v5-v8 frame numbers with the new script before labelling.** They
+were chosen the old way, as frames stored in the file, and have not been
+converted to the tracker's frame numbers as v1-v4 were (see "Frame indices").
+On a variable-rate clip the same number is then another picture. The sampled
+indices in `extract_frames.sh` and `frames_index.json`, and the drafts in
+`groundtruth/drafts/`, must be remade from the pictures the current
+`extract_frames.sh` produces; a draft position made on an old picture does not
+carry over by its number.
 
 1. `./groundtruth/extract_frames.sh` to produce `frames/v5_*.png` ... `v8_*.png`.
 2. `python3 groundtruth/serve.py`, open

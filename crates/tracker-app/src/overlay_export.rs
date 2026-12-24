@@ -6,6 +6,7 @@
 //! instead of reimplementing it.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracker_core::{
     render_overlay, render_rep_bottoms, BarPath, OverlayStyle, PathPoint, Rep, VideoSink,
@@ -17,7 +18,8 @@ use crate::ffmpeg_source::FfmpegFrameSource;
 /// Renders `bar_path`'s overlay (plus rep-bottom markers, if any) onto
 /// `video_path`, writing the result to `out_path`. Decodes only up to the
 /// last frame the path covers, not the whole video, since tracking may
-/// have stopped early.
+/// have stopped early. Raising `cancel` abandons the render and leaves
+/// `out_path` as it was.
 #[allow(clippy::too_many_arguments)]
 pub fn render_overlay_video(
     video_path: &Path,
@@ -28,6 +30,7 @@ pub fn render_overlay_video(
     fps_den: u64,
     bar_path: &tracker_core::BarPath,
     reps: &[tracker_core::Rep],
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let last_frame = bar_path
         .points()
@@ -41,7 +44,7 @@ pub fn render_overlay_video(
     // line up with `Rep::bottom` the same way the velocity slice's would.
     let frame_indices: Vec<u64> = bar_path.points().iter().map(|p| p.frame_index).collect();
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
@@ -53,6 +56,9 @@ pub fn render_overlay_video(
         .next_frame_checked()
         .map_err(|e| format!("decode error at frame {frame_index}: {e}"))?
     {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".to_string());
+        }
         if frame_index > last_frame {
             break;
         }
@@ -70,7 +76,7 @@ pub fn render_overlay_video(
         frame_index += 1;
     }
 
-    sink.finish()
+    sink.finish_unless(cancel)
         .map_err(|e| format!("failed to finalize overlay video: {e}"))
 }
 
@@ -120,6 +126,7 @@ pub fn render_rep_clip_overlay(
     rep: &Rep,
     frame_indices: &[u64],
     bounds: (u64, u64),
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let (start_frame, end_frame) = bounds;
     let timebase = bar_path.timebase();
@@ -128,7 +135,7 @@ pub fn render_rep_clip_overlay(
     let scoped_path = BarPath::from_points(scoped_points, timebase, bar_path.start_frame());
     let reps = std::slice::from_ref(rep);
 
-    let mut source = FfmpegFrameSource::spawn(video_path, width, height)
+    let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
         .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
@@ -140,6 +147,9 @@ pub fn render_rep_clip_overlay(
         .next_frame_checked()
         .map_err(|e| format!("decode error at frame {frame_index}: {e}"))?
     {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".to_string());
+        }
         if frame_index > end_frame {
             break;
         }
@@ -159,7 +169,7 @@ pub fn render_rep_clip_overlay(
         frame_index += 1;
     }
 
-    sink.finish()
+    sink.finish_unless(cancel)
         .map_err(|e| format!("failed to finalize rep clip overlay video: {e}"))
 }
 

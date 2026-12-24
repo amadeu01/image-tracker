@@ -1,18 +1,18 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use tracker_core::{Point, Timebase};
 
 use crate::ffprobe;
 use crate::overlay_export::render_overlay_video;
+use crate::partial_file;
 use crate::tracking::{self, TrackerTuning};
 
 use super::report::{format_table, to_json};
 use super::runner::{
-    outcomes_to_bar_path, overlay_output_path, run_strategy, DEFAULT_COMPARE_FRAMES,
+    failed_row, outcomes_to_bar_path, overlay_output_path, run_strategy, DEFAULT_COMPARE_FRAMES,
 };
-use super::strategy::{
-    compute_metrics, gate_reason, recommend_viable, strategy_matrix, BenchmarkRow,
-};
+use super::strategy::{compute_metrics, recommend_viable, strategy_matrix, BenchmarkRow};
 use super::CompareError;
 
 /// Fallback dt (seconds/frame) used when a video's reported fps is
@@ -131,17 +131,10 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     let base_tuning = TrackerTuning::default();
     let coast_limit = tracking::DEFAULT_COAST_LIMIT;
 
-    // --full overrides --frames: run from the seed frame to the end of the
-    // video. When ffprobe can't report a frame count, decode until EOF
-    // (run_strategy already stops cleanly at end of stream).
-    let frames = if args.full {
-        metadata
-            .frame_count
-            .map(|n| n.saturating_sub(args.seed_frame))
-            .unwrap_or(u64::MAX)
-    } else {
-        args.frames
-    };
+    // --full overrides --frames: decode until the stream ends (`run_strategy`
+    // stops there). `metadata.frame_count` is an estimate from the duration,
+    // so it cannot say where that is.
+    let frames = if args.full { u64::MAX } else { args.frames };
 
     if let Some(dir) = args.overlay_dir.as_deref().filter(|_| args.export_overlays) {
         std::fs::create_dir_all(dir)
@@ -193,6 +186,8 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
             args.seed_frame,
             args.seed,
             frames,
+            metadata.fps_num,
+            metadata.fps_den,
             dt,
             strategy,
             &base_tuning,
@@ -224,6 +219,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
                         metadata.fps_den,
                         &bar_path,
                         &[],
+                        &AtomicBool::new(false),
                     ) {
                         Ok(()) => {
                             tracing::info!(
@@ -267,12 +263,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
                     gated_reason: run.gated_reason,
                 }
             }
-            Err(e) => BenchmarkRow {
-                strategy,
-                metrics: compute_metrics(&[], coast_limit),
-                note: Some(format!("strategy failed: {e}")),
-                gated_reason: gate_reason(strategy.tracker, None),
-            },
+            Err(e) => failed_row(strategy, &e, coast_limit),
         };
         rows.push(row);
     }
@@ -299,8 +290,14 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     );
     print!("{}", format_table(&rows));
 
+    // Nothing was measured, so there is no result: leave any earlier report
+    // alone and exit non-zero.
+    if !rows.iter().any(BenchmarkRow::ran) {
+        return Err("no strategy tracked any frame after the seed frame".to_string());
+    }
+
     if let Some(out_path) = &args.out_path {
-        std::fs::write(out_path, to_json(&rows))
+        write_report(out_path, &to_json(&rows))
             .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
         println!("wrote {}", out_path.display());
     }
@@ -308,9 +305,23 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     Ok(())
 }
 
+/// Writes the `--out` report so that a failed write leaves the earlier one
+/// intact. A pipe, a device or a symlink (`/dev/stdout` is one) is written
+/// to directly: renaming a file over it would replace it, not write to it.
+fn write_report(destination: &Path, contents: &str) -> std::io::Result<()> {
+    let direct = destination.starts_with("/dev")
+        || std::fs::symlink_metadata(destination).is_ok_and(|found| !found.is_file());
+    if direct {
+        std::fs::write(destination, contents)
+    } else {
+        partial_file::write_whole(destination, contents)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     // --- parse_compare_args ---
 
@@ -390,5 +401,103 @@ mod tests {
             .map(String::from)
             .collect();
         assert!(parse_compare_args(&args).is_err());
+    }
+
+    /// A `side` x `side`-ish clip of `seconds` seconds at 10 fps.
+    fn clip(path: &Path, seconds: u32) {
+        let source = format!("testsrc=s=64x48:r=10:d={seconds}");
+        ffmpeg(&["-f", "lavfi", "-i", &source, "-c:v", "mpeg2video"], path);
+    }
+
+    fn compare_args(video: &Path, seed_frame: u64, out: &Path) -> CompareArgs {
+        CompareArgs {
+            video_path: video.to_owned(),
+            seed_frame,
+            seed: Point::new(32.0, 24.0),
+            frames: 3,
+            out_path: Some(out.to_owned()),
+            full: false,
+            export_overlays: false,
+            overlay_dir: None,
+        }
+    }
+
+    #[test]
+    fn a_run_where_no_strategy_ran_fails_and_keeps_the_earlier_report() {
+        let dir = TempDir::new("compare-nothing-ran");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+
+        // The clip has 10 frames, so every strategy fails to reach the seed.
+        let result = run_compare(compare_args(&video, 99, &out));
+
+        assert!(result.is_err(), "compare reported success");
+        assert_eq!(
+            std::fs::read_to_string(&out).expect("read"),
+            "earlier report"
+        );
+    }
+
+    #[test]
+    fn out_replaces_the_old_report_instead_of_writing_into_it() {
+        let dir = TempDir::new("compare-out");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+        // A second name for the old file sees anything written into it.
+        let old = dir.path().join("old.json");
+        std::fs::hard_link(&out, &old).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert_eq!(
+            std::fs::read_to_string(&old).expect("read"),
+            "earlier report"
+        );
+        let report = std::fs::read_to_string(&out).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn out_through_a_symlink_keeps_the_link() {
+        let dir = TempDir::new("compare-out-link");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, "earlier report").expect("write");
+        let out = dir.path().join("latest.json");
+        std::os::unix::fs::symlink(&target, &out).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert!(out.is_symlink());
+        let report = std::fs::read_to_string(&target).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
+    }
+
+    #[test]
+    fn full_runs_past_an_underestimated_frame_count() {
+        let dir = TempDir::new("compare-full");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        // Two MPEG-TS streams end to end: ffprobe still reports the duration
+        // of one (10 frames), while the decoder yields all 20.
+        let one = std::fs::read(&video).expect("read");
+        std::fs::write(&video, [one.as_slice(), &one].concat()).expect("write");
+        let estimate = ffprobe::probe(&video).expect("probe").frame_count;
+        assert_eq!(estimate, Some(10), "the clip no longer fools the estimate");
+        let out = dir.path().join("out.json");
+
+        let mut args = compare_args(&video, 0, &out);
+        args.full = true;
+        run_compare(args).expect("compare");
+
+        let json = std::fs::read_to_string(&out).expect("read");
+        let json: serde_json::Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(json["strategies"][0]["frames_total"], 19);
     }
 }

@@ -20,10 +20,13 @@ pub enum Mode {
     PlacingSeed,
     /// Clicking the frame places calibration points (task 2.5). Holds the
     /// first click (if any) and the known real-world length in meters used
-    /// to derive px/m once both points are placed.
+    /// to derive px/m once both points are placed. `completed_pair` is the
+    /// pair finished since Calibrate was opened, so a length typed after the
+    /// two clicks still applies to it.
     Calibrating {
         first_point: Option<tracker_core::Point>,
         known_length_meters: f64,
+        completed_pair: Option<(tracker_core::Point, tracker_core::Point)>,
     },
 }
 
@@ -111,16 +114,19 @@ impl AppState {
 
     /// Whether a manual seed click may take effect right now. A running or
     /// user-paused tracking run owns its seed (overwriting it would also be
-    /// meaningless), and the strategy benchmark cannot use one; but a run
-    /// the tracker itself paused with `NeedsReseed` is waiting for exactly
-    /// this click. Every other job (idle, bar search, export) allows it.
+    /// meaningless); but a run the tracker itself paused with `NeedsReseed`
+    /// is waiting for exactly this click. Every other job allows it (idle,
+    /// bar search, export, and the strategy test, whose result then no longer
+    /// describes the Seed and is dropped: see `benchmark_is_stale`).
     pub fn can_place_seed(&self) -> bool {
         match self.job {
             Job::Tracking { .. } => {
                 self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
             }
-            Job::Benchmarking { .. } => false,
-            Job::Idle | Job::FindingBar { .. } | Job::Exporting { .. } => true,
+            Job::Idle
+            | Job::FindingBar { .. }
+            | Job::Exporting { .. }
+            | Job::Benchmarking { .. } => true,
         }
     }
 
@@ -144,21 +150,38 @@ impl AppState {
             _ => Mode::Calibrating {
                 first_point: None,
                 known_length_meters: DEFAULT_CALIBRATION_LENGTH_METERS,
+                completed_pair: None,
             },
         };
         tracing::info!(mode = ?self.mode, "mode changed");
     }
 
-    /// Update the known real-world length (in meters) used for the current
-    /// calibration pair. No-op outside `Mode::Calibrating`.
+    /// Update the known real-world length (in meters). A pair completed since
+    /// Calibrate was opened is rescaled to it; a half-placed pair just uses it
+    /// on the second click. No-op outside `Mode::Calibrating`.
     pub fn set_calibration_length(&mut self, meters: f64) {
-        if let Mode::Calibrating {
+        let Mode::Calibrating {
             known_length_meters,
+            completed_pair,
             ..
         } = &mut self.mode
-        {
-            *known_length_meters = meters;
+        else {
+            return;
+        };
+        *known_length_meters = meters;
+        let Some((a, b)) = *completed_pair else {
+            return;
+        };
+        // No event: this runs on every step of the length field.
+        if let Ok(cal) = tracker_core::Calibration::new(a, b, meters) {
+            self.set_calibration(cal);
         }
+    }
+
+    fn set_calibration(&mut self, calibration: tracker_core::Calibration) {
+        self.calibration = Some(calibration);
+        self.status.clear();
+        self.rebuild_results();
     }
 
     /// Record a Seed at the given image-pixel position on the current frame.
@@ -169,7 +192,7 @@ impl AppState {
         if self.mode != Mode::PlacingSeed {
             return false;
         }
-        // Overwriting the seed while a tracking/strategy run is using it is
+        // Overwriting the seed while a tracking run is using it is
         // nonsensical and would also reset the confirmed lift the run's
         // results depend on, so refuse -- and disarm the mode so the UI does
         // not stay in a "Placing Seed" state that silently does nothing.
@@ -229,6 +252,16 @@ impl AppState {
         );
     }
 
+    /// Puts back the Seed (and suggested tracker) the run started from, so
+    /// Re-track and Discard do not begin at a reseed frame. A no-op when no
+    /// run is waiting to be undone, so a Seed placed later is left alone.
+    pub(super) fn restore_run_seed(&mut self) {
+        if let Some((seed, suggestion)) = self.run_seed.take() {
+            self.seed = Some(seed);
+            self.suggested_tracker = suggestion;
+        }
+    }
+
     /// Record a calibration click at the given image-pixel position. Only
     /// takes effect in `Mode::Calibrating`.
     ///
@@ -240,6 +273,7 @@ impl AppState {
         let Mode::Calibrating {
             first_point,
             known_length_meters,
+            ..
         } = self.mode
         else {
             return;
@@ -250,6 +284,7 @@ impl AppState {
                 self.mode = Mode::Calibrating {
                     first_point: Some(position),
                     known_length_meters,
+                    completed_pair: None,
                 };
             }
             Some(first) => {
@@ -261,8 +296,7 @@ impl AppState {
                             EventLevel::Info,
                             format!("calibration set: {:.1} px/m", cal.px_per_meter()),
                         );
-                        self.calibration = Some(cal);
-                        self.status.clear();
+                        self.set_calibration(cal);
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "calibration failed");
@@ -274,6 +308,7 @@ impl AppState {
                 self.mode = Mode::Calibrating {
                     first_point: None,
                     known_length_meters,
+                    completed_pair: Some((first, position)),
                 };
             }
         }
@@ -288,12 +323,20 @@ impl AppState {
         self.current_frame = clamp_frame_index(requested, self.frame_count());
     }
 
+    /// Manual user seek (scrub slider, arrow keys, thumbnail click): clamps to
+    /// valid range and disarms any active rep-clip loop so the playhead doesn't
+    /// immediately snap back on the next frame.
+    pub fn scrub_frame(&mut self, requested: i64) {
+        self.rep_clip = None;
+        self.set_frame(requested);
+    }
+
     pub fn next_frame(&mut self) {
-        self.set_frame(self.current_frame as i64 + 1);
+        self.scrub_frame(self.current_frame as i64 + 1);
     }
 
     pub fn prev_frame(&mut self) {
-        self.set_frame(self.current_frame as i64 - 1);
+        self.scrub_frame(self.current_frame as i64 - 1);
     }
 }
 
@@ -307,27 +350,39 @@ mod tests {
 
     #[test]
     fn starts_at_frame_zero() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn next_frame_advances_by_one() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.next_frame();
         assert_eq!(state.current_frame, 1);
     }
 
     #[test]
     fn prev_frame_at_zero_stays_at_zero() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.prev_frame();
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn next_frame_at_last_index_stays_put() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.set_frame(9);
         state.next_frame();
         assert_eq!(state.current_frame, 9);
@@ -335,7 +390,10 @@ mod tests {
 
     #[test]
     fn set_frame_clamps_out_of_range_requests() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.set_frame(1000);
         assert_eq!(state.current_frame, 9);
         state.set_frame(-5);
@@ -344,14 +402,17 @@ mod tests {
 
     #[test]
     fn missing_frame_count_treated_as_single_frame_video() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(None));
+        let mut state = AppState::new(PathBuf::from("/nonexistent-tracker-test/x.mp4"), meta(None));
         state.next_frame();
         assert_eq!(state.current_frame, 0);
     }
 
     #[test]
     fn toggle_placing_seed_switches_modes() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.mode, Mode::ViewOnly);
         state.toggle_placing_seed();
         assert_eq!(state.mode, Mode::PlacingSeed);
@@ -361,7 +422,10 @@ mod tests {
 
     #[test]
     fn place_seed_is_ignored_outside_placing_mode() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.place_seed(tracker_core::Point::new(1.0, 2.0));
         assert!(state.seed.is_none());
     }
@@ -379,7 +443,10 @@ mod tests {
 
     #[test]
     fn place_seed_records_position_and_current_frame() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.set_frame(3);
         state.place_seed(tracker_core::Point::new(12.5, 7.0));
@@ -390,12 +457,16 @@ mod tests {
 
     #[test]
     fn toggle_calibrating_switches_modes_and_seeds_default_length() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         match state.mode {
             Mode::Calibrating {
                 first_point,
                 known_length_meters,
+                ..
             } => {
                 assert_eq!(first_point, None);
                 assert_eq!(known_length_meters, DEFAULT_CALIBRATION_LENGTH_METERS);
@@ -408,7 +479,10 @@ mod tests {
 
     #[test]
     fn two_clicks_resolve_calibration_with_default_length() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         assert!(state.calibration.is_none());
@@ -419,7 +493,10 @@ mod tests {
 
     #[test]
     fn third_click_restarts_the_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(200.0, 0.0));
@@ -436,7 +513,10 @@ mod tests {
 
     #[test]
     fn coincident_calibration_points_surface_error_and_restart_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
         state.place_calibration_point(tracker_core::Point::new(10.0, 10.0));
@@ -450,7 +530,10 @@ mod tests {
 
     #[test]
     fn calibration_clicks_are_ignored_outside_calibrating_mode() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         assert_eq!(state.mode, Mode::ViewOnly);
         assert!(state.calibration.is_none());
@@ -458,7 +541,10 @@ mod tests {
 
     #[test]
     fn set_calibration_length_updates_pending_pair() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.set_calibration_length(1.0);
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
@@ -468,8 +554,67 @@ mod tests {
     }
 
     #[test]
+    fn calibration_length_typed_after_both_clicks_rescales() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        let events = state.events.len();
+        state.set_calibration_length(0.35);
+        let cal = state.calibration.expect("calibration should resolve");
+        assert!(
+            (cal.px_per_meter() - 100.0 / 0.35).abs() < 1e-6,
+            "expected 285.71 px/m, got {}",
+            cal.px_per_meter()
+        );
+        assert_eq!(state.events.len(), events, "no event per change");
+    }
+
+    #[test]
+    fn typing_a_length_leaves_an_older_calibration_pair_alone() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        let before = state.calibration;
+        // Calibrate reopened: nothing placed yet.
+        state.toggle_calibrating();
+        state.toggle_calibrating();
+        state.set_calibration_length(0.2);
+        assert_eq!(state.calibration, before);
+        // A new pair with only its first point placed.
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.set_calibration_length(0.3);
+        assert_eq!(state.calibration, before);
+    }
+
+    #[test]
+    fn starting_a_new_pair_stops_the_length_rescaling_the_last_one() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
+        let before = state.calibration;
+        state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
+        state.set_calibration_length(0.3);
+        assert_eq!(state.calibration, before);
+    }
+
+    #[test]
     fn place_seed_pushes_an_info_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 2.0));
         assert_eq!(state.events.len(), 1);
@@ -480,12 +625,25 @@ mod tests {
 
     #[test]
     fn calibration_failure_pushes_an_error_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(5.0, 5.0));
         state.place_calibration_point(tracker_core::Point::new(5.0, 5.0));
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Error);
         assert!(event.message.contains("calibration failed"));
+    }
+
+    #[test]
+    fn scrub_frame_disarms_active_rep_clip() {
+        let mut state = super::super::test_support::state_in_review();
+        state.toggle_rep_clip(0);
+        assert_eq!(state.rep_clip(), Some(0));
+        state.scrub_frame(5);
+        assert_eq!(state.current_frame, 5);
+        assert_eq!(state.rep_clip(), None);
     }
 }

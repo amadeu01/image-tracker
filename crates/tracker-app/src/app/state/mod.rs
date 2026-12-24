@@ -22,10 +22,12 @@
 //! so `super::state::X` paths elsewhere in `app/` (and the `pub use` from
 //! `app/mod.rs`) don't need to change.
 
+mod benchmark;
 mod jobs;
 mod proposal;
 mod review;
 mod session;
+mod shutdown;
 #[cfg(test)]
 mod test_support;
 
@@ -35,7 +37,7 @@ mod test_support;
 // level before this split — re-exported here for path stability even though
 // that makes them currently-unused imports from this binary crate's PoV.
 #[allow(unused_imports)]
-pub use jobs::Job;
+pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
 pub use review::{
     clip_loop_next_frame, format_clip_time, DisplayMode, ResultsQuality, SessionResults,
@@ -130,7 +132,9 @@ pub struct TrackingSettings {
     /// combo box over just these two, per PLAN 11.3).
     pub median_k: u32,
     pub patch_radius: u32,
-    pub search_radius: u32,
+    /// `None` until the user changes it, so that each tracker keeps its own
+    /// default (they differ between Template and Color).
+    pub search_radius: Option<u32>,
     pub min_score: f64,
     pub update_threshold: f64,
     pub coast_limit: u32,
@@ -154,6 +158,11 @@ pub struct TrackingSettings {
     /// `save_burn_overlay_in_rep_clips`), not a one-off prompt, per the
     /// task's "remember the choice" requirement.
     pub burn_overlay_in_rep_clips: bool,
+    /// Whether to automatically resume from the last tracked position when
+    /// tracking hits `NeedsReseed` after a brief blur/occlusion, mirroring
+    /// the CLI's recovery loop. Defaults to `true` so a GUI run finishes the
+    /// whole video end-to-end; turn off to pause and reseed manually.
+    pub auto_resume_on_loss: bool,
 }
 
 /// Default stop-set velocity-loss threshold (%, task 13.5's design spec).
@@ -183,13 +192,14 @@ impl Default for TrackingSettings {
             median_enabled: false,
             median_k: 3,
             patch_radius: tracking::DEFAULT_PATCH_RADIUS,
-            search_radius: tracking::DEFAULT_SEARCH_RADIUS,
+            search_radius: None,
             min_score: tracking::DEFAULT_MIN_SCORE,
             update_threshold: tracking::DEFAULT_UPDATE_THRESHOLD,
             coast_limit: tracking::DEFAULT_COAST_LIMIT,
             reacquire_min_score: tracking::DEFAULT_REACQUIRE_MIN_SCORE,
             stop_threshold_pct: DEFAULT_STOP_THRESHOLD_PCT,
             burn_overlay_in_rep_clips: false,
+            auto_resume_on_loss: true,
         }
     }
 }
@@ -216,7 +226,7 @@ impl TrackingSettings {
     pub fn tuning(&self) -> tracking::TrackerTuning {
         tracking::TrackerTuning {
             patch_radius: Some(self.patch_radius),
-            search_radius: Some(self.search_radius),
+            search_radius: self.search_radius,
             min_score: Some(self.min_score),
             update_threshold: Some(self.update_threshold),
             anchor_floor: None,
@@ -266,10 +276,16 @@ pub struct AppState {
     /// The Seed, once placed (task 2.4). `None` until the user clicks in
     /// `Mode::PlacingSeed`.
     seed: Option<Seed>,
+    /// The Seed the active run started from, with its suggested tracker.
+    /// A manual reseed overwrites `seed`, so this is put back when the run
+    /// ends; `None` outside a run.
+    run_seed: Option<(Seed, Option<tracker_core::TrackerKind>)>,
     /// The resolved Calibration (task 2.5), once both points have been
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     calibration: Option<tracker_core::Calibration>,
+    /// The Calibration the last auto-export wrote its files with.
+    exported_calibration: Option<tracker_core::Calibration>,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
@@ -329,6 +345,9 @@ pub struct AppState {
     /// `VelocityError`), the previous value is left in place rather than
     /// cleared — see `live_rep_count`'s doc comment for why.
     live_reps: Option<usize>,
+    /// Live VBT HUD snapshot (PLAN 13.6 / UI U2.2), updated alongside
+    /// `live_reps` while tracking is active.
+    pub(super) live_summary: Option<crate::tracking::LiveSummary>,
     /// Recent app events (task 7.2), newest last, capped at `MAX_EVENTS`.
     /// Fed from the same call sites that already emit `tracing` breadcrumbs,
     /// so the side panel gives on-screen visibility into the same history
@@ -348,6 +367,8 @@ pub struct AppState {
     /// results table/"Apply winner" button stay visible until a new
     /// benchmark is started or the session resets.
     benchmark_rows: Option<Vec<crate::bench::BenchmarkRow>>,
+    /// What the last strategy test was started with.
+    benchmark_tested: Option<benchmark::Tested>,
     /// Every file the auto-export job has written this session (task 12.6),
     /// in write order. Fed by `poll_export`'s `ExportMessage::Written`
     /// (the paths already flowed there, just as transient events before —
@@ -356,6 +377,10 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
+    /// Export errors encountered during the current run's export job, surfaced
+    /// directly in the Results card and banner rather than only in the
+    /// collapsed Events feed.
+    export_errors: Vec<String>,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and
@@ -404,7 +429,9 @@ impl AppState {
             mode: Mode::ViewOnly,
             current_frame: 0,
             seed: None,
+            run_seed: None,
             calibration: None,
+            exported_calibration: None,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,
@@ -416,11 +443,14 @@ impl AppState {
             confirmed_lift: tracker_core::LiftType::Unknown,
             prepass_notice: None,
             live_reps: None,
+            live_summary: None,
             events: VecDeque::new(),
             start_time: Instant::now(),
             settings: TrackingSettings::default(),
             benchmark_rows: None,
+            benchmark_tested: None,
             exported_files: Vec::new(),
+            export_errors: Vec::new(),
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
@@ -439,6 +469,19 @@ impl AppState {
             message: message.into(),
             elapsed_secs: self.start_time.elapsed().as_secs_f64(),
         });
+    }
+
+    /// Forgets everything the previous run produced, so none of it can be
+    /// shown beside (or selected against) a different run.
+    fn clear_run_outputs(&mut self) {
+        self.tracking_run = TrackingRunState::default();
+        self.bar_path = None;
+        self.results = None;
+        self.export_errors.clear();
+        self.live_reps = None;
+        self.live_summary = None;
+        self.selected_rep = None;
+        self.rep_clip = None;
     }
 
     /// The workflow step the guide should currently highlight (task 7.2):
@@ -500,11 +543,25 @@ impl AppState {
                 };
             }
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
-            Phase::Review => {
+            // Calibrating a finished run needs the click instructions below.
+            Phase::Review if !matches!(self.mode, Mode::Calibrating { .. }) => {
+                if let Some(kind) = self.exporting_kind() {
+                    let what = match kind {
+                        ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
+                        ExportKind::RepClips => "Exporting rep clips…",
+                    };
+                    if let Some(first_err) = self.export_errors.first() {
+                        return format!("Done — {what} (error: {first_err})");
+                    }
+                    return format!("Done — results in the panel. {what}");
+                }
+                if let Some(first_err) = self.export_errors.first() {
+                    return format!("Done — results in the panel. Export failed: {first_err}");
+                }
                 return "Done — results in the panel. Exports written next to your video."
                     .to_string();
             }
-            Phase::Idle => {}
+            Phase::Review | Phase::Idle => {}
         }
         if let Some(text) = self.prepass_banner_text() {
             return text;
@@ -517,13 +574,15 @@ impl AppState {
             Mode::Calibrating { first_point, .. } => {
                 let placed = if first_point.is_some() { 1 } else { 0 };
                 format!(
-                    "Click one edge of a plate → then the opposite edge → set its real size \
-                     below (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
+                    "Click one edge of a plate, then the opposite edge, then set its real size \
+                     in the length (m) field above (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
                      {placed} of 2 points placed."
                 )
             }
             Mode::ViewOnly => {
-                if self.seed.is_some() {
+                if let (Some(_), Some(why)) = (self.seed, self.busy_hint()) {
+                    format!("Seed placed. Track is {why}.")
+                } else if self.seed.is_some() {
                     "Ready to track. Click Track when you're ready \
                      (Calibrate first if you want m/s output)."
                         .to_string()
@@ -553,11 +612,14 @@ impl AppState {
             rotation = metadata.rotation,
             "video opened"
         );
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
         self.push_event(
             EventLevel::Info,
             format!(
-                "opened {} ({}x{} @ {}/{} fps, rotation {})",
-                path.display(),
+                "opened {name} ({}x{} @ {}/{} fps, rotation {})",
                 metadata.display_width(),
                 metadata.display_height(),
                 metadata.fps_num,
@@ -625,15 +687,50 @@ impl AppState {
         format!("mode: {mode}  |  {seed_part}  |  {calibration_part}")
     }
 
+    /// Test back doors, for the panel tests outside `state` that need a
+    /// particular run on screen without running one.
+    #[cfg(test)]
+    pub(crate) fn tracking_run_mut(&mut self) -> &mut TrackingRunState {
+        &mut self.tracking_run
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bar_path_mut(&mut self) -> &mut Option<tracker_core::BarPath> {
+        &mut self.bar_path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn results_mut(&mut self) -> &mut Option<SessionResults> {
+        &mut self.results
+    }
+
+    /// Whether no background job is running. Everything that starts one
+    /// requires this: replacing a running `Job` would drop its handle, not
+    /// end its thread.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.job, Job::Idle)
+    }
+
+    /// Why starting another job has to wait, `None` when none is running.
+    pub fn busy_hint(&self) -> Option<&'static str> {
+        match self.job {
+            Job::Idle => None,
+            Job::FindingBar { .. } => Some("available when the bar search finishes"),
+            Job::Tracking { .. } => Some("available when the tracking run finishes"),
+            Job::Exporting { .. } => Some("available when the export finishes"),
+            Job::Benchmarking { .. } => Some("available when the strategy test finishes"),
+        }
+    }
+
     /// Whether the Review-step controls (New session / Re-track) are
-    /// available: only once a run has finished (`WorkflowStep::Review`).
-    fn in_review(&self) -> bool {
+    /// shown: only once a run has finished (`WorkflowStep::Review`).
+    pub fn in_review(&self) -> bool {
         self.current_step() == WorkflowStep::Review
     }
 
     /// Whether "New session" is currently available.
     pub fn can_start_new_session(&self) -> bool {
-        self.in_review()
+        self.in_review() && self.is_idle()
     }
 
     /// Resets everything (Seed, Calibration, results, events) and returns to
@@ -648,26 +745,22 @@ impl AppState {
         self.calibration = None;
         self.last_calibration_segment = None;
         self.suggested_tracker = None;
-        self.job = Job::Idle;
         self.clear_seed_proposal_state();
-        self.tracking_run = TrackingRunState::default();
-        self.bar_path = None;
-        self.results = None;
-        self.live_reps = None;
-        self.selected_rep = None;
-        self.rep_clip = None;
+        self.clear_run_outputs();
         self.mode = Mode::ViewOnly;
+        self.display_mode = DisplayMode::Results;
         self.status.clear();
         self.events.clear();
         self.exported_files.clear();
+        self.benchmark_rows = None;
         tracing::info!("new session started");
         self.push_event(EventLevel::Info, "new session started".to_string());
     }
 
     /// Whether "Re-track" is currently available: Review step, and (since
-    /// it starts a fresh run immediately) a Seed to start from.
+    /// it starts a fresh run immediately) a tracking run can start.
     pub fn can_retrack(&self) -> bool {
-        self.in_review() && self.seed.is_some()
+        self.in_review() && self.can_start_tracking()
     }
 
     /// Keeps the Seed and Calibration, clears the previous run's results,
@@ -677,12 +770,6 @@ impl AppState {
         if !self.can_retrack() {
             return;
         }
-        self.bar_path = None;
-        self.results = None;
-        self.job = Job::Idle;
-        self.selected_rep = None;
-        self.rep_clip = None;
-        self.tracking_run = TrackingRunState::default();
         tracing::info!("re-track started");
         self.push_event(EventLevel::Info, "re-track started".to_string());
         self.start_tracking();
@@ -691,6 +778,40 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chosen_search_radius_reaches_template_and_color() {
+        let settings = TrackingSettings {
+            search_radius: Some(40),
+            ..Default::default()
+        };
+
+        let tuning = settings.tuning();
+
+        assert_eq!(
+            tracking::color_tracker_config(tuning.clone()).search_radius(),
+            40
+        );
+        assert_eq!(tracking::tracker_config(tuning).search_radius(), 40);
+    }
+
+    #[test]
+    fn untouched_settings_build_every_tracker_with_its_own_defaults() {
+        let tuning = TrackingSettings::default().tuning();
+
+        assert_eq!(
+            tracking::color_tracker_config(tuning.clone()),
+            tracking::default_color_tracker_config()
+        );
+        assert_eq!(
+            tracking::tracker_config(tuning.clone()),
+            tracking::tracker_config(tracking::TrackerTuning::default())
+        );
+        assert_eq!(
+            tracking::session_config(tuning),
+            tracking::session_config(tracking::TrackerTuning::default())
+        );
+    }
+
     use super::test_support::meta;
     use super::*;
 
@@ -726,7 +847,10 @@ mod tests {
 
     #[test]
     fn status_line_reports_calibration_px_per_meter() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(200.0, 0.0));
@@ -736,7 +860,10 @@ mod tests {
 
     #[test]
     fn status_line_reflects_mode_and_seed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(state.status_line().contains("view"));
         assert!(state.status_line().contains("seed: none"));
 
@@ -750,13 +877,19 @@ mod tests {
 
     #[test]
     fn current_step_starts_at_place_seed() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.current_step(), WorkflowStep::PlaceSeed);
     }
 
     #[test]
     fn current_step_is_calibrate_once_seed_placed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         assert_eq!(state.current_step(), WorkflowStep::Calibrate);
@@ -764,14 +897,20 @@ mod tests {
 
     #[test]
     fn current_step_is_track_while_tracking_run_state_is_running() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.tracking_run = TrackingRunState::started();
         assert_eq!(state.current_step(), WorkflowStep::Track);
     }
 
     #[test]
     fn current_step_is_review_once_bar_path_present() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
         state.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
         assert_eq!(state.current_step(), WorkflowStep::Review);
@@ -779,7 +918,10 @@ mod tests {
 
     #[test]
     fn event_ring_buffer_caps_at_max_events() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         for i in 0..(MAX_EVENTS + 5) {
             state.place_seed(tracker_core::Point::new(i as f64, 0.0));
@@ -805,9 +947,13 @@ mod tests {
         assert!(state.results.is_none());
         assert!(!state.is_tracking());
         assert_eq!(state.mode, Mode::ViewOnly);
+        assert_eq!(state.display_mode(), DisplayMode::Results);
         assert_eq!(state.current_step(), WorkflowStep::PlaceSeed);
         // Same video: `video_path`/`metadata` untouched (no app restart).
-        assert_eq!(state.video_path, PathBuf::from("x.mp4"));
+        assert_eq!(
+            state.video_path,
+            PathBuf::from("/nonexistent-tracker-test/x.mp4")
+        );
         // Events were cleared, but the "new session started" event itself
         // was pushed after clearing, so exactly one remains.
         assert_eq!(state.events.len(), 1);
@@ -815,8 +961,24 @@ mod tests {
     }
 
     #[test]
+    fn new_session_drops_the_previous_benchmark_rows() {
+        let mut state = test_support::state_in_review();
+        state.benchmark_rows = Some(Vec::new());
+        state.benchmark_tested = Some(state.tested_now());
+        state.start_new_session();
+        assert!(state.benchmark_rows().is_none());
+        assert!(
+            !state.benchmark_is_stale(),
+            "there is no result to be stale"
+        );
+    }
+
+    #[test]
     fn new_session_is_unavailable_outside_review() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_start_new_session());
         state.start_new_session();
         assert!(state.events.is_empty());
@@ -843,7 +1005,10 @@ mod tests {
 
     #[test]
     fn retrack_is_unavailable_without_a_seed_or_outside_review() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert!(!state.can_retrack());
         state.retrack();
         assert!(!state.is_tracking());
@@ -853,7 +1018,10 @@ mod tests {
 
     #[test]
     fn note_video_opened_pushes_an_info_event_naming_the_file() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.note_video_opened(std::path::Path::new("/tmp/new-video.mp4"), &meta(Some(10)));
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Info);
@@ -865,7 +1033,10 @@ mod tests {
 
     #[test]
     fn note_error_pushes_an_error_event() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.note_error("failed to open foo.mp4: not a video file");
         let event = state.events.back().unwrap();
         assert_eq!(event.level, EventLevel::Error);
@@ -899,14 +1070,20 @@ mod tests {
 
     #[test]
     fn banner_text_prompts_for_seed_before_one_is_placed() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_placing_seed();
         assert!(state.banner_text().contains("Click the barbell"));
     }
 
     #[test]
     fn banner_text_shows_calibration_progress_across_both_clicks() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         state.toggle_calibrating();
         let before = state.banner_text();
         assert!(before.contains("0 of 2 points placed"));
@@ -923,8 +1100,23 @@ mod tests {
     }
 
     #[test]
+    fn calibration_banner_points_at_the_length_field_above_it() {
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
+        state.toggle_calibrating();
+        let text = state.banner_text();
+        assert!(text.contains("length (m) field above"), "{text}");
+        assert!(!text.contains("below"), "{text}");
+    }
+
+    #[test]
     fn banner_text_shows_tracking_progress_with_frame_and_total() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(120)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(120)),
+        );
         state.tracking_run = TrackingRunState::started();
         state
             .tracking_run
@@ -953,13 +1145,19 @@ mod tests {
 
     #[test]
     fn phase_is_idle_before_a_run_starts() {
-        let state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         assert_eq!(state.phase(), Phase::Idle);
     }
 
     #[test]
     fn phase_is_tracking_path_with_frame_and_total_while_a_run_is_active() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(50)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(50)),
+        );
         state.tracking_run = TrackingRunState::started();
         state
             .tracking_run
@@ -986,7 +1184,10 @@ mod tests {
 
     #[test]
     fn phase_is_computing_metrics_when_bar_path_exists_without_results_yet() {
-        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+        let mut state = AppState::new(
+            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+            meta(Some(10)),
+        );
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
         state.bar_path = Some(tracker_core::BarPath::new(&[], &[], tb, 0));
         assert_eq!(state.phase(), Phase::ComputingMetrics);

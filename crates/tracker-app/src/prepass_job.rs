@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::thread;
 
 use tracker_core::{Frame, SeedProposal};
 
+use crate::background::Worker;
 use crate::frame_cache::FrameDecoder;
 use crate::prepass::{run_prepass, DEFAULT_PREPASS_STRIDE};
 use crate::seek_source::SeekingFrameDecoder;
@@ -46,11 +46,17 @@ pub struct PrepassJob {
 pub struct PrepassHandle {
     messages: Receiver<PrepassMessage>,
     cancel: Arc<AtomicBool>,
+    /// `None` when no thread feeds `messages` (tests).
+    worker: Option<Worker>,
 }
 
 impl PrepassHandle {
     pub fn new(messages: Receiver<PrepassMessage>, cancel: Arc<AtomicBool>) -> Self {
-        Self { messages, cancel }
+        Self {
+            messages,
+            cancel,
+            worker: None,
+        }
     }
 
     /// Takes every message the worker has sent so far, without blocking.
@@ -86,6 +92,12 @@ impl PrepassHandle {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Cancels the search and hands back its thread, to be waited for.
+    pub(crate) fn into_worker(mut self) -> Option<Worker> {
+        self.cancel();
+        self.worker.take()
+    }
+
     /// The shared flag, for tests that need to observe cancellation after the
     /// handle is gone.
     #[cfg(test)]
@@ -108,7 +120,7 @@ pub fn spawn_prepass(job: PrepassJob) -> PrepassHandle {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
-    thread::spawn(move || {
+    let worker = Worker::spawn(move |_| {
         let mut decoder = SeekingFrameDecoder::new(
             job.video_path,
             job.width,
@@ -127,6 +139,7 @@ pub fn spawn_prepass(job: PrepassJob) -> PrepassHandle {
     PrepassHandle {
         messages: rx,
         cancel,
+        worker: Some(worker),
     }
 }
 

@@ -32,12 +32,12 @@ graph LR
         P["poll_tracking()<br/>drains messages"]
     end
     subgraph Worker["Worker thread"]
-        W["decode → track → emit"]
+        W["decode -> track -> emit"]
     end
     A -->|spawn + TrackingJob| W
     W -->|"channel: Progress / Done / Error"| P
     P --> BP["BarPath"]
-    BP --> Der["velocity · reps · export"]
+    BP --> Der["velocity + reps + export"]
 ```
 
 ---
@@ -78,7 +78,7 @@ messages. Full rules: [docs/gui-threading.md](gui-threading.md).
 Separate from tracking, scrubbing the video needs single frames on demand.
 That's a *second* worker (`decode_worker.rs`) with its own tiny 16-frame cache.
 Don't confuse the two:
-- `tracking/` worker = sequential decode for a whole run (fast, streaming).
+- `tracking/` worker (`tracking/worker.rs` + `tracking/run_loop.rs`) = sequential decode for a whole run (fast, streaming).
 - `decode_worker.rs` = random-access single-frame decode for the scrub bar.
 
 ---
@@ -179,11 +179,11 @@ overlap. So Lost is **off by default**:
 
 ## 5. The main algorithm, box by box
 
-### 5.1 The run loop — `tracking/` (`worker.rs`, `run_loop.rs`)
+### 5.1 The run loop — `tracking/worker.rs` & `tracking/run_loop.rs`
 
 `run_tracking_worker` (`tracking/worker.rs`) sets up ffmpeg, decodes to the seed
 frame, builds the tracker, then `finish_tracking_run` → `run_tracking_loop`
-does the cycle:
+(`tracking/run_loop.rs`) does the cycle:
 
 ```rust
 loop {
@@ -237,11 +237,11 @@ match best {
 
 ```mermaid
 graph LR
-    Pred["predicted spot"] --> Box["scan ±search_radius"]
+    Pred["predicted spot"] --> Box["scan +/-search_radius"]
     Box --> Z["ZNCC each candidate<br/>(metric.rs)"]
     Z --> Best["best score"]
-    Best -->|≥ min_score| F["Found(position)"]
-    Best -->|< min_score| M["Miss"]
+    Best -->|">= min_score"| F["Found(position)"]
+    Best -->|"< min_score"| M["Miss"]
 ```
 
 ### 5.3 The trust layer — `session.rs`, `TrackingSession::step`
@@ -252,7 +252,7 @@ back to `Miss` (catches confident-but-wrong locks):
 ```rust
 let outcome = match outcome {
     Found { position, .. } if in_gap && distance(last_pos, position) > max_reacquire_distance => Miss,
-    Found { score, .. }    if in_gap && score < reacquire_min_score                            => Miss,
+    Found { score, .. }    if in_gap && score < reacquire_min_score /* Template only */        => Miss,
     other => other,
 };
 match outcome {
@@ -272,9 +272,10 @@ ends here, all maths begins here.
 ```rust
 pub struct PathPoint {
     pub frame_index: u64,
-    pub t_seconds: f64,      // frame_index × fps_den/fps_num  — time lives here
-    pub position: Point,     // pixels
-    pub source: Source,      // Tracked / Interpolated / Seed
+    pub t_seconds: f64,          // frame_index × fps_den/fps_num  — time lives here
+    pub position: Point,         // pixels
+    pub source: Source,          // Tracked / Interpolated
+    pub confidence: Option<f64>, // anchor identity score when Tracked, None otherwise
 }
 pub struct BarPath { points: Vec<PathPoint>, gaps: Vec<Gap>, /* + timebase */ }
 ```
@@ -311,23 +312,26 @@ for i in 0..n {
 
 "Average bar velocity" is **per rep**, not per video. `segment_reps` splits the
 velocity series into eccentric/concentric phases by the sign of `vy` (down vs
-up); `rep_metrics` aggregates each concentric phase:
+up); `rep_metrics` aggregates each concentric phase, which runs from
+`concentric_start` (first ascending sample) to `concentric_end`, so a pause at
+the bottom is not counted as ascent time:
 
 - **Mean velocity** = concentric displacement ÷ concentric duration (the VBT default)
-- **Peak velocity** = max `speed` in the phase
+- **Peak velocity** = max `|vy|` in the phase
 - **Velocity loss** = drop from rep 1's mean to the worst rep (fatigue proxy)
 
 A deadlift is concentric-first, so the app calls `segment_reps_for_lift`
 (each pull is a rep; it ends at 95% of its lowering travel, i.e. when the
 bar is back on the floor, tiny upward blips inside a lowering do not split
-it, and a qualifying pull at the end of the clip counts) and reads phases through the
+it, and a qualifying pull at the end of the clip counts unless it is still on the
+way up) and reads phases through the
 phase-neutral accessors (`concentric_span()`, `bottom_index()`, ...), never
 the raw `Rep` index fields; see architecture.md section 6b.
 
 ```mermaid
 graph TD
     BP["BarPath.points"] --> SM["smooth (velocity.rs)"]
-    SM --> FD["central difference → VelocitySample"]
+    SM --> FD["central difference -> VelocitySample"]
     FD --> Seg["segment_reps by sign(vy)<br/>(rep.rs)"]
     Seg --> RM["per-rep mean/peak/loss<br/>(rep_metrics.rs)"]
     RM --> UI["Results panel table + chart"]
@@ -454,7 +458,7 @@ vetoes an identity change (the rack).
 every frame, gap open or not (audit F2).
 
 **How it's transformed & checked** (`motion.rs`): a `Track` carries position +
-velocity + an uncertainty radius. Two pieces:
+velocity + an uncertainty radius + the last real observation. Two pieces:
 
 ```rust
 // the search CENTERS on the prediction, not the last position (audit F1):
@@ -480,7 +484,9 @@ _   => Miss,     // too far to be physically real → rejected regardless of sco
 ```
 
 **How the state evolves:** on a `Found`, `Track::observed` re-derives velocity
-from the displacement and resets uncertainty to 0. On a `Miss`, `Track::coasted`
+from the displacement since the last real observation (over all the time since
+it, so coasted frames count and the coasted guess does not) and resets
+uncertainty to 0. On a `Miss`, `Track::coasted`
 moves along the prediction and *grows* uncertainty (`growth_per_second · dt`) —
 so the longer the bar is unseen, the wider the gate opens for reacquisition.
 `max_velocity` default is 3000 px/s. Note it's a *velocity* bound, not
@@ -576,6 +582,7 @@ did — never a verdict on whether it was right.
 | side panel (table/chart/education) | `crates/tracker-app/src/app/side_panel.rs`, `app/results/*` | `show` |
 | video panel (path overlay draw) | `crates/tracker-app/src/app/video_panel.rs` | `show` |
 | display-frame decode (scrubbing) | `crates/tracker-app/src/decode_worker.rs` | `run_decode_worker` |
+| which picture a frame index names, ffmpeg decode arguments | `crates/tracker-app/src/timeline.rs` | `sequential_decode_args`, `seek_args` |
 
 ---
 
@@ -623,7 +630,8 @@ chain.)
    that's too far away still returns `Miss`.
 5. **Trust layer.** Back in `TrackingSession::step` (`session.rs`): if a gap is
    open, the mid-gap guards can *demote* a suspicious `Found` back to `Miss`
-   (too far, or below `reacquire_min_score`). A surviving `Found` calls
+   (too far, or, for the Template tracker, below `reacquire_min_score`). A
+   surviving `Found` calls
    `track.observed(position, dt)` (re-derives velocity, resets uncertainty) and
    pushes a `Sample`. A `Miss` extends the gap; past `coast_limit` it flips to
    `NeedsReseed` (§4).
@@ -654,5 +662,5 @@ The load-bearing "why we picked A over B" calls, each with where to read more.
 | **Lost is opt-in, default OFF** | Confidence can't reliably separate a dim-but-correct track from a false lock; a wrong terminal fire kills a good run. So the terminal state stays off unless footage has reliable confidence. | [§4](#the-two-lost-the-bar-outcomes--they-are-opposites-dont-conflate-them) |
 | **Worker thread** for tracking, never in `update` | A synchronous decode in the egui loop froze the window (the OS "not responding" dialog). The render loop must never block. | [gui-threading.md](gui-threading.md) |
 | **Ground truth grades correctness**, self-metrics only steer | ZNCC score / jitter / gap-count are all *maxed* by a confident false lock. They can't referee themselves. | [§6](#6-confidence-vs-correctness--the-load-bearing-lesson) |
-| **`tracker-core` dependency-free**, IO only in `tracker-app` | Keeps the domain testable without ffmpeg (310 pure tests run in under a second) and makes the layering compiler-enforced. | [architecture §3](architecture.md#3-layers-and-the-dependency-rule) |
+| **`tracker-core` dependency-free**, IO only in `tracker-app` | Keeps the domain testable without ffmpeg (357 pure tests run in under a second) and makes the layering compiler-enforced. | [architecture §3](architecture.md#3-layers-and-the-dependency-rule) |
 | **No video stabilization (yet)**, tripod guidance instead | Small shake is absorbed by the moving search window; real stabilization warps pixels (its own noise) and must be graded before trusting. A frame-source decorator is the clean place if we build it. | [theory §10.4](theory.md#104-what-if-the-video-shakes-can-we-stabilize-first) |

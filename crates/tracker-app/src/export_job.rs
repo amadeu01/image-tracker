@@ -8,10 +8,16 @@
 //! reuses the exact same overlay render loop (`overlay_export`) so the two
 //! paths can't silently diverge.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
+use crate::background::{self, Worker};
+use crate::partial_file::{self, PartialFile};
+use crate::stderr_tail::StderrTail;
+use crate::timeline;
 use tracker_core::{
     export_csv, export_json, export_reps_csv, export_reps_json, BarPath, Calibration, Rep,
     RepMetrics, VelocitySample,
@@ -48,16 +54,41 @@ pub struct ExportJob {
     pub reps: Vec<Rep>,
 }
 
-/// A handle to a running export job: just the read side of its progress
-/// channel (there's nothing to send back — auto-export isn't cancellable).
+/// A handle to a running export job: the read side of its progress channel,
+/// and the thread behind it, which only closing the window cancels.
 pub struct ExportHandle {
     messages: Receiver<ExportMessage>,
+    /// `None` when no thread feeds `messages` (tests).
+    worker: Option<Worker>,
 }
 
 impl ExportHandle {
-    /// Takes every message the worker has sent so far, without blocking.
-    pub fn drain(&self) -> Vec<ExportMessage> {
-        self.messages.try_iter().collect()
+    /// A handle fed by the test instead of by a worker.
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: Receiver<ExportMessage>) -> Self {
+        Self {
+            messages,
+            worker: None,
+        }
+    }
+
+    /// The thread writing the files, to cancel or wait for. Dropping the
+    /// handle instead leaves it to finish.
+    pub(crate) fn into_worker(self) -> Option<Worker> {
+        self.worker
+    }
+
+    /// Takes every message the worker has sent so far, without blocking. The
+    /// flag is true once the worker has ended and nothing more can arrive.
+    pub fn drain(&self) -> (Vec<ExportMessage>, bool) {
+        let mut messages = Vec::new();
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => messages.push(message),
+                Err(TryRecvError::Empty) => return (messages, false),
+                Err(TryRecvError::Disconnected) => return (messages, true),
+            }
+        }
     }
 }
 
@@ -65,8 +96,11 @@ impl ExportHandle {
 /// `job.video_path`.
 pub fn spawn_export(job: ExportJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || run_export(job, &tx));
-    ExportHandle { messages: rx }
+    let worker = Worker::spawn(move |cancel| run_export(job, &tx, cancel));
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
 }
 
 /// Output paths `run_export` writes to, given the source video path: next
@@ -90,7 +124,7 @@ fn output_paths(video_path: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathB
 }
 
 fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
-    match std::fs::write(path, contents) {
+    match partial_file::write_whole(path, contents) {
         Ok(()) => {
             tracing::info!(path = %path.display(), "export file done");
             let _ = tx.send(ExportMessage::Written(path.to_path_buf()));
@@ -105,7 +139,7 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
     }
 }
 
-fn run_export(job: ExportJob, tx: &Sender<ExportMessage>) {
+fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     let ExportJob {
         video_path,
         width,
@@ -146,6 +180,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>) {
         fps_den,
         &bar_path,
         &reps,
+        cancel,
     ) {
         Ok(()) => {
             tracing::info!(path = %overlay_path.display(), "export file done");
@@ -237,18 +272,18 @@ fn rep_clip_output_path(video_path: &Path, rep_number: usize) -> PathBuf {
 /// `-y -ss <start> -to <end> -i <input> -c copy <output>` — `-ss`/`-to`
 /// before `-i` (input seeking, fast) and `-c copy` (no re-encode; cuts land
 /// on keyframes, accepted for v1 per the task brief).
-fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -> Vec<String> {
+fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -> Vec<OsString> {
     vec![
-        "-y".to_string(),
-        "-ss".to_string(),
-        format!("{start_s:.3}"),
-        "-to".to_string(),
-        format!("{end_s:.3}"),
-        "-i".to_string(),
-        input.display().to_string(),
-        "-c".to_string(),
-        "copy".to_string(),
-        output.display().to_string(),
+        "-y".into(),
+        "-ss".into(),
+        format!("{start_s:.3}").into(),
+        "-to".into(),
+        format!("{end_s:.3}").into(),
+        "-i".into(),
+        timeline::file_arg(input),
+        "-c".into(),
+        "copy".into(),
+        timeline::file_arg(output),
     ]
 }
 
@@ -258,11 +293,14 @@ fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -
 /// job uses — `AppState::poll_export` drains both identically.
 pub fn spawn_rep_clip_export(job: RepClipJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || run_rep_clip_export(job, &tx));
-    ExportHandle { messages: rx }
+    let worker = Worker::spawn(move |cancel| run_rep_clip_export(job, &tx, cancel));
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
 }
 
-fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
+fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     tracing::info!(
         video = %job.video_path.display(),
         clips = job.bounds.len(),
@@ -279,6 +317,9 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
         .map(|o| o.bar_path.points().iter().map(|p| p.frame_index).collect())
         .unwrap_or_default();
     for (i, &bounds) in job.bounds.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let out_path = rep_clip_output_path(&job.video_path, i + 1);
         let result = match &job.overlay {
             Some(overlay) => match overlay.reps.get(i) {
@@ -293,10 +334,11 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
                     rep,
                     &frame_indices,
                     bounds,
+                    cancel,
                 ),
                 None => Err(format!("no rep data for clip {}", i + 1)),
             },
-            None => run_rep_clip_stream_copy(&job, &out_path, bounds),
+            None => run_rep_clip_stream_copy(&job, &out_path, bounds, cancel),
         };
         match result {
             Ok(()) => {
@@ -322,25 +364,51 @@ fn run_rep_clip_stream_copy(
     job: &RepClipJob,
     out_path: &Path,
     bounds: (u64, u64),
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let (start_s, end_s) = clip_time_range(bounds, job.fps_num, job.fps_den);
-    let args = rep_clip_ffmpeg_args(&job.video_path, out_path, start_s, end_s);
-    let output = std::process::Command::new("ffmpeg")
+    // Dropped without `commit` on any early return, leaving `out_path` alone.
+    let partial = PartialFile::new(out_path);
+    let args = rep_clip_ffmpeg_args(&job.video_path, partial.path(), start_s, end_s);
+    let failed = |e| format!("failed to run ffmpeg for {}: {e}", out_path.display());
+    let mut child = Command::new("ffmpeg")
         .args(&args)
-        .output()
-        .map_err(|e| format!("failed to run ffmpeg for {}: {e}", out_path.display()))?;
-    if output.status.success() {
-        Ok(())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut log = StderrTail::drain(child.stderr.take());
+    let Some(status) = background::wait_unless(&mut child, cancel).map_err(failed)? else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("cancelled".to_string());
+    };
+    if status.success() {
+        partial
+            .commit()
+            .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail = stderr.lines().last().unwrap_or("unknown ffmpeg error");
-        Err(tail.to_string())
+        Err(stream_copy_error(
+            log.join().as_bytes(),
+            &job.video_path,
+            partial.path(),
+        ))
     }
+}
+
+/// The line of ffmpeg's log that says why a stream copy failed.
+fn stream_copy_error(stderr: &[u8], input: &Path, output: &Path) -> String {
+    let log = String::from_utf8_lossy(stderr);
+    let last = log.lines().last().unwrap_or("unknown ffmpeg error");
+    let last = timeline::without_file_arg(last, input);
+    timeline::without_file_arg(&last, output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
     fn output_paths_are_named_after_the_video_stem_next_to_it() {
@@ -404,11 +472,98 @@ mod tests {
                 "-to",
                 "3.500",
                 "-i",
-                "/v/in.mp4",
+                "file:/v/in.mp4",
                 "-c",
                 "copy",
-                "/v/in.rep01.mp4",
+                "file:/v/in.rep01.mp4",
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_stream_copy_leaves_the_previous_clip_untouched() {
+        let dir = TempDir::new("failed-copy");
+        // MP4 cannot hold huffyuv, so ffmpeg fails with the output already open.
+        let video = dir.path().join("in.mkv");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+                "-c:v",
+                "huffyuv",
+            ],
+            &video,
+        );
+        let out = dir.path().join("in.rep01.mp4");
+        std::fs::write(&out, b"the last good clip").expect("write");
+        let job = RepClipJob {
+            video_path: video,
+            fps_num: 30,
+            fps_den: 1,
+            bounds: vec![(0, 15)],
+            overlay: None,
+        };
+
+        assert!(run_rep_clip_stream_copy(&job, &out, (0, 15), &AtomicBool::new(false)).is_err());
+
+        assert_eq!(std::fs::read(&out).expect("read"), b"the last good clip");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("read dir").count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_export_replaces_each_text_file_whole_and_never_writes_in_place() {
+        let dir = TempDir::new("text-exports");
+        let names = ["in.csv", "in.json", "in.reps.csv", "in.reps.json"];
+        for name in names {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"the last good export").expect("write");
+            // A second name for it shows whether it was written into.
+            std::fs::hard_link(&path, dir.path().join(format!("kept-{name}"))).expect("link");
+        }
+        let timebase = tracker_core::Timebase::new(30, 1).expect("timebase");
+        // No such video: the overlay fails, the text files do not depend on it.
+        let job = ExportJob {
+            video_path: dir.path().join("in.mp4"),
+            width: 4,
+            height: 4,
+            fps_num: 30,
+            fps_den: 1,
+            bar_path: BarPath::new(&[], &[], timebase, 0),
+            calibration: None,
+            velocity: None,
+            metrics: Vec::new(),
+            reps: Vec::new(),
+        };
+
+        let (tx, rx) = mpsc::channel();
+        run_export(job, &tx, &AtomicBool::new(false));
+
+        let written = rx
+            .try_iter()
+            .filter(|m| matches!(m, ExportMessage::Written(_)))
+            .count();
+        assert_eq!(written, 4);
+        for name in names {
+            let kept = std::fs::read(dir.path().join(format!("kept-{name}"))).expect("read");
+            assert_eq!(kept, b"the last good export", "{name} was written in place");
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path()).expect("read dir").count(),
+            8,
+            "nothing left behind"
+        );
+    }
+
+    #[test]
+    fn a_failed_stream_copy_names_the_video_as_the_user_does() {
+        // How ffmpeg 6 ends its log for a missing input.
+        let log = b"[in#0 @ 0x1] Error opening input\nfile:/v/in.mp4: No such file or directory\n";
+
+        let message = stream_copy_error(log, Path::new("/v/in.mp4"), Path::new("/v/out.mp4"));
+
+        assert_eq!(message, "/v/in.mp4: No such file or directory");
     }
 }

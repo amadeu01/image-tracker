@@ -86,7 +86,16 @@ fn banner_kind(state: &AppState) -> BannerKind {
     match state.phase() {
         Phase::TrackingPath { .. } => BannerKind::Working,
         Phase::ComputingMetrics => BannerKind::Working,
-        Phase::Review => BannerKind::Done,
+        Phase::Review => {
+            let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
+            if calibrating || !state.export_errors().is_empty() {
+                BannerKind::ActionNeeded
+            } else if state.is_exporting() {
+                BannerKind::Working
+            } else {
+                BannerKind::Done
+            }
+        }
         Phase::Idle => match state.mode() {
             Mode::PlacingSeed => BannerKind::ActionNeeded,
             Mode::ViewOnly if state.prepass_notice().is_some() && state.seed().is_none() => {

@@ -13,9 +13,11 @@
 
 use eframe::egui;
 
+use super::icons;
+use super::live_panel;
 use super::palette::{self, LossSeverity, StatusKind};
 use super::results::{self, headline_card, rep_table, velocity_chart};
-use super::state::{AppState, EventLevel};
+use super::state::{AppState, DisplayMode, EventLevel};
 
 /// Widened 320 → 460 in task 13.7 to match the design mock's fixed 460px
 /// right column (13.3 had already widened 260 → 320 for the rep table);
@@ -34,7 +36,10 @@ pub use results::education;
 /// (guide, status, settings, results, events) renders inside one of these
 /// on the darker `side_bg` panel, instead of 12.x's bare
 /// separator-delimited stack.
-fn section_card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(super) fn section_card<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let chrome = palette::chrome_palette(ui.visuals().dark_mode);
     egui::Frame::none()
         .fill(chrome.panel_bg)
@@ -57,7 +62,7 @@ fn section_card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -
 /// (the design notes explicitly say default fonts are fine for now). Color
 /// is the existing muted `StatusKind::Neutral` (not the new chrome accent)
 /// so labels read as quiet section dividers, not clickable/emphasized text.
-fn section_label(ui: &mut egui::Ui, text: &str) {
+pub(super) fn section_label_inline(ui: &mut egui::Ui, text: &str) {
     let spaced = text
         .to_uppercase()
         .chars()
@@ -65,7 +70,13 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
         .collect::<Vec<_>>()
         .join("\u{2009}");
     let color = palette::status_color(ui.visuals().dark_mode, StatusKind::Neutral);
-    ui.label(egui::RichText::new(spaced).size(11.0).color(color).strong());
+    ui.add(
+        egui::Label::new(egui::RichText::new(spaced).size(11.0).color(color).strong()).truncate(),
+    );
+}
+
+pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
+    section_label_inline(ui, text);
     ui.add_space(2.0);
 }
 
@@ -85,7 +96,7 @@ const STEPS: [(u8, &str); 5] = [
 const STEP_HOWTO: [(u8, &str); 5] = [
     (
         1,
-        "Drag the scrub bar (or use ←/→, Shift+←/→ for ±10 frames) until \
+        "Drag the scrub bar (or use the Left/Right arrow keys, with Shift for ±10 frames) until \
          the barbell is clearly visible in the frame.",
     ),
     (
@@ -112,8 +123,17 @@ const STEP_HOWTO: [(u8, &str); 5] = [
 
 pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
     let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);
+    // Cap the width so no overflowing widget can make the panel swallow the
+    // video canvas (egui's resizable SidePanel adopts its content width) and
+    // always preserve at least ~360px (or half the window) for the video.
+    let screen_w = ctx.screen_rect().width();
+    let max_width = (screen_w * 0.5)
+        .min((screen_w - 360.0).max(280.0))
+        .max(280.0);
+    let default_width = PANEL_WIDTH.min(max_width);
     egui::SidePanel::right("side_panel")
-        .default_width(PANEL_WIDTH)
+        .default_width(default_width)
+        .width_range(280.0..=max_width)
         .resizable(true)
         .frame(
             egui::Frame::default()
@@ -126,21 +146,79 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                     section_card(ui, empty_guide_section);
                     return;
                 };
-                section_card(ui, |ui| guide_section(ui, state));
-                ui.add_space(12.0);
-                section_card(ui, |ui| status_section(ui, state));
-                ui.add_space(12.0);
-                section_card(ui, |ui| {
-                    super::settings_section::tracking_settings_section(ui, state)
-                });
-                if state.results().is_some() {
-                    ui.add_space(12.0);
-                    section_card(ui, |ui| results_section(ui, state));
+                match state.display_mode() {
+                    DisplayMode::Live => {
+                        live_panel::show_side_panel(ui, state);
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "status_live", "Status", false, |ui| {
+                            status_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "events_live", "Events", false, |ui| {
+                            events_section_body(ui, state);
+                        });
+                    }
+                    DisplayMode::Results if state.results().is_some() => {
+                        // Results-first hierarchy (U2.1): headline cards, rep
+                        // table, and velocity chart appear immediately above
+                        // the fold; setup/diagnostic cards sit collapsed below.
+                        section_card(ui, |ui| results_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| {
+                            super::settings_section::tracking_settings_section(ui, state)
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "status_review", "Status", false, |ui| {
+                            status_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "guide_review", "Guide", false, |ui| {
+                            guide_section_body(ui, state);
+                        });
+                        ui.add_space(12.0);
+                        collapsible_card(ui, "events_review", "Events", false, |ui| {
+                            events_section_body(ui, state);
+                        });
+                    }
+                    DisplayMode::Results => {
+                        section_card(ui, |ui| guide_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| status_section(ui, state));
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| {
+                            super::settings_section::tracking_settings_section(ui, state)
+                        });
+                        ui.add_space(12.0);
+                        section_card(ui, |ui| events_section(ui, state));
+                    }
                 }
-                ui.add_space(12.0);
-                section_card(ui, |ui| events_section(ui, state));
             });
         });
+}
+
+fn collapsible_card(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    title: &str,
+    default_open: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    section_card(ui, |ui| {
+        let color = palette::status_color(ui.visuals().dark_mode, StatusKind::Neutral);
+        let spaced = title
+            .to_uppercase()
+            .chars()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("\u{2009}");
+        egui::CollapsingHeader::new(egui::RichText::new(spaced).size(11.0).color(color).strong())
+            .id_salt(id_salt)
+            .default_open(default_open)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                body(ui);
+            });
+    });
 }
 
 /// Guide shown before any video is loaded (10.5): step 0, distinct from the
@@ -149,7 +227,7 @@ fn empty_guide_section(ui: &mut egui::Ui) {
     section_label(ui, "Guide");
     ui.colored_label(
         palette::status_color(ui.visuals().dark_mode, StatusKind::Info),
-        "▶ 0. Open a video [Ctrl+O]",
+        format!("▶ 0. Open a video [{}]", icons::OPEN_SHORTCUT_LABEL),
     );
     for (id, label) in STEPS {
         guide_step_row(ui, id, label, false, false);
@@ -158,6 +236,10 @@ fn empty_guide_section(ui: &mut egui::Ui) {
 
 fn guide_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Guide");
+    guide_section_body(ui, state);
+}
+
+fn guide_section_body(ui: &mut egui::Ui, state: &AppState) {
     let current = state.current_step().ordinal();
     for (id, label) in STEPS {
         let done = id < current;
@@ -178,7 +260,7 @@ fn guide_step_row(ui: &mut egui::Ui, id: u8, label: &str, done: bool, is_current
         egui::RichText::new(format!("▶ {text}"))
             .color(palette::status_color(dark_mode, StatusKind::Info))
     } else if done {
-        egui::RichText::new(format!("✓ {text}"))
+        egui::RichText::new(format!("✔ {text}"))
             .color(palette::status_color(dark_mode, StatusKind::Neutral))
     } else {
         egui::RichText::new(format!("   {text}"))
@@ -198,7 +280,10 @@ fn guide_step_row(ui: &mut egui::Ui, id: u8, label: &str, done: bool, is_current
 
 fn status_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Status");
+    status_section_body(ui, state);
+}
 
+fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Video").strong());
     let name = state
         .video_path()
@@ -254,21 +339,21 @@ fn status_section(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Tracking").strong());
     let run = &state.tracking_run();
     let is_error = run.error.is_some();
-    let is_paused = run.session_state == Some(tracker_core::SessionState::NeedsReseed);
+    let is_paused = state.is_awaiting_reseed();
     let is_searching = run.is_searching();
     let is_done = !run.running && run.bar_path.is_some();
     let dark_mode = ui.visuals().dark_mode;
     let (state_label, color) = if is_error {
         ("error", palette::status_color(dark_mode, StatusKind::Error))
-    } else if is_paused {
-        (
-            "paused — reseed needed",
-            palette::status_color(dark_mode, StatusKind::Warn),
-        )
     } else if is_done {
         (
             "complete",
             palette::status_color(dark_mode, StatusKind::Success),
+        )
+    } else if is_paused {
+        (
+            "paused — reseed needed",
+            palette::status_color(dark_mode, StatusKind::Warn),
         )
     } else if is_searching {
         (
@@ -330,6 +415,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
     let velocity_ok = results.velocity.is_ok();
+    let mut start_calibrating = false;
     section_label(ui, "Results");
 
     match &results.velocity {
@@ -355,30 +441,31 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                 .fold(f64::NEG_INFINITY, f64::max);
 
             // -- Headline cards: REPS / SET TIME / VEL. LOSS -------------
-            ui.horizontal(|ui| {
+            let set_time = results
+                .set_duration_seconds()
+                .map(|s| format!("{s:.1}s"))
+                .unwrap_or_else(|| "—".to_string());
+            let (loss_text, loss_color) = if max_loss.is_finite() {
+                let severity = palette::loss_severity(max_loss, threshold);
+                (
+                    palette::format_velocity_loss(max_loss),
+                    Some(palette::loss_severity_color(dark_mode, severity)),
+                )
+            } else {
+                ("—".to_string(), None)
+            };
+            let reps_text = results.reps.len().to_string();
+            ui.columns(3, |cols| {
+                headline_card(&mut cols[0], "REPS", reps_text, None, education::TIP_REPS);
                 headline_card(
-                    ui,
-                    "REPS",
-                    results.reps.len().to_string(),
+                    &mut cols[1],
+                    "SET TIME",
+                    set_time,
                     None,
-                    education::TIP_REPS,
+                    education::TIP_SET_TIME,
                 );
-                let set_time = results
-                    .set_duration_seconds()
-                    .map(|s| format!("{s:.1}s"))
-                    .unwrap_or_else(|| "—".to_string());
-                headline_card(ui, "SET TIME", set_time, None, education::TIP_SET_TIME);
-                let (loss_text, loss_color) = if max_loss.is_finite() {
-                    let severity = palette::loss_severity(max_loss, threshold);
-                    (
-                        format!("-{max_loss:.1}%"),
-                        Some(palette::loss_severity_color(dark_mode, severity)),
-                    )
-                } else {
-                    ("—".to_string(), None)
-                };
                 headline_card(
-                    ui,
+                    &mut cols[2],
                     "VEL. LOSS",
                     loss_text,
                     loss_color,
@@ -396,6 +483,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.vertical(|ui| {
                             ui.label(
                                 egui::RichText::new("Stop set recommended")
@@ -404,10 +492,10 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                             );
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "Velocity loss reached {:.1}% — over your {:.0}% \
+                                    "Velocity loss reached {:.1}% — over your {} \
                                      threshold at rep {}.",
                                     stop.loss,
-                                    threshold,
+                                    palette::format_threshold(threshold),
                                     stop.rep_index + 1
                                 ))
                                 .small(),
@@ -416,7 +504,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     });
             }
 
-            // -- Uncalibrated chip ----------------------------------------
+            // -- Uncalibrated chip (clickable Calibrate CTA, U2.1) --------
             if uncalibrated {
                 ui.add_space(6.0);
                 let warn_color = palette::status_color(dark_mode, StatusKind::Warn);
@@ -426,16 +514,27 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                "Calibration not set — values shown in px/s. \
-                                 Calibrate for m/s.",
-                            )
-                            .small(),
-                        );
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new("Calibration not set — values shown in px/s.")
+                                    .small(),
+                            );
+                            if ui
+                                .link(egui::RichText::new("Calibrate for m/s").small().strong())
+                                .on_hover_text("Click two known-distance points (e.g. plate edges)")
+                                .clicked()
+                            {
+                                start_calibrating = true;
+                            }
+                        });
                     });
             }
         }
+    }
+
+    if start_calibrating {
+        state.toggle_calibrating();
     }
 
     if velocity_ok {
@@ -481,58 +580,149 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
 /// "open folder" button; a folder-open failure surfaces as an event rather
 /// than panicking (`open_containing_folder`'s doc comment).
 fn files_section(ui: &mut egui::Ui, state: &AppState) {
-    if state.exported_files().is_empty() {
+    if state.exported_files().is_empty()
+        && !state.is_exporting()
+        && state.export_errors().is_empty()
+    {
         return;
     }
+    let dark_mode = ui.visuals().dark_mode;
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Files").strong());
-    for path in state.exported_files() {
+    if let Some(kind) = state.exporting_kind() {
+        let label = match kind {
+            super::state::ExportKind::Auto => "Exporting CSV / JSON / overlay video…",
+            super::state::ExportKind::RepClips => "Exporting rep clips…",
+        };
         ui.horizontal(|ui| {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| path.display().to_string());
-            ui.label(&name).on_hover_text(path.display().to_string());
-            if ui
-                .small_button("Copy path")
-                .on_hover_text("copy the full path to the clipboard")
-                .clicked()
-            {
-                ui.output_mut(|o| o.copied_text = path.display().to_string());
-            }
-            if ui
-                .small_button("Open folder")
-                .on_hover_text("open the containing folder in the system file manager")
-                .clicked()
-            {
-                open_containing_folder(path);
-            }
+            ui.spinner();
+            ui.colored_label(palette::status_color(dark_mode, StatusKind::Info), label);
+        });
+    }
+    for err in state.export_errors() {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("Export error: {err}"))
+                    .color(palette::status_color(dark_mode, StatusKind::Error)),
+            )
+            .wrap(),
+        );
+    }
+    if state.exports_predate_calibration() {
+        let note =
+            "The calibration changed after these files were written. Re-track to update them.";
+        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
+    }
+    for path in state.exported_files() {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Open folder")
+                    .on_hover_text("open the containing folder in the system file manager")
+                    .clicked()
+                {
+                    open_containing_folder(path);
+                }
+                if ui
+                    .small_button("Copy path")
+                    .on_hover_text("copy the full path to the clipboard")
+                    .clicked()
+                {
+                    ui.output_mut(|o| o.copied_text = path.display().to_string());
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(&name).truncate())
+                        .on_hover_text(path.display().to_string());
+                });
+            });
         });
     }
 }
 
-/// Opens the OS file manager on `path`'s parent directory, best-effort:
-/// spawn failures (no file manager registered, sandboxed/headless
-/// environment, etc.) are logged rather than propagated — a discoverability
-/// nicety must never be able to crash the app or block the UI thread (hence
-/// `spawn`, not `status`/`output`, so this never waits on the child).
-fn open_containing_folder(path: &std::path::Path) {
-    let dir = path.parent().unwrap_or(path);
-
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open").arg(dir).spawn();
-    #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("explorer").arg(dir).spawn();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
-
-    if let Err(e) = result {
-        tracing::warn!(dir = %dir.display(), error = %e, "failed to open containing folder");
+/// Encodes an absolute filesystem path into an RFC 3986 `file://` URI so
+/// spaces, commas, `#`, `%`, etc. never break `dbus-send` `array:string:` or
+/// file-manager URI parsing.
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+fn path_to_file_uri(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(7 + raw.len());
+    out.push_str("file://");
+    for byte in raw.bytes() {
+        let unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
+        if unreserved {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
     }
+    out
+}
+
+/// Reveals `path` in the OS file manager on a short-lived background thread so
+/// `canonicalize()` and child process reaping never touch the UI thread
+/// (`docs/gui-threading.md`):
+/// - macOS: `open -R <file>` highlights the exact file in Finder.
+/// - Linux: tries `org.freedesktop.FileManager1.ShowItems` via `dbus-send
+///   --print-reply`, falling back to `xdg-open <dir>` whenever D-Bus or
+///   `FileManager1` is unavailable or returns non-zero.
+/// - Windows: `explorer <dir>`.
+fn open_containing_folder(path: &std::path::Path) {
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let dir = path.parent().unwrap_or(&path).to_path_buf();
+
+        #[cfg(target_os = "macos")]
+        let status = std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .status();
+
+        #[cfg(target_os = "windows")]
+        let status = std::process::Command::new("explorer").arg(&dir).status();
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let status = {
+            let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let uri = path_to_file_uri(&abs);
+            let dbus_ok = std::process::Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.FileManager1",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    &format!("array:string:{uri}"),
+                    "string:",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if dbus_ok {
+                Ok(std::process::ExitStatus::default())
+            } else {
+                std::process::Command::new("xdg-open").arg(&dir).status()
+            }
+        };
+
+        if let Err(e) = status {
+            tracing::warn!(dir = %dir.display(), error = %e, "failed to open containing folder");
+        }
+    });
 }
 
 fn events_section(ui: &mut egui::Ui, state: &AppState) {
     section_label(ui, "Events");
+    events_section_body(ui, state);
+}
+
+fn events_section_body(ui: &mut egui::Ui, state: &AppState) {
     if state.events().is_empty() {
         ui.weak("(none yet)");
         return;
@@ -544,23 +734,34 @@ fn events_section(ui: &mut egui::Ui, state: &AppState) {
             EventLevel::Warn => palette::status_color(dark_mode, StatusKind::Warn),
             EventLevel::Info => ui.visuals().text_color(),
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.weak(format!("+{:>6.1}s", event.elapsed_secs));
-            ui.colored_label(color, &event.message);
+            ui.add(egui::Label::new(egui::RichText::new(&event.message).color(color)).wrap());
         });
     }
 }
 
 fn kv_row(ui: &mut egui::Ui, key: &str, value: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.weak(format!("{key}:"));
-        ui.label(value);
+        ui.add(egui::Label::new(value).wrap());
     });
 }
 
 fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color32) {
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.weak(format!("{key}:"));
-        ui.colored_label(color, value);
+        ui.add(egui::Label::new(egui::RichText::new(value).color(color)).wrap());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_to_file_uri_percent_encodes_spaces_and_commas() {
+        let uri = path_to_file_uri(std::path::Path::new("/tmp/WhatsApp Video, 100% #1.mp4"));
+        assert_eq!(uri, "file:///tmp/WhatsApp%20Video%2C%20100%25%20%231.mp4");
+    }
 }

@@ -40,7 +40,8 @@ pub fn sidecar_path(sibling_file: &Path) -> PathBuf {
 pub fn write_run_info(path: &Path, info: &RunInfo) -> Result<(), String> {
     let text = serde_json::to_string_pretty(info)
         .map_err(|e| format!("failed to serialize run info: {e}"))?;
-    std::fs::write(path, text).map_err(|e| format!("failed to write {}: {e}", path.display()))
+    crate::partial_file::write_whole(path, &text)
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
 /// `Ok(None)` when the sidecar does not exist (old or manual run => verified).

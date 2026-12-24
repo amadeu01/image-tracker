@@ -8,6 +8,8 @@
 
 use std::path::PathBuf;
 
+use eframe::egui;
+
 use super::{AppState, Job};
 use crate::ffprobe::VideoMetadata;
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
@@ -153,7 +155,10 @@ pub(super) fn deadlift_bar_path() -> tracker_core::BarPath {
 }
 
 pub(super) fn state_in_review() -> AppState {
-    let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+    let mut state = AppState::new(
+        PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+        meta(Some(30)),
+    );
     state.toggle_placing_seed();
     state.place_seed(tracker_core::Point::new(1.0, 1.0));
     state.calibration = tracker_core::Calibration::new(
@@ -194,7 +199,10 @@ pub(super) fn dummy_tracking_handle() -> TrackingHandle {
 }
 
 pub(super) fn state_with_active_run() -> AppState {
-    let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(10)));
+    let mut state = AppState::new(
+        PathBuf::from("/nonexistent-tracker-test/x.mp4"),
+        meta(Some(10)),
+    );
     state.toggle_placing_seed();
     state.set_frame(3);
     state.place_seed(tracker_core::Point::new(5.0, 5.0));
@@ -215,6 +223,8 @@ pub(super) fn dummy_benchmark_handle(state: &AppState) -> crate::bench::Benchmar
         4,
         0,
         tracker_core::Point::new(0.0, 0.0),
+        1,
+        30,
         1,
         1.0 / 30.0,
         10,
@@ -237,4 +247,66 @@ pub(super) fn dummy_export_handle() -> crate::export_job::ExportHandle {
         metrics: Vec::new(),
         reps: Vec::new(),
     })
+}
+
+/// Every string the mode banner and the side panel paint for `state`, on a
+/// window tall enough that nothing is scrolled out of sight.
+pub(super) fn rendered_text(state: &mut AppState) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 3000.0),
+        )),
+        ..Default::default()
+    };
+    let mut texts = Vec::new();
+    // Panels settle their size over the first frames; keep only the last.
+    for _ in 0..3 {
+        let out = ctx.run(input(), |ctx| {
+            crate::app::banner::show(ctx, Some(state));
+            crate::app::side_panel::show(ctx, Some(state));
+        });
+        texts.clear();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
+    }
+    texts
+}
+
+/// One frame of whatever `draw` shows: each painted string and where its
+/// middle is.
+pub(super) fn paint(
+    ctx: &egui::Context,
+    draw: &mut impl FnMut(&egui::Context),
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((
+                t.galley.text().to_string(),
+                shape.visual_bounding_rect().center(),
+            )),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1600.0, 900.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| draw(ctx));
+    let mut painted = Vec::new();
+    out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
+    painted
 }
