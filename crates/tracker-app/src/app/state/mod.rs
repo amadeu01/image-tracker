@@ -21,6 +21,7 @@
 mod jobs;
 mod review;
 mod session;
+mod shutdown;
 #[cfg(test)]
 mod test_support;
 
@@ -329,7 +330,7 @@ pub struct AppState {
     live_reps: Option<usize>,
     /// Live VBT HUD snapshot (PLAN 13.6 / UI U2.2), updated alongside
     /// `live_reps` while tracking is active.
-    live_summary: Option<crate::tracking::LiveSummary>,
+    pub(super) live_summary: Option<crate::tracking::LiveSummary>,
     /// Recent app events (task 7.2), newest last, capped at `MAX_EVENTS`.
     /// Fed from the same call sites that already emit `tracing` breadcrumbs,
     /// so the side panel gives on-screen visibility into the same history
@@ -542,7 +543,7 @@ impl AppState {
             Mode::Calibrating { first_point, .. } => {
                 let placed = if first_point.is_some() { 1 } else { 0 };
                 format!(
-                    "Click one edge of a plate → then the opposite edge → set its real size \
+                    "Click one edge of a plate, then the opposite edge, then set its real size \
                      in the length (m) field above (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
                      {placed} of 2 points placed."
                 )

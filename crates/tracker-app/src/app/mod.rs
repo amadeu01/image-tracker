@@ -7,6 +7,8 @@
 
 mod banner;
 mod bottom_bar;
+#[cfg(test)]
+mod exit_tests;
 mod icons;
 mod live_panel;
 mod palette;
@@ -14,6 +16,8 @@ mod results;
 mod settings_section;
 mod side_panel;
 mod state;
+#[cfg(test)]
+mod symbol_tests;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;
@@ -32,6 +36,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::background::{self, Worker};
 use crate::decode_worker::{self, DecodeHandle, DecodeMessage};
 use crate::ffprobe::VideoMetadata;
 use crate::probe_worker::{self, ProbeHandle, ProbeMessage};
@@ -39,6 +44,8 @@ use crate::seek_source::SeekingFrameDecoder;
 use crate::thumbnail_worker::{self, ThumbnailHandle, ThumbnailMessage};
 
 const UI_FRAME_CACHE_CAPACITY: usize = 8;
+/// How long closing the window waits for background jobs to stop.
+const EXIT_PATIENCE: Duration = Duration::from_secs(1);
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm"];
 const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 600.0];
@@ -93,6 +100,8 @@ pub struct TrackerApp {
     /// off-thread after 600ms idle or on `App::on_exit` — never synchronous
     /// disk I/O inside `update()` (`docs/gui-threading.md`).
     pending_window_save: Option<(Instant, [f32; 2])>,
+    /// Jobs of videos since replaced that may still be running.
+    retired: Vec<Worker>,
 }
 
 /// The OS appearance as egui-winit reports it, dark when the platform does not
@@ -130,6 +139,7 @@ impl TrackerApp {
             probe: None,
             last_window_size: theme::load_window_size(),
             pending_window_save: None,
+            retired: Vec::new(),
         }
     }
 
@@ -197,6 +207,10 @@ impl TrackerApp {
         );
         self.thumbnail_textures = vec![None; thumb_handle.frame_indices.len()];
         self.thumbnails = Some(thumb_handle);
+        if let Some(mut old) = self.state.take() {
+            self.retired.retain(|worker| !worker.is_finished());
+            self.retired.extend(old.abandon_job());
+        }
         let mut state = AppState::new(video_path, metadata);
         let prefs = theme::load_preferences();
         if let Some(pct) = prefs.stop_threshold_pct {
@@ -487,6 +501,9 @@ impl eframe::App for TrackerApp {
         if let Some((_, target)) = self.pending_window_save.take() {
             theme::save_window_size(target[0], target[1]);
         }
+        let mut workers = std::mem::take(&mut self.retired);
+        workers.extend(self.state.as_mut().and_then(AppState::abandon_job));
+        background::stop_all(workers, EXIT_PATIENCE);
     }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_theme(ctx);

@@ -194,7 +194,7 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
             ui.add_enabled_ui(can_scrub, |ui| {
                 if ui
                     .add_sized(button_size, egui::Button::new("<< prev"))
-                    .on_hover_text("previous frame (←)")
+                    .on_hover_text("previous frame (Left arrow)")
                     .clicked()
                 {
                     state.prev_frame();
@@ -204,14 +204,14 @@ pub fn show_scrub_bar(ctx: &egui::Context, state: Option<&mut AppState>) {
                 ui.spacing_mut().slider_width = target_slider_w;
                 let slider = ui
                     .add(egui::Slider::new(&mut frame_val, 0..=max))
-                    .on_hover_text("scrub to a frame (←/→ = ±1, Shift+←/→ = ±10)");
+                    .on_hover_text("scrub to a frame (Left/Right = ±1, Shift+Left/Right = ±10)");
                 ui.spacing_mut().slider_width = prev_slider_w;
                 if slider.changed() {
                     state.scrub_frame(frame_val as i64);
                 }
                 if ui
                     .add_sized(button_size, egui::Button::new("next >>"))
-                    .on_hover_text("next frame (→)")
+                    .on_hover_text("next frame (Right arrow)")
                     .clicked()
                 {
                     state.next_frame();

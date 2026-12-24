@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
+use crate::background::Worker;
 use tracker_core::{
     BarPath, Calibration, ColorTrackerConfig, Point, SessionState, Source as SampleSource,
     TemplateTrackerConfig, Timebase, TrackingSessionConfig,
@@ -390,6 +391,8 @@ pub struct TrackingHandle {
     pub messages: Receiver<TrackingMessage>,
     pub(super) reseed_tx: Sender<ReseedCommand>,
     pub(super) control_tx: Sender<ControlCommand>,
+    /// `None` when no thread feeds `messages` (tests).
+    pub(super) worker: Option<Worker>,
 }
 
 impl TrackingHandle {
@@ -402,7 +405,15 @@ impl TrackingHandle {
             messages,
             reseed_tx,
             control_tx,
+            worker: None,
         }
+    }
+
+    /// Stops the run, handing back its thread to be waited for.
+    pub(crate) fn into_worker(mut self) -> Option<Worker> {
+        let worker = self.worker.take()?;
+        worker.cancel();
+        Some(worker)
     }
 
     /// Takes every message the worker has sent so far, without blocking. A
@@ -458,10 +469,14 @@ impl TrackingHandle {
 }
 
 /// Dropping the handle ends the run: with no one left to read it, the worker
-/// and its ffmpeg would otherwise decode to the end of the video.
+/// and its ffmpeg would otherwise decode to the end of the video. `stop` alone
+/// is not seen before the seed frame is reached, hence the cancel.
 impl Drop for TrackingHandle {
     fn drop(&mut self) {
         self.stop();
+        if let Some(worker) = &self.worker {
+            worker.cancel();
+        }
     }
 }
 
@@ -490,6 +505,25 @@ pub struct TrackingJob {
 mod tests {
     use super::*;
     use tracker_core::Timebase;
+
+    #[test]
+    fn dropping_the_handle_cancels_its_thread() {
+        let (ended_tx, ended) = std::sync::mpsc::channel();
+        let (_messages_tx, messages) = std::sync::mpsc::channel();
+        let mut handle = TrackingHandle::from_receiver(messages);
+        handle.worker = Some(Worker::spawn(move |cancel| {
+            while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let _ = ended_tx.send(());
+        }));
+
+        drop(handle);
+
+        ended
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the thread kept running");
+    }
 
     #[test]
     fn started_state_is_running_with_no_data_yet() {

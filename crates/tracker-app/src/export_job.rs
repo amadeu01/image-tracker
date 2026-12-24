@@ -10,10 +10,13 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::thread;
 
+use crate::background::{self, Worker};
 use crate::partial_file::{self, PartialFile};
+use crate::stderr_tail::StderrTail;
 use crate::timeline;
 use tracker_core::{
     export_csv, export_json, export_reps_csv, export_reps_json, BarPath, Calibration, Rep,
@@ -51,17 +54,28 @@ pub struct ExportJob {
     pub reps: Vec<Rep>,
 }
 
-/// A handle to a running export job: just the read side of its progress
-/// channel (there's nothing to send back — auto-export isn't cancellable).
+/// A handle to a running export job: the read side of its progress channel,
+/// and the thread behind it, which only closing the window cancels.
 pub struct ExportHandle {
     messages: Receiver<ExportMessage>,
+    /// `None` when no thread feeds `messages` (tests).
+    worker: Option<Worker>,
 }
 
 impl ExportHandle {
     /// A handle fed by the test instead of by a worker.
     #[cfg(test)]
     pub(crate) fn from_receiver(messages: Receiver<ExportMessage>) -> Self {
-        Self { messages }
+        Self {
+            messages,
+            worker: None,
+        }
+    }
+
+    /// The thread writing the files, to cancel or wait for. Dropping the
+    /// handle instead leaves it to finish.
+    pub(crate) fn into_worker(self) -> Option<Worker> {
+        self.worker
     }
 
     /// Takes every message the worker has sent so far, without blocking. The
@@ -82,8 +96,11 @@ impl ExportHandle {
 /// `job.video_path`.
 pub fn spawn_export(job: ExportJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || run_export(job, &tx));
-    ExportHandle { messages: rx }
+    let worker = Worker::spawn(move |cancel| run_export(job, &tx, cancel));
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
 }
 
 /// Output paths `run_export` writes to, given the source video path: next
@@ -122,7 +139,7 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
     }
 }
 
-fn run_export(job: ExportJob, tx: &Sender<ExportMessage>) {
+fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     let ExportJob {
         video_path,
         width,
@@ -163,6 +180,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>) {
         fps_den,
         &bar_path,
         &reps,
+        cancel,
     ) {
         Ok(()) => {
             tracing::info!(path = %overlay_path.display(), "export file done");
@@ -275,11 +293,14 @@ fn rep_clip_ffmpeg_args(input: &Path, output: &Path, start_s: f64, end_s: f64) -
 /// job uses — `AppState::poll_export` drains both identically.
 pub fn spawn_rep_clip_export(job: RepClipJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || run_rep_clip_export(job, &tx));
-    ExportHandle { messages: rx }
+    let worker = Worker::spawn(move |cancel| run_rep_clip_export(job, &tx, cancel));
+    ExportHandle {
+        messages: rx,
+        worker: Some(worker),
+    }
 }
 
-fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
+fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
     tracing::info!(
         video = %job.video_path.display(),
         clips = job.bounds.len(),
@@ -296,6 +317,9 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
         .map(|o| o.bar_path.points().iter().map(|p| p.frame_index).collect())
         .unwrap_or_default();
     for (i, &bounds) in job.bounds.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let out_path = rep_clip_output_path(&job.video_path, i + 1);
         let result = match &job.overlay {
             Some(overlay) => match overlay.reps.get(i) {
@@ -310,10 +334,11 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>) {
                     rep,
                     &frame_indices,
                     bounds,
+                    cancel,
                 ),
                 None => Err(format!("no rep data for clip {}", i + 1)),
             },
-            None => run_rep_clip_stream_copy(&job, &out_path, bounds),
+            None => run_rep_clip_stream_copy(&job, &out_path, bounds, cancel),
         };
         match result {
             Ok(()) => {
@@ -339,22 +364,33 @@ fn run_rep_clip_stream_copy(
     job: &RepClipJob,
     out_path: &Path,
     bounds: (u64, u64),
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let (start_s, end_s) = clip_time_range(bounds, job.fps_num, job.fps_den);
     // Dropped without `commit` on any early return, leaving `out_path` alone.
     let partial = PartialFile::new(out_path);
     let args = rep_clip_ffmpeg_args(&job.video_path, partial.path(), start_s, end_s);
-    let output = std::process::Command::new("ffmpeg")
+    let failed = |e| format!("failed to run ffmpeg for {}: {e}", out_path.display());
+    let mut child = Command::new("ffmpeg")
         .args(&args)
-        .output()
-        .map_err(|e| format!("failed to run ffmpeg for {}: {e}", out_path.display()))?;
-    if output.status.success() {
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut log = StderrTail::drain(child.stderr.take());
+    let Some(status) = background::wait_unless(&mut child, cancel).map_err(failed)? else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("cancelled".to_string());
+    };
+    if status.success() {
         partial
             .commit()
             .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
     } else {
         Err(stream_copy_error(
-            &output.stderr,
+            log.join().as_bytes(),
             &job.video_path,
             partial.path(),
         ))
@@ -470,7 +506,7 @@ mod tests {
             overlay: None,
         };
 
-        assert!(run_rep_clip_stream_copy(&job, &out, (0, 15)).is_err());
+        assert!(run_rep_clip_stream_copy(&job, &out, (0, 15), &AtomicBool::new(false)).is_err());
 
         assert_eq!(std::fs::read(&out).expect("read"), b"the last good clip");
         assert_eq!(std::fs::read_dir(dir.path()).expect("read dir").count(), 2);
@@ -503,7 +539,7 @@ mod tests {
         };
 
         let (tx, rx) = mpsc::channel();
-        run_export(job, &tx);
+        run_export(job, &tx, &AtomicBool::new(false));
 
         let written = rx
             .try_iter()
