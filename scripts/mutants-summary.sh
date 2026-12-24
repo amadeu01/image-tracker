@@ -24,7 +24,7 @@ show() {
   if [ -s "$2" ]; then
     # The names hold code from the change: keep it inside the block.
     echo '```text'
-    tr -d '`' <"$2" | head -n 300
+    tr -d '`' <"$2" | sed -n '1,300p'
     echo '```'
   fi
 }

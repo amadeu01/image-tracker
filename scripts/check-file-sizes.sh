@@ -23,12 +23,8 @@ cd "$REPO_ROOT"
 THRESHOLD=800
 
 # path : reason (task that will retire this entry)
-ALLOWLIST_PATHS=(
-  "crates/tracker-app/src/compare.rs"
-)
-ALLOWLIST_REASONS=(
-  "PLAN 20.x refactor pending"
-)
+ALLOWLIST_PATHS=()
+ALLOWLIST_REASONS=()
 
 is_allowlisted() {
   local target="$1"
@@ -59,7 +55,7 @@ allowlist_reason() {
 body_line_count() {
   local file="$1"
   local mod_line
-  mod_line="$(grep -n '^mod tests' "$file" | head -1 | cut -d: -f1 || true)"
+  mod_line="$(grep -n '^mod tests' "$file" | sed -n 1p | cut -d: -f1 || true)"
   if [ -z "$mod_line" ]; then
     wc -l < "$file" | tr -d ' '
     return 0

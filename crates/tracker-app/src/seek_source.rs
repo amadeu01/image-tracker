@@ -101,6 +101,13 @@ impl FrameDecoder for SeekingFrameDecoder {
     type Error = SeekError;
     type Frame = Frame;
 
+    fn frames_per_second(&self) -> f64 {
+        if self.fps_num == 0 || self.fps_den == 0 {
+            return 30.0;
+        }
+        self.fps_num as f64 / self.fps_den as f64
+    }
+
     fn decode_frame(&mut self, index: u64) -> Result<Frame, SeekError> {
         let frame_len = self.width as usize * self.height as usize * 3;
 

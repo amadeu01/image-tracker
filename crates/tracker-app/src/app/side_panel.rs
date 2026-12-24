@@ -146,6 +146,8 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                     section_card(ui, empty_guide_section);
                     return;
                 };
+                super::lift_control::card(ui, state);
+                ui.add_space(12.0);
                 match state.display_mode() {
                     DisplayMode::Live => {
                         live_panel::show_side_panel(ui, state);
@@ -158,7 +160,7 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                             events_section_body(ui, state);
                         });
                     }
-                    DisplayMode::Results if state.results.is_some() => {
+                    DisplayMode::Results if state.results().is_some() => {
                         // Results-first hierarchy (U2.1): headline cards, rep
                         // table, and velocity chart appear immediately above
                         // the fold; setup/diagnostic cards sit collapsed below.
@@ -286,29 +288,29 @@ fn status_section(ui: &mut egui::Ui, state: &AppState) {
 fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
     ui.label(egui::RichText::new("Video").strong());
     let name = state
-        .video_path
+        .video_path()
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| state.video_path.display().to_string());
+        .unwrap_or_else(|| state.video_path().display().to_string());
     kv_row(ui, "file", &name);
     kv_row(
         ui,
         "frame",
         &format!(
             "{} / {}",
-            state.current_frame,
-            state.metadata.frame_count.unwrap_or(0).saturating_sub(1)
+            state.current_frame(),
+            state.metadata().frame_count.unwrap_or(0).saturating_sub(1)
         ),
     );
     kv_row(
         ui,
         "fps",
-        &format!("{}/{}", state.metadata.fps_num, state.metadata.fps_den),
+        &format!("{}/{}", state.metadata().fps_num, state.metadata().fps_den),
     );
 
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Seed").strong());
-    match &state.seed {
+    match state.seed() {
         Some(seed) => {
             kv_row(
                 ui,
@@ -330,14 +332,14 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Calibration").strong());
-    match &state.calibration {
+    match state.calibration() {
         Some(cal) => kv_row(ui, "scale", &format!("{:.1} px/m", cal.px_per_meter())),
         None => kv_row(ui, "scale", "not set"),
     }
 
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Tracking").strong());
-    let run = &state.tracking_run;
+    let run = &state.tracking_run();
     let is_error = run.error.is_some();
     let is_paused = state.is_awaiting_reseed();
     let is_searching = run.is_searching();
@@ -403,7 +405,7 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 
 /// Results section (task 10.3, headline cards + stop-set banner + loss
 /// column added 13.5), shown only once a run has finished
-/// (`state.results.is_some()`, the Review step). Three headline cards
+/// (`state.results().is_some()`, the Review step). Three headline cards
 /// (REPS / SET TIME / VEL. LOSS, per the design), a "Stop set recommended"
 /// banner once any rep's loss crosses `state.settings().stop_threshold_pct`,
 /// an uncalibrated-units chip, a per-rep depth/peak/mean/loss table, a
@@ -411,12 +413,25 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 /// failed (10.9's GUI seam) — a warning in place of the table rather than a
 /// silent empty one.
 fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
-    let Some(results) = &state.results else {
+    if state.results().is_none() {
+        return;
+    }
+    section_label(ui, "Results");
+    // At the top, where a change of lift or calibration is seen at once.
+    super::stale_files::show(ui, state);
+    if let Some(note) = state.counting_start_note() {
+        ui.label(egui::RichText::new(note).small());
+    }
+    let warn = palette::status_color(ui.visuals().dark_mode, StatusKind::Warn);
+    let notes = [state.lost_bar_note(), state.no_reps_note()];
+    for note in notes.into_iter().flatten() {
+        ui.colored_label(warn, note);
+    }
+    let Some(results) = state.results() else {
         return;
     };
     let velocity_ok = results.velocity.is_ok();
     let mut start_calibrating = false;
-    section_label(ui, "Results");
 
     match &results.velocity {
         Err(e) => {
@@ -509,7 +524,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add_space(6.0);
                 let warn_color = palette::status_color(dark_mode, StatusKind::Warn);
                 egui::Frame::none()
-                    .fill(warn_color.linear_multiply(0.12))
+                    .fill(palette::warn_tint(dark_mode))
                     .stroke(egui::Stroke::new(1.0f32, warn_color))
                     .rounding(6.0)
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
@@ -518,7 +533,8 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 egui::RichText::new("Calibration not set — values shown in px/s.")
-                                    .small(),
+                                    .small()
+                                    .color(warn_color),
                             );
                             if ui
                                 .link(egui::RichText::new("Calibrate for m/s").small().strong())
@@ -547,11 +563,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(6.0);
     // Re-borrowed (`ResultsQuality` is `Copy`) rather than reusing the
     // `results` binding from above: `rep_table` needed `&mut state`.
-    let q = state
-        .results
-        .as_ref()
-        .map(|r| r.quality)
-        .unwrap_or_default();
+    let q = state.results().map(|r| r.quality).unwrap_or_default();
     ui.label(egui::RichText::new("Quality").strong());
     kv_row(ui, "gaps", &q.gap_count.to_string());
     kv_row(ui, "reseeds", &q.reseed_count.to_string());
@@ -612,31 +624,6 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
             )
             .wrap(),
         );
-    }
-    if state.exports_predate_calibration() {
-        let note = if state.data_files_may_be_mixed() {
-            "A rewrite failed, so these files may not match each other."
-        } else {
-            "The calibration changed after these files were written."
-        };
-        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
-        let button = ui
-            .add_enabled(
-                state.can_rewrite_data_files(),
-                egui::Button::new("Rewrite CSV/JSON"),
-            )
-            .on_hover_text(
-                "write the CSV, JSON and reps files again with the current calibration \
-                 (the overlay video stays as it is)",
-            );
-        if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
-            state.start_data_rewrite();
-        }
-    }
-    if state.overlay_predates_calibration() {
-        let note = "The overlay video still uses the earlier calibration, so its rep marks can \
-                    differ. Re-track to update it.";
-        ui.colored_label(palette::status_color(dark_mode, StatusKind::Warn), note);
     }
     for path in state.exported_files() {
         let name = path
@@ -748,12 +735,12 @@ fn events_section(ui: &mut egui::Ui, state: &AppState) {
 }
 
 fn events_section_body(ui: &mut egui::Ui, state: &AppState) {
-    if state.events.is_empty() {
+    if state.events().is_empty() {
         ui.weak("(none yet)");
         return;
     }
     let dark_mode = ui.visuals().dark_mode;
-    for event in state.events.iter().rev() {
+    for event in state.events().iter().rev() {
         let color = match event.level {
             EventLevel::Error => palette::status_color(dark_mode, StatusKind::Error),
             EventLevel::Warn => palette::status_color(dark_mode, StatusKind::Warn),

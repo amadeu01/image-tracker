@@ -84,6 +84,21 @@ next agent must be able to check it.
 11. `main` is protected (done, agreed by the owner): pull requests with passing
     checks only.
 
+## What still gets through
+
+- **Mutants are matched without line numbers.** Fixing one old miss while adding
+  another of the same kind in the same function still passes.
+- **A weaker test that keeps its number of assertions** is not counted by the
+  list: a wider limit (a tolerance from 1 px to 50 px), or a test of the app that
+  compares a value with itself. It shows only under "Existing tests whose code
+  changed", so that part has to be read, not skipped.
+- **A pure rename or move of poorly tested code fails `mutants`**: its old misses
+  have new names. That stops the owner too, because the branch protection includes
+  admins. What to do: add tests for the renamed code in the same pull request,
+  which is the better end. If that cannot wait, the owner takes the mutation check
+  off the required checks in the branch settings, merges, and puts it back at
+  once. No agent does that.
+
 ## Approaches
 
 - A. Block in the core, leave the app out. **Picked.**

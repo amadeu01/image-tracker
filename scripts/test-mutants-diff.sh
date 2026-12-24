@@ -122,6 +122,14 @@ if ! says_unfinished; then
   FAILURES=$((FAILURES + 1))
 fi
 
+# A list longer than the summary shows must not fail the summary.
+awk 'BEGIN { for (i = 0; i < 5000; i++) print "a.rs:1:1: replace + with - in f" }' \
+  >target/mutants-core/mutants.out/missed.txt
+if ! scripts/mutants-summary.sh target/mutants-core >"$WORK/out.txt" 2>&1; then
+  echo "  FAIL: a long list fails the summary"
+  FAILURES=$((FAILURES + 1))
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
   echo "== mutants-diff test FAILED: $FAILURES =="
   exit 1

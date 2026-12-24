@@ -229,7 +229,9 @@ if [ "$new" -ne 0 ]; then
   echo "once when the base already missed some mutants of the same kind."
   echo "Misses are matched by file and function name, so a renamed function or a"
   echo "moved file makes old ones look new. If that is the reason, say so in the"
-  echo "pull request, with the names before and after: the owner decides."
+  echo "pull request, with the names before and after. The owner cannot merge past"
+  echo "a required check either: adding the tests is the better way out (see \"What"
+  echo "still gets through\" in the quality gates design)."
   finish 2
 fi
 finish 0

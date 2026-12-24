@@ -11,7 +11,7 @@ use tracker_core::{
     TemplateTrackerConfig, Timebase, TrackingSessionConfig,
 };
 
-use super::config::{rep_segmentation_config, TrackerSelection};
+use super::config::{rep_config, TrackerSelection};
 
 /// How often (in processed frames) the side panel recomputes a live rep
 /// count from the partial path (task 10.8). `velocity_series`+`segment_reps`
@@ -115,6 +115,8 @@ pub enum ControlCommand {
 /// it's unit-testable without spawning anything.
 #[derive(Debug, Clone, Default)]
 pub struct TrackingRunState {
+    /// The plate's diameter in pixels when the plate search found it.
+    pub plate_px: Option<f64>,
     pub running: bool,
     pub last_frame_index: Option<u64>,
     pub last_position: Option<Point>,
@@ -299,6 +301,7 @@ impl TrackingRunState {
         &self,
         timebase: Timebase,
         calibration: Option<Calibration>,
+        lift: tracker_core::LiftType,
     ) -> Option<LiveSummary> {
         if self.samples.len() < 2 {
             return None;
@@ -306,8 +309,8 @@ impl TrackingRunState {
         let bar_path = BarPath::new(&self.samples, &[], timebase, 0);
         let velocity =
             tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref()).ok()?;
-        let cfg = rep_segmentation_config(calibration.is_some());
-        let reps = tracker_core::segment_reps(&velocity, cfg);
+        let cfg = rep_config(calibration.as_ref(), self.plate_px);
+        let reps = tracker_core::segment_reps_for_lift(lift, &velocity, cfg);
         let metrics = tracker_core::all_rep_metrics(
             &reps,
             &velocity,
@@ -352,7 +355,7 @@ impl TrackingRunState {
 
     /// Recomputes a rep count from the samples collected so far, using the
     /// same smoothing window/dead-band tuning `SessionResults::build` uses
-    /// for the final result (`rep_segmentation_config`) so the live counter
+    /// for the final result (`rep_config`) so the live counter
     /// never disagrees with the final one just from different tuning.
     ///
     /// Returns `None` if there isn't enough data yet (e.g.
@@ -366,6 +369,7 @@ impl TrackingRunState {
         &self,
         timebase: Timebase,
         calibration: Option<Calibration>,
+        lift: tracker_core::LiftType,
     ) -> Option<usize> {
         if self.samples.is_empty() {
             return None;
@@ -374,8 +378,12 @@ impl TrackingRunState {
         let velocity = tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref());
         match velocity {
             Ok(v) => Some(
-                tracker_core::segment_reps(&v, rep_segmentation_config(calibration.is_some()))
-                    .len(),
+                tracker_core::segment_reps_for_lift(
+                    lift,
+                    &v,
+                    rep_config(calibration.as_ref(), self.plate_px),
+                )
+                .len(),
             ),
             Err(e) => {
                 tracing::debug!(error = %e, "live rep recompute skipped: not enough data yet");
@@ -396,6 +404,25 @@ pub struct TrackingHandle {
 }
 
 impl TrackingHandle {
+    /// Test back door: a handle fed by the returned sender instead of a real
+    /// worker, so tests can inject finished-tracking messages into
+    /// `AppState::poll_tracking`.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> (Self, std::sync::mpsc::Sender<TrackingMessage>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (reseed_tx, _) = std::sync::mpsc::channel();
+        let (control_tx, _) = std::sync::mpsc::channel();
+        (
+            Self {
+                messages: rx,
+                reseed_tx,
+                control_tx,
+                worker: None,
+            },
+            tx,
+        )
+    }
+
     /// A handle fed by the test instead of by a worker.
     #[cfg(test)]
     pub(crate) fn from_receiver(messages: Receiver<TrackingMessage>) -> Self {
@@ -716,7 +743,10 @@ mod tests {
     fn live_rep_count_is_none_with_too_few_samples() {
         let state = TrackingRunState::started();
         let tb = Timebase::new(30, 1).unwrap();
-        assert_eq!(state.live_rep_count(tb, None), None);
+        assert_eq!(
+            state.live_rep_count(tb, None, tracker_core::LiftType::Unknown),
+            None
+        );
     }
 
     /// A synthetic one-rep descent/ascent, fed in as partial `Progress`
@@ -736,7 +766,52 @@ mod tests {
             state.apply(progress(i, (20 - i) as f64 * 10.0));
         }
         let tb = Timebase::new(30, 1).unwrap();
-        assert_eq!(state.live_rep_count(tb, None), Some(1));
+        assert_eq!(
+            state.live_rep_count(tb, None, tracker_core::LiftType::Unknown),
+            Some(1)
+        );
+    }
+
+    /// A deadlift pulls first (y 100 -> 0) then lowers back and rests. A
+    /// confirmed `Deadlift` lift counts it concentric-first as one rep; the
+    /// `Unknown` default behaves exactly as before (see the test above).
+    #[test]
+    fn live_rep_count_counts_a_deadlift_concentric_first() {
+        let mut state = TrackingRunState::started();
+        let mut frame = 0u64;
+        let mut push = |state: &mut TrackingRunState, y: f64| {
+            state.apply(progress(frame, y));
+            frame += 1;
+        };
+        for _ in 0..5 {
+            push(&mut state, 100.0);
+        }
+        for i in 0..=10u64 {
+            push(&mut state, 100.0 - i as f64 * 10.0);
+        }
+        for i in 1..=10u64 {
+            push(&mut state, i as f64 * 10.0);
+        }
+        for _ in 0..10 {
+            push(&mut state, 100.0);
+        }
+        let tb = Timebase::new(30, 1).unwrap();
+        assert_eq!(
+            state.live_rep_count(tb, None, tracker_core::LiftType::Deadlift),
+            Some(1)
+        );
+        let unknown = state.live_rep_count(tb, None, tracker_core::LiftType::Unknown);
+        let expected = {
+            let bar = BarPath::new(&state.samples, &[], tb, 0);
+            let v = tracker_core::velocity_series(bar.points(), 5, None).unwrap();
+            tracker_core::segment_reps_for_lift(
+                tracker_core::LiftType::Unknown,
+                &v,
+                rep_config(None, None),
+            )
+            .len()
+        };
+        assert_eq!(unknown, Some(expected), "Unknown keeps the default path");
     }
 
     #[test]
@@ -761,13 +836,18 @@ mod tests {
     fn live_summary_detects_eccentric_bottom_concentric_and_completed_reps() {
         let tb = Timebase::new(30, 1).unwrap();
         let mut state = TrackingRunState::started();
-        assert_eq!(state.live_summary(tb, None), None);
+        assert_eq!(
+            state.live_summary(tb, None, tracker_core::LiftType::Unknown),
+            None
+        );
 
         // Descent (y increasing -> vy > 0 -> Eccentric)
         for i in 0..=10u64 {
             state.apply(progress(i, i as f64 * 12.0));
         }
-        let desc = state.live_summary(tb, None).unwrap();
+        let desc = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
         assert_eq!(desc.current_phase, LivePhase::Eccentric);
         assert_eq!(desc.completed_reps, 0);
 
@@ -775,14 +855,18 @@ mod tests {
         for i in 11..=16u64 {
             state.apply(progress(i, 120.0));
         }
-        let bot = state.live_summary(tb, None).unwrap();
+        let bot = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
         assert_eq!(bot.current_phase, LivePhase::Bottom);
 
         // Ascent (y decreasing -> vy < 0 -> Concentric) completing 1 rep
         for i in 17..=26u64 {
             state.apply(progress(i, (26 - i) as f64 * 12.0));
         }
-        let asc = state.live_summary(tb, None).unwrap();
+        let asc = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
         assert_eq!(asc.current_phase, LivePhase::Concentric);
         assert_eq!(asc.completed_reps, 1);
         assert_eq!(asc.rep_means.len(), 1);
@@ -793,7 +877,9 @@ mod tests {
         for i in 27..=34u64 {
             state.apply(progress(i, 0.0));
         }
-        let rest = state.live_summary(tb, None).unwrap();
+        let rest = state
+            .live_summary(tb, None, tracker_core::LiftType::Unknown)
+            .unwrap();
         assert_eq!(rest.current_phase, LivePhase::Idle);
     }
 
@@ -810,12 +896,24 @@ mod tests {
         for (frame, &y) in (0u64..).zip(&ys) {
             state.apply(progress(frame, y));
         }
-        assert_eq!(state.live_summary(tb, None).unwrap().completed_reps, 1);
+        assert_eq!(
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .unwrap()
+                .completed_reps,
+            1
+        );
 
         for (frame, i) in (ys.len() as u64..).zip(16..=30) {
             state.apply(progress(frame, 180.0 - f64::from(i) * 6.0));
         }
-        assert_eq!(state.live_summary(tb, None).unwrap().completed_reps, 2);
+        assert_eq!(
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .unwrap()
+                .completed_reps,
+            2
+        );
     }
 
     #[test]
@@ -847,7 +945,9 @@ mod tests {
             "sample frame indices must stay strictly increasing after reseed"
         );
         assert!(
-            state.live_summary(tb, None).is_some(),
+            state
+                .live_summary(tb, None, tracker_core::LiftType::Unknown)
+                .is_some(),
             "live_summary must keep working after reseed instead of failing NonMonotonicTime"
         );
     }

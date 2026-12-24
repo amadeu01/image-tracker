@@ -106,6 +106,7 @@ fn every_text_export_is_replaced_whole_and_never_written_in_place() {
     }
     let mut expected = EXPORTS.to_vec();
     expected.push("clip.overlay.mp4");
+    expected.push("clip.run.json");
     expected.sort_unstable();
     assert_eq!(names_in(&fixture.out()), expected, "nothing left behind");
 }

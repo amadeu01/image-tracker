@@ -38,10 +38,11 @@ that is the invariant.
 
 ```mermaid
 graph TD
-    subgraph App_UI["tracker-app :: app -- egui presentation"]
-        Mod["mod.rs -- TrackerApp, the eframe update loop"]
-        State["state/{mod,jobs,review,session}.rs -- AppState"]
-        SidePanel["side_panel.rs + results/* -- guide/status/results"]
+    subgraph App_UI["tracker-app :: app - egui presentation"]
+        Mod["mod.rs - TrackerApp, the eframe update loop"]
+        State["state/ - AppState, private fields, accessors"]
+        Proposal["state/proposal.rs - seed proposal + FindingBar"]
+        SidePanel["side_panel.rs + results/* - guide/status/results"]
         VideoPanel[video_panel.rs]
         Toolbar[toolbar.rs]
         BottomBar[bottom_bar.rs]
@@ -51,32 +52,44 @@ graph TD
     end
 
     subgraph App_Adapters["tracker-app :: adapters, jobs, workers"]
-        Cli["cli.rs -- headless entry (fan-out 6)"]
-        Tracking["tracking/{mod,config,state,worker,run_loop}.rs"]
-        Compare["compare.rs -- strategy shootout"]
-        Decode["decode_worker.rs -- display decode thread"]
+        Cli["cli.rs - headless entry (fan-out 6)"]
+        Tracking["tracking/ - config, state, worker, run_loop"]
+        Prepass["prepass.rs / prepass_job.rs - unseeded pre-pass"]
+        RunInfo["run_info.rs - run.json sidecar"]
+        Compare["bench/ - strategy shootout"]
+        Decode["decode_worker.rs - display decode thread"]
         ThumbW[thumbnail_worker.rs]
         ExportJob[export_job.rs]
         OverlayExp[overlay_export.rs]
         Ffmpeg["ffmpeg_source.rs / ffmpeg_sink.rs / ffprobe.rs"]
-        Grade["grade.rs -- ground-truth grading CLI"]
+        Grade["grade.rs - ground-truth grading CLI"]
         Cache["frame_cache.rs / seek_source.rs"]
         Player["clip_playback.rs -- rep clip stream and clock"]
         Telemetry[telemetry.rs]
-        ScreenMap["screen_map.rs -- video<->screen coords"]
+        ScreenMap["screen_map.rs - video<->screen coords"]
     end
 
-    subgraph Core["tracker-core -- zero external dependencies"]
-        Ports["PORTS: frame_source.rs + video_sink.rs + metric.rs + tracker.rs"]
-        Session["session.rs -- TrackingSession state machine"]
-        Trackers["tracker.rs (template) + color_tracker.rs + circle_tracker.rs"]
-        Reps["rep.rs + rep_metrics.rs + velocity.rs + smoothing.rs"]
-        Model["bar_path.rs + calibration.rs + geometry.rs + patch.rs + tuning.rs"]
-        Vision["preprocessor.rs + color.rs + color_advisor.rs + suggest.rs"]
-        Out["accuracy.rs + export.rs + overlay.rs"]
+    subgraph Core["tracker-core - zero external dependencies"]
+        Ports["PORTS: frame_source.rs / video_sink.rs / metric.rs / tracker.rs"]
+        Session["session.rs - TrackingSession state machine"]
+        Trackers["tracker.rs (template) / color_tracker.rs / circle_tracker.rs"]
+        Reps["rep.rs / rep_metrics.rs / velocity.rs / smoothing.rs"]
+        Model["bar_path.rs / calibration.rs / geometry.rs / patch.rs"]
+        Vision["preprocessor.rs / color.rs / color_advisor.rs / suggest.rs"]
+        Detect["plate_finder.rs / seed_proposal.rs / lift.rs / tuning.rs"]
+        Out["accuracy.rs / export.rs / overlay.rs"]
     end
 
     Mod --> State
+    State --> Proposal
+    Proposal --> Prepass
+    Prepass --> Ffmpeg
+    Prepass --> Detect
+    Cli --> Prepass
+    Cli --> RunInfo
+    Grade --> RunInfo
+    Reps --> Detect
+    Detect --> Model
     Mod --> SidePanel
     Mod --> VideoPanel
     Mod --> Toolbar
@@ -126,13 +139,12 @@ graph TD
     classDef warning fill:#ffd43b,stroke:#e67700
     classDef clean fill:#51cf66,stroke:#2b8a3e,color:#fff
 
-    class Compare warning
-    class Mod,State,SidePanel,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Tracking,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
+    class Compare,Mod,State,SidePanel,Proposal,Prepass,RunInfo,Detect,Tracking,VideoPanel,Toolbar,BottomBar,Settings,Thumbs,Chrome,Cli,Decode,ThumbW,ExportJob,OverlayExp,Ffmpeg,Grade,Cache,Telemetry,ScreenMap,Ports,Session,Trackers,Reps,Model,Vision,Out clean
 ```
 
 Colours reflect current post-remediation status after Milestones 20.1–20.5 and
-the `tracking/` split: 🟢 clean, 🟡 `compare.rs` remains on the
-`scripts/check-file-sizes.sh` allow-list awaiting its module split. See §7.
+the `tracking/` and `bench/` splits: every module is 🟢 clean, and the
+`scripts/check-file-sizes.sh` allow-list is empty. See §7.
 
 ---
 
@@ -142,7 +154,7 @@ the `tracking/` split: 🟢 clean, 🟡 `compare.rs` remains on the
 |-------|----------|---------------|----------------------|
 | **Domain** | `tracker-core/src/*` | `std` only | anything — the `[dependencies]` table is empty and stays empty |
 | **Ports** | `tracker-core`: `FrameSource`, `VideoSink`, `CorrelationMetric`, `Tracker` | domain types | any concrete adapter |
-| **Adapters / jobs** | `tracker-app`: `ffmpeg_*`, `*_worker`, `*_job`, `compare`, `grade` | domain + ports + crates.io | the `app::` UI modules |
+| **Adapters / jobs** | `tracker-app`: `ffmpeg_*`, `*_worker`, `*_job`, `bench`, `grade` | domain + ports + crates.io | the `app::` UI modules |
 | **Presentation** | `tracker-app/src/app/*` | adapters, domain | nothing above it — it *is* the top |
 | **Composition roots** | `main.rs`, `cli.rs`, `app::run` | everything | — |
 
@@ -220,8 +232,8 @@ Four traits in `tracker-core` are the only doors in or out:
 | `Tracker` | "follow this thing" | template / color / circle | scripted trackers |
 
 Every one is dependency-free and substitutable without editing the module under
-test — which is why 249 of the 539 workspace tests are pure domain tests that
-run in ~0.1 s with no ffmpeg on the PATH.
+test — which is why 357 of the 897 workspace tests are pure domain tests
+that run in under a second with no ffmpeg on the PATH.
 
 ### `Job`: illegal states unrepresentable (task 20.5)
 
@@ -238,6 +250,7 @@ now models it as one enum instead:
 ```rust
 enum Job {
     Idle,
+    FindingBar { handle: PrepassHandle, progress: Option<(u64, u64)> },
     Tracking { handle: TrackingHandle, paused: bool },
     Exporting { handle: ExportHandle },
     Benchmarking { handle: BenchmarkHandle, progress: Option<(usize, usize)> },
@@ -280,6 +293,33 @@ the same as `bar_path`/`results`/`benchmark_rows`/`exported_files`. See task
 `TrackingRun` value — surveyed at 113 call sites, too large to fold into the
 same session as the `Job` enum).
 
+`FindingBar` is the cancelable unseeded pre-pass (`prepass_job.rs`) that
+proposes a bar for one-click confirmation. A proposal is never a Seed;
+tracking and the benchmark are refused while it runs, a manual seed cancels
+it, and dropping the `AppState` (opening another video) cancels it too.
+See `state/proposal.rs`.
+
+Because there is one `job` field, "may a seed click be accepted now?" is an
+exhaustive `match` over `Job` (`can_place_seed` in `state/session.rs`), not a
+set of ad-hoc flags. `place_seed` returns whether the seed was stored; the
+caller only runs the tracker suggestion when it was:
+
+| `Job` variant | `place_seed` | Proposal / confirmed lift |
+|---|---|---|
+| `Idle` | accepted | reset |
+| `FindingBar` | accepted; cancels the pre-pass | reset |
+| `Tracking`, running | refused, `Warn` event | kept |
+| `Tracking`, user-paused (not `NeedsReseed`) | refused | kept |
+| `Tracking`, `NeedsReseed` | accepted (the reseed flow needs it); seed only | lift kept |
+| `Exporting` | accepted (export owns clones of its inputs) | reset |
+| `Benchmarking` | accepted; the strategy test goes on and its result is dropped as stale | reset |
+
+`AppState`'s fields are all private; call sites use read accessors
+(`video_path()`, `metadata()`, `current_frame()`, `seed()`, `calibration()`,
+`tracking_run()`, `bar_path()`, `results()`, `selected_rep()`, `events()`) and
+the state-transition methods, so a handle can only be reached through the
+methods that keep the `Job` invariant.
+
 ### Deliberately *not* DDD
 
 There is no repository, no unit of work, no domain events, no anti-corruption
@@ -308,7 +348,7 @@ crates/
     └── main.rs            # binary entry
 ```
 
-`tracker-core` stays deliberately flat: 24 modules, no nesting. A domain this
+`tracker-core` stays deliberately flat: 27 modules, no nesting. A domain this
 size does not need a package hierarchy, and flat means every concept is one
 `grep` away.
 
@@ -322,7 +362,8 @@ size does not need a package hierarchy, and flat means every concept is one
 - `clip_playback.rs` — while a rep clip plays, one ffmpeg streams its frames
   through a short queue and the UI takes the one the clock has reached; a
   second is opened ahead for the next pass. Dropping the player kills both.
-- `tracking/*` / `compare.rs` — the long-running tracking thread and the
+- `tracking/` (`config`, `state`, `worker`, `run_loop`) / `bench/` (`strategy`,
+  `runner`, `report`, `command`) — the long-running tracking thread and the
   strategy shootout that drives it repeatedly.
 - Everything else is synchronous and called from wherever.
 
@@ -373,7 +414,7 @@ v4 100 % (mean 3.3 px). Background:
 graph LR
     MP4[("video.mp4")] --> Probe["ffprobe -> VideoMetadata"]
     Probe --> UI["AppState: scrub, seed, calibrate"]
-    UI -->|Seed + Calibration + settings| Worker["tracking/* worker thread"]
+    UI -->|Seed + Calibration + settings| Worker["tracking/ worker thread"]
     Src["FfmpegFrameSource (FrameSource port)"] --> Worker
     Worker --> Sess["TrackingSession.step per frame"]
     Sess -->|Found / Miss / NeedsReseed| Sess
@@ -391,6 +432,177 @@ The `BarPath` in the middle is the seam: everything left of it is tracking,
 everything right of it is derivation and presentation, and every output is a
 pure function of the aggregate. That is what makes the domain testable without
 a video file.
+
+---
+
+## 6b. The lift-detection layer (auto seed, lift type)
+
+Built on branch `feat/auto-lift-detection` from
+[the design](superpowers/specs/2026-10-28-auto-lift-detection-design.md) and
+[the plan](superpowers/plans/2026-10-28-auto-lift-detection.md). It lets
+`track` and the GUI start with **no Seed**: the software proposes the bar,
+names the lift, and the human confirms (GUI) or the CLI marks the run
+UNVERIFIED. A proposal is never a Seed until confirmed.
+
+```mermaid
+graph LR
+    V[("video.mp4")] --> Pre["prepass.rs: stride sampling, cancel flag"]
+    Pre -->|"each sampled frame"| FP["find_plates (plate_finder)"]
+    FP --> FD["FrameDetections per sample"]
+    FD --> PS["propose_seed (seed_proposal)"]
+    PS --> SP[["SeedProposal: frame, Bar Point, plate_diameter_px, LiftClassification, confidence"]]
+    SP -->|GUI| Conf["banner: Confirm / Not the bar"]
+    SP -->|CLI| Auto["auto-accept, UNVERIFIED"]
+    Conf --> Seed[["Seed + confirmed LiftType"]]
+    Auto --> Seed
+    Seed --> Trk["tracking/ worker + TrackingSession"]
+    Trk --> BP[["BarPath"]]
+    BP --> Segm["segment_reps_for_lift (rep.rs, PhaseOrder)"]
+    Segm --> Met["rep_metrics, export, overlay"]
+    Auto --> RI["run_info: stem.run.json sidecar"]
+    CL[("clips.json plate_px")] --> Gr["grade: plate-diameter units"]
+    RI --> Gr
+    Met --> Gr
+```
+
+### Core pieces (`tracker-core`, still dependency-free)
+
+- **`plate_finder`** - `find_plates(frame, &PlateFinderConfig) -> Vec<PlateCandidate>`:
+  whole-frame gradient-directed circular Hough transform (no seed needed).
+  Radius range is a fraction of the shorter side, so it is resolution
+  independent. `PlateCandidate.radius_px` is the **outer plate radius**,
+  `sleeve_end` is the centre of the small inner collar circle (the **hub
+  centre**; found by a second small-radius pass inside the plate, `None` if
+  not found), and `score` is unclamped rim evidence. `min_score` (default
+  0.4) is a floor on `score`.
+- **`seed_proposal`** - `propose_seed(&[FrameDetections], &SeedProposalConfig)
+  -> Option<SeedProposal>`. Candidates are linked sample to sample by global
+  nearest-neighbour with a speed gate (plate diameters per elapsed frame) and
+  a plate-size consistency check; short occlusions are bridged by a separate
+  **merge** step with its own, looser **merge-only gates** (speed 0.2, size
+  0.15, best successor first). Tracks with low **persistence** (detections /
+  samples spanned) are dropped. What is left is judged by its **strokes**
+  (`stroke.rs`): movements straight up or down that were seen from sample to
+  sample. A bar that rests for most of the clip has one; a floor plate, rack
+  hardware and a track that jumps from one object to the next have none, since
+  a stroke may not be mostly one step. Strokes are measured before the merge.
+  The bar makes the longest strokes in pixels, among circles of a plate's size,
+  and the **first stroke at least 3/4 as long as the longest** is taken as the
+  first rep; a stroke counts for less the fewer samples its circle was found
+  in. From there the plate is followed back through the circles to the first
+  movement of rep size, and the proposal sits where the plate came to **rest**
+  before it: on the floor, or after the walk out of the rack. Without such a
+  rest it sits where the plate is first seen. Confidence comes from track
+  length, persistence, travel and rivals moving in another place, never from
+  score differences.
+- **`lift`** - `LiftType` (`Squat`, `Deadlift`, `Bench`, `Unknown`),
+  `TrackPoint`, `LiftClassification { lift, reason }` and
+  `classify_lift(&[TrackPoint])`. Its distances are constants, in
+  plate diameters taken from the track itself. **Unknown carries a reason**
+  and the app falls back to manual seeding rather than guessing. `Bench` is
+  **never returned from a bar track alone** (a bench bar path looks like a
+  short squat), so a bench clip is `Unknown` until bench footage exists to
+  tune a rule on.
+- **`path_lift`** - `lift_from_path(path, plate_diameter_px)`, asked
+  after tracking: a bar that rests and is pulled up is a deadlift, otherwise
+  the median way up of the reps, in plates, says squat or asks. A path that
+  first goes up without a rest is not named from its reps. The answer replaces
+  the one from before tracking; `None` (no plate size, no rep, not clear)
+  keeps it.
+- **`rep`** - `PhaseOrder { EccentricFirst, ConcentricFirst }` and
+  `segment_reps_for_lift(lift, velocity, config)`. A deadlift is
+  concentric-first: a rep is one pull, optional lockout, and its lowering, and
+  ends when the bar returns to the floor, with or without rest. Each pull is
+  its own rep (owner ruling 2026-10-28), so touch-and-go counts one per pull.
+  The lowering is the whole Descending/Idle span after the pull, up to the
+  next pull; the pull and that whole span must each reach `min_displacement`,
+  so a stalled lowering is one lowering. `Ascending, Idle, Ascending` with no
+  Descending between is one pull. A qualifying pull at the end of the clip is
+  kept even when its lowering is truncated or absent, unless it is still
+  unfinished (rule 5 in `rep.rs`). The rep ends at the
+  first sample where 95% of the lowering's total travel is done (named
+  `LOWERING_END_FRACTION`; near-dead-band tail samples never extend it), and a
+  sub-gate Ascending blip between Descending runs of one lowering does not
+  end that lowering.
+  **Role-swap trap:** for `ConcentricFirst` the three index fields of
+  `Rep` (`eccentric_start`, `bottom`, `concentric_end`) swap phase roles
+  (`eccentric_start` is the start of the pull, `bottom` the lockout,
+  `concentric_end` the end of the lowering). Never read them by name for
+  meaning; use the phase-neutral accessors `start_frame_index`, `end_index`,
+  `turn_index`, `bottom_index`, `eccentric_span`, `concentric_span`.
+  `rep_metrics`, the overlay and the exporters use the accessors.
+  Concentric velocity is measured over `concentric_motion()`, not the phase
+  span: a pause at the bottom of a squat or at the lockout of a deadlift is
+  not ascent time. A pull still under way at the last sample is held back
+  like any unfinished ascent (`rep.rs`, rule 5). With `Unknown` the reps are
+  exactly those of `segment_reps`; only a known lift bridges a short slip of
+  the tracked point (rule 2).
+- **`tuning`** - the pure tuning-to-config mapping (`default_tracker_config`,
+  `session_config`, `rep_segmentation_config`, ...), moved out of the app so
+  the CLI, GUI and bench build configs through one place.
+
+### App pieces (`tracker-app`)
+
+- **`prepass`** - `run_prepass(decoder, frame_count, stride, &cancel,
+  on_progress)`: decodes every `stride`-th frame (`DEFAULT_PREPASS_STRIDE` =
+  4), runs `find_plates` on each, then `propose_seed`. A sampled frame with no
+  plate is recorded as an **empty** `FrameDetections` entry (the proposer must
+  see the gap); a frame whose **decode fails is skipped**, not recorded. The
+  pre-pass errors only if every sampled decode fails or `stride` is 0. The
+  cancel flag is checked before each sample.
+- **`prepass_job`** + **`Job::FindingBar`** - the background, cancelable
+  version for the GUI (worker thread, mpsc channel, handle whose `Drop`
+  cancels). `state/proposal.rs` owns the proposal state, the banner text
+  ("Finding the bar... N%"), confirm / reject / cancel, and falls back to
+  manual seeding when no proposal comes back. The single-job invariant and the
+  `place_seed` table are in section 4.
+- **`run_info`** - `<stem>.run.json` sidecar (`RunInfo`: `lift`,
+  `lift_reason`, `lift_chosen_by`, `verified`, `seed_frame`, `seed`,
+  `detected_plate_px`). Written for every run, from the CLI and the window.
+  `lift_chosen_by` is `person` or `app`; `grade` checks only a lift the app
+  named. `detected_plate_px` is absent when the seed was placed by hand. The
+  existing export shapes (`<stem>.json` is a top-level array) are untouched;
+  this is why the provenance lives in a separate file.
+- **`lift_choice`** - the names Squat, Bench press and Deadlift, the question
+  for an unknown lift and the `--lift` words. In the window the person's
+  choice (`state/lift.rs`) is kept apart from the app's answer and wins.
+- **`bench/`** - the strategy shootout, moved from `compare.rs` as a pure
+  move (`strategy`, `runner`, `report`, `command`). **`tracking/`** - the old
+  `tracking.rs` split into `config`, `state`, `worker`, `run_loop`.
+
+### Grading
+
+`grade --manifest groundtruth/clips.json --clip <id>` reads `plate_px` from
+the manifest (an explicit `--plate-px` overrides it), and checks the run's
+lift type and rep count against the owner's `lift` / `reps`. See
+[RUNNING.md](../RUNNING.md) and [groundtruth/README.md](../groundtruth/README.md).
+
+### Known limits (read before trusting the numbers)
+
+- **Acceptance against hand labels has not happened yet.** The owner's v5-v8
+  labels (`reps`, `plate_px`, bar position) are still empty. The only
+  evidence so far is the four clips below, run by hand.
+- **Thresholds were tuned on four clips** (v5-v8: two deadlifts, two
+  squats): finder `min_score` 0.4, link gate 0.12 plate/frame, merge gates
+  0.2 / 0.15, persistence 0.5, the 0.6 relative-diameter rule, lift
+  classifier rise/depth values. Treat them as a starting point; expect to
+  retune once labels exist. Known weak spots: `min_score` 0.4 is borderline on
+  blurred or low-contrast plates (true plates 0.40-0.42, spurious up to
+  0.50); the merge size tolerance 0.15 can leave a plate track split after a
+  blurred re-acquisition, which would make the proposal late; an oversized
+  moving false positive can hide the real plate through the shared scale.
+- **Bar Point is the hub centre** (`sleeve_end`). On v5 the physical bar tip
+  may sit roughly 25-30 px below the hub centre (about 0.12-0.15 plate
+  diameters, above the 0.1 grading tolerance). Whether a correction rule is
+  needed is to be settled by the owner's labels.
+- **Handheld camera drift** is not compensated: the speed gates and the
+  static-track test assume a roughly fixed camera.
+- **Bench is never auto-detected**, and an `Unknown` lift always falls back to
+  manual seeding.
+- **The GUI flow is not visually verified.** The app was started and the
+  pre-pass ran in the background without panic, but ring position and size,
+  label legibility, the banner layout, and the Confirm -> Track -> results
+  path were not looked at or clicked through in a real window.
 
 ---
 
@@ -426,18 +638,21 @@ chart + headline cards, and education copy moved to
 
 ### ✅ Resolved: two more files past the size threshold — PLAN 19.6, guardrail landed 20.2
 
-`tracking.rs` (since split into `tracking/{mod,config,state,worker,run_loop}.rs`,
-all well under 800 body lines) and `compare.rs` (1647 lines, ~1066-line body)
-were on the same trajectory `state.rs` took; the audit that flagged `app.rs` at
-872 lines was right early. `scripts/check-file-sizes.sh` fails CI on any
-non-test `.rs` body over 800 lines, with `compare.rs` as an explicit, commented
-allow-list entry until its module split — so bloat gets caught at the PR that
-introduces it rather than rediscovered by manual audit.
+At the time of the audit, `tracking.rs` (2043 lines, 1076-line production
+body) and `compare.rs` (1640 lines, 1066-line production body) were on the
+same trajectory `state.rs` took; the audit that flagged `app.rs` at 872
+lines was right early. Both have since been split: `compare.rs` into the
+`bench/` module and `tracking.rs` into `tracking/`. Rather than refactor two
+stable, well-tested files that milestone, `scripts/check-file-sizes.sh` was
+made to fail CI on any non-test `.rs` body over 800 lines, with these two as
+an explicit, commented allow-list entry until their module splits — so bloat
+gets caught at the PR that introduces it rather than rediscovered by a manual
+audit. The allow-list is now empty.
 
 ### ✅ Resolved: two disproven tracker strategies in the compare matrix — PLAN 17.6, closed by 20.3
 
 `color_tracker.rs`/`circle_tracker.rs` stay (this was a gating change, not a
-deletion), but `compare.rs`'s benchmark table/JSON now marks both `[GATED]`
+deletion), but the `bench` module's benchmark table/JSON now marks both `[GATED]`
 with a reason and excludes them from `recommend`/`recommend_viable`'s
 candidate pool — Color when `suggest_tracker` doesn't return `Color` for the
 seed, Circle unconditionally (a documented negative result). See PLAN 20.3.

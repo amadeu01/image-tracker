@@ -37,8 +37,8 @@ fn app_with_a_rep(dir: &Path) -> (TrackerApp, u64, u64) {
     let mut app = TrackerApp::empty();
     app.load_video(video, metadata);
     let state = app.state.as_mut().expect("state");
-    state.bar_path = Some(path);
-    state.results = Some(results);
+    *state.bar_path_mut() = Some(path);
+    *state.results_mut() = Some(results);
     (app, first, last)
 }
 
@@ -52,7 +52,7 @@ fn turn(app: &mut TrackerApp, ctx: &egui::Context) {
 }
 
 fn current(app: &TrackerApp) -> u64 {
-    app.state.as_ref().expect("state").current_frame
+    app.state.as_ref().expect("state").current_frame()
 }
 
 fn play(
@@ -76,7 +76,7 @@ fn the_frame_number_and_the_picture_agree_past_the_probed_frame_count() {
     let ctx = egui::Context::default();
     let state = app.state.as_mut().expect("state");
     // The probe's count is an estimate, and here well short of the rep's end.
-    state.metadata.frame_count = Some(first + 30);
+    state.metadata_mut().frame_count = Some(first + 30);
     state.toggle_rep_clip(0);
 
     let mut furthest = 0;
