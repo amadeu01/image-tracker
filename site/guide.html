@@ -73,7 +73,7 @@
 <a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>Track</span></a>
 <a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>Results</span></a>
 </nav>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide follows the current source code (the <code>main</code> branch). The downloadable v0.7.0 release is older. It looks different and does not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here. To match the guide, <a href="#install">build from source</a>.</div>
+<div class="callout-box"><strong>Which version this describes.</strong> This guide describes version 0.8.0. Older versions look different and do not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
@@ -85,8 +85,8 @@
 <h3 id="install">Install the app <a class="anchor" href="#install" aria-label="Link to section: Install the app">#</a></h3>
 <p>There are ready-made downloads for two kinds of computer only: <strong>Linux x86_64</strong> and <strong>macOS on Apple Silicon</strong>. On anything else, build from source. We have not tested Windows.</p>
 <p><strong>Download.</strong> Get the <code>.tar.gz</code> for your computer from the <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">latest release</a>. In a terminal, unpack it and go into the folder. On a Mac:</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.7.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.7.0-aarch64-apple-darwin
+<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.8.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.8.0-aarch64-apple-darwin
 xattr -d com.apple.quarantine ./tracker-app
 ./tracker-app</code></pre></div>
 <p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. If <code>xattr</code> says there is no such attribute, that is fine: carry on. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
@@ -114,7 +114,7 @@ cargo build --release
 </ul>
 <h2 id="lifts">Squat, deadlift and bench press <a class="anchor" href="#lifts" aria-label="Link to section: Squat, deadlift and bench press">#</a></h2>
 <p>The app counts reps for three lifts. A squat and a bench press rep is <strong>down, then up</strong>. A deadlift rep is <strong>up, then down</strong>. So the app has to know which lift it is looking at.</p>
-<div class="callout-box"><strong>Before you rely on the counts.</strong> The rep counts for the three lifts are not yet checked against positions labelled by hand. We checked them only by eye, on eight clips. Bench press has never been tried on real video. All of this is in the current source code (<a href="#install">build it yourself</a>) and in no release yet.</div>
+<div class="callout-box"><strong>Before you rely on the counts.</strong> The rep counts for the three lifts are not yet checked against positions labelled by hand. We checked them only by eye, on eight clips. Bench press has never been tried on real video. All of this is new in version 0.8.0.</div>
 <p>The app can find the bar and name a squat or a deadlift by itself. It can be wrong. Check what it says before you use the numbers, and choose the lift yourself when it matters. Your choice always wins.</p>
 <h3 id="find-bar">The app finds the bar <a class="anchor" href="#find-bar" aria-label="Link to section: The app finds the bar">#</a></h3>
 <p>Open a video. Before you place a Seed, the app searches the clip for a moving plate.</p>
