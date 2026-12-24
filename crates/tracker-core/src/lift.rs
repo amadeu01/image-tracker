@@ -429,6 +429,18 @@ mod tests {
         }
     }
 
+    /// The path starts at the seed, which can be anywhere in the clip.
+    #[test]
+    fn the_rest_is_measured_from_the_first_sight_of_the_bar() {
+        for (rest, lift) in [(20, LiftType::Unknown), (40, LiftType::Deadlift)] {
+            let mut path = moves(rest, &[500.0, 200.0, 500.0]);
+            for p in &mut path {
+                p.t_seconds += 38.0;
+            }
+            assert_eq!(classify_lift(&path).lift, lift, "after {rest} frames");
+        }
+    }
+
     #[test]
     fn a_few_circles_of_a_wrong_size_do_not_name_the_lift() {
         // 0.8 plates down and up; measured by the small circles it is 1.6.

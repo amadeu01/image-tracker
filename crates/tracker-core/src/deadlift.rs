@@ -272,7 +272,10 @@ fn rep_end(
     let until = lowering.last().map_or(top, |r| r.end);
     match (top..=until).find(|&k| height[k] <= floor) {
         Some(back) => (back, true),
-        None => (lowering_end(velocity, height, lowering), false),
+        None => {
+            let end = lowering_end(velocity, height, lowering);
+            (end.unwrap_or(until), false)
+        }
     }
 }
 
@@ -299,7 +302,7 @@ fn is_blip(velocity: &[VelocitySample], runs: &[Run], config: RepSegmentationCon
 
 /// Where a `lowering` that ends above the floor is done: the first sample with
 /// `LOWERING_END_FRACTION` of its way behind it.
-fn lowering_end(velocity: &[VelocitySample], height: &[f64], lowering: &[Run]) -> usize {
+fn lowering_end(velocity: &[VelocitySample], height: &[f64], lowering: &[Run]) -> Option<usize> {
     let descending: Vec<usize> = lowering
         .iter()
         .filter(|r| r.phase == Phase::Descending)
@@ -318,10 +321,9 @@ fn lowering_end(velocity: &[VelocitySample], height: &[f64], lowering: &[Run]) -
             (k, done)
         })
         .collect();
-    let end = way
-        .iter()
-        .find(|(_, so_far)| *so_far >= LOWERING_END_FRACTION * done);
-    end.map_or(lowering[0].start, |&(k, _)| k)
+    way.iter()
+        .find(|(_, so_far)| *so_far >= LOWERING_END_FRACTION * done)
+        .map(|&(k, _)| k)
 }
 
 #[cfg(test)]
