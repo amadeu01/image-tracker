@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
+use crate::background::Worker;
 use tracker_core::{
     BarPath, Calibration, ColorTrackerConfig, Point, SessionState, Source as SampleSource,
     TemplateTrackerConfig, Timebase, TrackingSessionConfig,
@@ -390,6 +391,8 @@ pub struct TrackingHandle {
     pub messages: Receiver<TrackingMessage>,
     pub(super) reseed_tx: Sender<ReseedCommand>,
     pub(super) control_tx: Sender<ControlCommand>,
+    /// `None` when no thread feeds `messages` (tests).
+    pub(super) worker: Option<Worker>,
 }
 
 impl TrackingHandle {
@@ -402,7 +405,13 @@ impl TrackingHandle {
             messages,
             reseed_tx,
             control_tx,
+            worker: None,
         }
+    }
+
+    /// Stops the run, handing back its thread to be waited for.
+    pub(crate) fn into_worker(mut self) -> Option<Worker> {
+        self.worker.take()
     }
 
     /// Takes every message the worker has sent so far, without blocking. A

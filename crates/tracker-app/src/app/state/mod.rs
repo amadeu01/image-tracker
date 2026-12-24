@@ -21,6 +21,7 @@
 mod jobs;
 mod review;
 mod session;
+mod shutdown;
 #[cfg(test)]
 mod test_support;
 

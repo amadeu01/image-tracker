@@ -9,6 +9,7 @@
 //! each one.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use tracker_core::{
     all_rep_metrics, export_csv, export_json, export_reps_csv, export_reps_json, hue_histogram,
@@ -418,6 +419,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         metadata.fps_den,
         &bar_path,
         &reps,
+        &AtomicBool::new(false),
     )?;
 
     let found = bar_path

@@ -1,6 +1,7 @@
 //! tracker-app: adapters (ffmpeg IO, egui UI, overlay render, CSV/JSON export).
 
 pub mod app;
+pub mod background;
 pub mod cli;
 pub mod compare;
 pub mod decode_worker;
