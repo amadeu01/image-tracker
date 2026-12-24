@@ -64,7 +64,8 @@ edge while the lifter stands.
   clip ends before the bar comes down.
 - **False pull** *(changed after the second review)*: a small hop within 1 second
   of a rep is the bar bouncing. When the plate size is known, a pull under 0.8 or
-  over 3 plates is not one. Then a pull under half of the tallest one that came back
+  over 3 plates is not one, as long as another pull is within those limits, so that
+  a set of only high block pulls still counts. Then a pull under half of the tallest one that came back
   to the floor is not a rep. The usual height is the median of what is left of the
   pulls that came back; a pull outside 0.5 to 1.5 times that height is not a rep.
   When no pull came back to the floor, only the plate size judges.
@@ -80,12 +81,22 @@ edge while the lifter stands.
   plate (was 1.2): a real squat measured 1.13 to 1.17.
 - **A deadlift rests first** *(changed after the second review)*: only a path whose
   first second is still can be named a deadlift, so that a squat first seen at the
-  bottom is not.
+  bottom is not. All durations are in seconds, whatever the frame rate.
 - **Changing the lift after tracking** counts the reps again and marks the files and
   the overlay video as out of date, like a changed calibration. It is not possible
   while a job runs.
 - **The lift and who chose it** (person or app) are always saved in `.run.json`,
   also for runs with a manual seed.
+
+## Known limits
+
+The person can always choose the lift by hand, in the app or with `--lift`.
+
+- **A phone movement about as big as the pull** (445 px against 300) that never
+  comes back is counted as a pull: it looks like a clip that ends at the lockout.
+  Choosing the lift does not remove this rep.
+- **A squat first seen paused at the bottom** (still for 1 second or more), with
+  the plate inside the picture, reads as a deadlift. Choose Squat.
 
 ## Approaches
 
