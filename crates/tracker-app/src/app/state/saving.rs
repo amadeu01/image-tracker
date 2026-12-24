@@ -29,15 +29,16 @@ impl AppState {
         }
     }
 
-    /// Writes this video's files to `folder` from now on, first those that
-    /// could not be saved.
+    /// Writes this video's files to `folder` from now on, and all there are at
+    /// once: they belong together. What was left elsewhere stays there and is
+    /// no longer listed.
     pub fn set_export_folder(&mut self, folder: PathBuf) {
         tracing::info!(folder = %folder.display(), "export folder chosen");
         self.export_folder = Some(folder);
-        if self.clip_errors.is_empty() {
-            // All of them are written again; what was left elsewhere stays
-            // there and is no longer listed.
-            self.exported_files.clear();
+        self.exported_files.clear();
+        if self.can_export_rep_clips() && !self.clip_errors.is_empty() {
+            self.clip_errors.clear();
+            self.clips_follow = true;
         }
         self.save_again();
     }
@@ -136,6 +137,9 @@ impl AppState {
                     EventLevel::Warn,
                     format!("export finished with {errors} error(s)"),
                 );
+            }
+            if std::mem::take(&mut self.clips_follow) {
+                self.start_rep_clip_export();
             }
         }
         any
@@ -391,6 +395,47 @@ mod tests {
         assert_ne!(std::fs::read_to_string(&csv).expect("read"), "old");
         assert!(state.overlay_change().is_some(), "of the lift before");
         assert_eq!(missing(dir.path()), by_the_video);
+    }
+
+    #[test]
+    fn a_folder_chosen_for_rep_clips_gets_all_files_and_the_clips() {
+        let (dir, other) = (TempDir::new("clips-blocked"), TempDir::new("clips-chosen"));
+        let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        assert_eq!(card(&mut state).title, CLIPS_NOT_SAVED);
+
+        state.set_export_folder(other.path().to_path_buf());
+        assert_eq!(card(&mut state).title, "Saving your files");
+        finish(&mut state);
+        assert_eq!(missing(other.path()), [""; 0]);
+        assert!(other.path().join("lift.rep01.mp4").is_file());
+        assert!(state
+            .exported_files
+            .iter()
+            .all(|f| f.starts_with(other.path())));
+        let told = card(&mut state);
+        assert!(told.title.starts_with("1 rep in"), "{told:?}");
+        let folder = other.path().file_name().unwrap().to_string_lossy();
+        assert!(told.text.ends_with(&format!("saved in {folder}.")));
+
+        // Files written later do not bring the clips along.
+        let clip = other.path().join("lift.rep01.mp4");
+        std::fs::write(&clip, "old").expect("write");
+        state.save_again();
+        finish(&mut state);
+        assert_eq!(std::fs::read(&clip).expect("read"), b"old");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_said_of_files_and_rep_clips() {
+        let dir = TempDir::new("clips-no-folder");
+        let (mut state, _) = blocked_by(dir.path(), "lift.rep01.mp4");
+        export(&mut state);
+        cut_rep_clips(&mut state);
+        state.set_export_folder(dir.path().join("gone"));
+        finish(&mut state);
+        assert_eq!(card(&mut state).problems(), [NOT_SAVED, CLIPS_NOT_SAVED]);
     }
 
     #[test]

@@ -260,6 +260,8 @@ pub struct AppState {
     export_errors: Vec<SaveError>,
     /// The same for the rep clips, which are cut on their own.
     clip_errors: Vec<SaveError>,
+    /// The rep clips are cut as soon as the running export ends.
+    clips_follow: bool,
     /// Where the files go, once chosen: they could not be saved by the video.
     export_folder: Option<PathBuf>,
     // -- review.rs: results display/selection ----------------------------
@@ -349,6 +351,7 @@ impl AppState {
             exported_files: Vec::new(),
             export_errors: Vec::new(),
             clip_errors: Vec::new(),
+            clips_follow: false,
             export_folder: None,
             display_mode: DisplayMode::Results,
             selected_rep: None,
