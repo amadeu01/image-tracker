@@ -99,6 +99,19 @@ impl AppState {
         self.last_calibration_segment
     }
 
+    /// The probe's frame count is an estimate, and a decoder can yield a
+    /// frame past it: the known length grows to include that frame.
+    pub(in crate::app) fn note_frame_exists(&mut self, index: u64) {
+        if self.metadata.frame_count.is_some_and(|n| n <= index) {
+            self.metadata.frame_count = Some(index + 1);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn metadata_mut(&mut self) -> &mut crate::ffprobe::VideoMetadata {
+        &mut self.metadata
+    }
+
     /// Bottom status bar text (errors surface here).
     pub fn status(&self) -> &str {
         &self.status

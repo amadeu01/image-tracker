@@ -80,6 +80,7 @@ That's a *second* worker (`decode_worker.rs`) with its own tiny 16-frame cache.
 Don't confuse the two:
 - `tracking/` worker (`tracking/worker.rs` + `tracking/run_loop.rs`) = sequential decode for a whole run (fast, streaming).
 - `decode_worker.rs` = random-access single-frame decode for the scrub bar.
+- `clip_playback.rs` = one streaming decode per pass of a rep clip, shown by the clock.
 
 ---
 
@@ -552,7 +553,8 @@ did — never a verdict on whether it was right.
 |--------------------------------|------|-------------|
 | GUI starts a run / reads progress | `crates/tracker-app/src/app/state/jobs.rs` | `start_tracking`, `poll_tracking` |
 | Background jobs as a state (`Job` enum) | `crates/tracker-app/src/app/state/jobs.rs` | `Job` |
-| Review/results state, rep clips | `crates/tracker-app/src/app/state/review.rs` | `SessionResults`, `advance_rep_clip` |
+| Review/results state, rep clips | `crates/tracker-app/src/app/state/review.rs` | `SessionResults`, `toggle_rep_clip` |
+| rep clip playback | `crates/tracker-app/src/clip_playback.rs`, `app/playback.rs` | `Player::poll` |
 | Seed / calibration / frame position (accessors `seed()`, `calibration()`, ...) | `crates/tracker-app/src/app/state/session.rs` | `place_seed`, `can_place_seed`, `set_frame` |
 | decode + orchestration | `crates/tracker-app/src/tracking/{worker,run_loop}.rs` | `run_tracking_worker`, `run_tracking_loop` |
 | tracking run state / messages | `crates/tracker-app/src/tracking/{state,config}.rs` | `TrackingMessage`, `TrackingRunState` |
@@ -582,7 +584,7 @@ did — never a verdict on whether it was right.
 | side panel (table/chart/education) | `crates/tracker-app/src/app/side_panel.rs`, `app/results/*` | `show` |
 | video panel (path overlay draw) | `crates/tracker-app/src/app/video_panel.rs` | `show` |
 | display-frame decode (scrubbing) | `crates/tracker-app/src/decode_worker.rs` | `run_decode_worker` |
-| which picture a frame index names, ffmpeg decode arguments | `crates/tracker-app/src/timeline.rs` | `sequential_decode_args`, `seek_args` |
+| which picture a frame index names, ffmpeg decode arguments | `crates/tracker-app/src/timeline.rs` | `sequential_decode_args`, `seek_args`, `clip_args` |
 
 ---
 

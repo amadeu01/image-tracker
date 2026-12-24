@@ -20,3 +20,9 @@ directories = "6"
 # itself with the self-contained pollster executor (same property).
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# The GUI driver for `scripts/gui-e2e.sh`: not part of the shipped binary.
+# `test = true` runs its script parser's tests with the workspace's.
+[[example]]
+name = "gui_driver"
+test = true

@@ -96,7 +96,8 @@ fn banner_kind(state: &AppState) -> BannerKind {
         Phase::ComputingMetrics => BannerKind::Working,
         Phase::Review => {
             let calibrating = matches!(state.mode(), Mode::Calibrating { .. });
-            if calibrating || !state.export_errors().is_empty() {
+            let failed = !state.export_errors().is_empty() || state.playback_error().is_some();
+            if calibrating || failed {
                 BannerKind::ActionNeeded
             } else if state.is_exporting() {
                 BannerKind::Working
