@@ -28,10 +28,20 @@ pub struct TrackPoint {
     pub plate_diameter_px: f64,
 }
 
+/// What an `Unknown` lift can still be narrowed down to, so that the person
+/// can be asked a short question instead of an open one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiftHint {
+    /// The bar went down and came back, over a distance both lifts can have.
+    SquatOrBench,
+}
+
 /// Result of `classify_lift`; `reason` is always non-empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiftClassification {
     pub lift: LiftType,
+    /// Only ever set for `LiftType::Unknown`.
+    pub hint: Option<LiftHint>,
     pub reason: String,
 }
 
@@ -115,6 +125,7 @@ impl LiftClassifierConfigBuilder {
 fn unknown(reason: &str) -> LiftClassification {
     LiftClassification {
         lift: LiftType::Unknown,
+        hint: None,
         reason: reason.to_string(),
     }
 }
@@ -150,12 +161,14 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
     {
         return LiftClassification {
             lift: LiftType::Deadlift,
+            hint: None,
             reason: format!("starts at its lowest point and rises {rise:.2} plate diameters"),
         };
     }
     if dip >= config.squat_min_depth_plates && end_offset <= config.squat_return_tolerance_plates {
         return LiftClassification {
             lift: LiftType::Squat,
+            hint: None,
             reason: format!("descends {dip:.2} plate diameters and returns near its start height"),
         };
     }

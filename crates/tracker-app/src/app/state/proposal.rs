@@ -319,6 +319,7 @@ mod tests {
             plate_diameter_px: 80.0,
             lift: LiftClassification {
                 lift,
+                hint: None,
                 reason: "test reason".to_string(),
             },
             confidence: 0.87,

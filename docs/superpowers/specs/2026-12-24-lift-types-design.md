@@ -57,6 +57,9 @@ edge while the lifter stands.
   that settles elsewhere), the rep ends where 95% of the lowering is done, as the
   October rule says, counting only up to the first rest of 1 second. What comes
   after that rest is never part of the rep.
+- **Pull still going up when the clip ends**: not a rep, the same rule as for an
+  unfinished squat on `main`. A pull that has reached the top counts, even when the
+  clip ends before the bar comes down.
 - **False pull**: the usual height is the median of the pulls that came back to the
   floor. A pull outside 0.5 to 1.5 times that height is not a rep. When no pull came
   back to the floor, nothing is thrown away.
