@@ -598,6 +598,19 @@ mod tests {
         assert_eq!(reps[0].end_index(), 70, "{reps:?}");
     }
 
+    #[test]
+    fn lifting_the_bar_into_the_rack_after_a_short_stop_is_not_part_of_the_rep() {
+        let mut vys = vec![200.0; 30];
+        vys.extend([-200.0; 30]);
+        vys.extend([0.0; 3]);
+        vys.extend([-60.0; 30]);
+        vys.extend([0.0; 30]);
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        assert_eq!(reps[0].end_index(), 59, "{reps:?}");
+    }
+
     /// While no lift is chosen or named the results stay as they were before
     /// there were lifts, lost reps included.
     #[test]
