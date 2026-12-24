@@ -263,17 +263,29 @@ alone. It takes about 40 s once built, exits non-zero if any script fails, and
 leaves screenshots and logs under `target/gui-e2e/<script>/`. Look at the
 screenshots: a script only checks that some text appeared.
 
-It needs a display that is awake and unlocked, so it is run by hand and is not
-part of CI.
+It needs `ffmpeg` on your `PATH` and a display that is awake and unlocked, so it
+is run by hand and is not part of CI. The output folder is rewritten by every
+run: name a new or empty one, or one an earlier run made. Ctrl-C stops the
+windows and their ffmpegs.
 
 The scripts are in `crates/tracker-app/examples/gui_driver/scripts/`, one
 command per line (`script.rs` lists them). To write one, put `texts` where you
-want a list of everything on screen. One script can also be run alone, on a
-copy of a video, since the app writes its exports beside it:
+want a list of everything on screen. A step gives up after 180 s;
+`GUI_STEP_TIMEOUT=<seconds>` changes that.
+
+One script can also be run alone. The app writes its exports beside the video
+and its settings under `HOME`, so give it a copy of both (build first: `cargo`
+itself needs your real `HOME`):
 
 ```bash
-cargo run --release -p tracker-app --example gui_driver -- \
-  <video-copy> <script.txt> <screenshot-dir>
+cargo build --release -p tracker-app --example gui_driver
+mkdir -p target/gui-one/home
+ffmpeg -y -t 20 -i "test_videos/WhatsApp Video 2026-07-08 at 22.56.32.mp4" \
+  -c copy -an target/gui-one/clip.mp4
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
+  HOME="$PWD/target/gui-one/home" target/release/examples/gui_driver \
+  target/gui-one/clip.mp4 \
+  crates/tracker-app/examples/gui_driver/scripts/track.txt target/gui-one/shots
 ```
 
 ## Manual test script

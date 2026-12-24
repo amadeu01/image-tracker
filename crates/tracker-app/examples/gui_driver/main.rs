@@ -23,8 +23,9 @@ use tracker_app::{app::TrackerApp, ffprobe};
 
 use script::{Command, Step};
 
-/// How long one step may wait for what it needs.
-const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long one step may wait for what it needs, unless `GUI_STEP_TIMEOUT`
+/// (seconds) says otherwise. Generous, for slow machines.
+const STEP_TIMEOUT_SECONDS: u64 = 180;
 /// How long the window may go without drawing a frame.
 const STALL_TIMEOUT: u64 = 30;
 
@@ -38,6 +39,11 @@ struct Driver {
     /// Set once the current step's input has been sent.
     sent: bool,
     since: Instant,
+    step_timeout: Duration,
+    /// What the current `still` or `advances` step saw last.
+    seen: Option<(u64, u64)>,
+    /// Frame changes the current `advances` step has counted.
+    changes: u32,
     /// Injected one per frame.
     queued: Vec<egui::Event>,
     /// What the last frame painted.
@@ -125,6 +131,51 @@ impl Driver {
         self.find("decoding").is_empty() && self.find("Decoding").is_empty()
     }
 
+    /// The frame on show and the number of frames tracked so far.
+    fn progress(&self) -> Option<(u64, u64)> {
+        let state = self.app.state.as_ref()?;
+        Some((state.current_frame, state.tracking_run.frames_processed))
+    }
+
+    /// Whether `value` stands just under `label`, as in the value cards.
+    fn stat_reads(&self, label: &str, value: &str) -> bool {
+        let values = self.find(value);
+        let exact = |text: &str| self.texts.iter().any(|(t, _)| t == text);
+        exact(value)
+            && self.find(label).iter().any(|l| {
+                values.iter().any(|v| {
+                    (v.left() - l.left()).abs() < 8.0
+                        && (-2.0..30.0).contains(&(v.top() - l.bottom()))
+                })
+            })
+    }
+
+    fn still(&mut self, seconds: f32) -> Result<bool, String> {
+        let now = self.progress().ok_or("no video is open")?;
+        let first = *self.seen.get_or_insert(now);
+        if now != first {
+            return Err(format!(
+                "it moved: (frame, tracked) went from {first:?} to {now:?}"
+            ));
+        }
+        Ok(self.since.elapsed().as_secs_f32() >= seconds)
+    }
+
+    fn advances(&mut self, count: u32, first: u64, last: u64) -> Result<bool, String> {
+        let now = self.progress().ok_or("no video is open")?;
+        if !(first..=last).contains(&now.0) {
+            return Err(format!("frame {} is outside {first}..{last}", now.0));
+        }
+        if self
+            .seen
+            .replace(now)
+            .is_some_and(|before| before.0 != now.0)
+        {
+            self.changes += 1;
+        }
+        Ok(self.changes >= count)
+    }
+
     fn file_beside_the_video(&self, part: &str) -> bool {
         std::fs::read_dir(&self.video_dir).is_ok_and(|entries| {
             entries
@@ -140,6 +191,10 @@ impl Driver {
             Command::WaitFor(text) => !self.find(text).is_empty(),
             Command::WaitGone(text) => self.find(text).is_empty(),
             Command::WaitFile(part) => self.file_beside_the_video(part),
+            Command::WaitPicture => self.picture.is_some() && self.picture_is_current(),
+            Command::Stat(label, value) => self.stat_reads(label, value),
+            Command::Still(seconds) => self.still(*seconds)?,
+            Command::Advances(count, first, last) => self.advances(*count, *first, *last)?,
             Command::Click(label) => match self.find(label).first() {
                 Some(r) => {
                     self.click(r.center());
@@ -215,6 +270,15 @@ impl Driver {
     }
 
     fn step(&mut self, ctx: &egui::Context) {
+        // A screenshot that never arrives must not hang the run.
+        if self.shot.is_some() && self.since.elapsed() > self.step_timeout {
+            let why = self
+                .failure
+                .take()
+                .unwrap_or_else(|| format!("no screenshot after {:?}", self.step_timeout));
+            self.end(ctx, Err(why));
+            return;
+        }
         if !self.queued.is_empty() || self.shot.is_some() {
             return;
         }
@@ -228,8 +292,8 @@ impl Driver {
             return;
         };
         let result = self.attempt(&step.command).and_then(|done| {
-            if !done && self.since.elapsed() > STEP_TIMEOUT {
-                Err(format!("still not there after {STEP_TIMEOUT:?}"))
+            if !done && self.since.elapsed() > self.step_timeout {
+                Err(format!("still not there after {:?}", self.step_timeout))
             } else {
                 Ok(done)
             }
@@ -240,12 +304,16 @@ impl Driver {
                 // `close` has already moved past the end.
                 self.at = self.steps.len().min(self.at + 1);
                 self.sent = false;
+                self.seen = None;
+                self.changes = 0;
                 self.since = Instant::now();
             }
             Ok(false) => {}
             Err(why) => {
                 self.shot = Some(format!("failure-line-{}", step.line));
                 self.failure = Some(format!("line {} `{}`: {why}", step.line, step.source));
+                // The screenshot gets its own time to arrive.
+                self.since = Instant::now();
             }
         }
     }
@@ -408,6 +476,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let step_timeout = std::env::var("GUI_STEP_TIMEOUT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(STEP_TIMEOUT_SECONDS);
     let outcome: Outcome = Arc::default();
     let frames_drawn: Arc<AtomicU64> = Arc::default();
     watch_for_a_stall(Arc::clone(&frames_drawn));
@@ -417,6 +489,9 @@ fn main() -> ExitCode {
         at: 0,
         sent: false,
         since: Instant::now(),
+        step_timeout: Duration::from_secs(step_timeout),
+        seen: None,
+        changes: 0,
         queued: Vec::new(),
         texts: Vec::new(),
         picture: None,

@@ -12,6 +12,16 @@ pub enum Command {
     WaitFor(String),
     /// Wait until no painted text contains this.
     WaitGone(String),
+    /// Wait until the picture shows the current frame.
+    WaitPicture,
+    /// Wait until the value card under this label reads exactly this.
+    Stat(String, String),
+    /// For this many seconds, neither the frame nor the tracked frame count
+    /// may change.
+    Still(f32),
+    /// Wait until the frame has changed this many times, never leaving
+    /// `first..=last`.
+    Advances(u32, u64, u64),
     /// Click the widget showing this text (the topmost, exact match first).
     Click(String),
     /// Click the picture at these video pixel coordinates, once it shows
@@ -98,6 +108,14 @@ fn command(source: &str) -> Result<Command, String> {
         "wait" => Ok(Command::Wait(number(&text()?)?)),
         "waitfor" => Ok(Command::WaitFor(text()?)),
         "waitgone" => Ok(Command::WaitGone(text()?)),
+        "waitpicture" => alone(Command::WaitPicture),
+        "stat" => text()?
+            .split_once(" = ")
+            .map(|(label, value)| Command::Stat(label.trim().into(), value.trim().into()))
+            .ok_or_else(|| format!("`stat` needs LABEL = VALUE, not {argument:?}")),
+        "still" => Ok(Command::Still(number(&text()?)?)),
+        "advances" => advances(&text()?)
+            .ok_or_else(|| format!("`advances` needs COUNT FIRST..LAST, not {argument:?}")),
         "click" => Ok(Command::Click(text()?)),
         "video" => {
             let point = text()?;
@@ -121,6 +139,14 @@ fn command(source: &str) -> Result<Command, String> {
     }
 }
 
+/// `COUNT FIRST..LAST`
+fn advances(argument: &str) -> Option<Command> {
+    let (count, range) = argument.split_once(' ')?;
+    let (first, last) = range.trim().split_once("..")?;
+    let (first, last) = (first.parse().ok()?, last.parse().ok()?);
+    (first <= last).then_some(Command::Advances(count.parse().ok()?, first, last))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +161,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_commands_that_check_what_the_app_does() {
+        let steps = parse("waitpicture\nstat SET TIME = 10.0s\nstill 2\nadvances 10 760..924")
+            .expect("parse");
+        let commands: Vec<_> = steps.into_iter().map(|s| s.command).collect();
+        assert_eq!(
+            commands,
+            [
+                Command::WaitPicture,
+                Command::Stat("SET TIME".into(), "10.0s".into()),
+                Command::Still(2.0),
+                Command::Advances(10, 760, 924),
+            ]
+        );
+    }
+
+    #[test]
     fn says_which_line_is_wrong_and_why() {
         for (script, why) in [
             ("clik Track", "unknown command"),
@@ -144,6 +186,9 @@ mod tests {
             ("click", "needs an argument"),
             ("close now", "takes no argument"),
             ("key Spacebar", "unknown key"),
+            ("stat REPS 3", "LABEL = VALUE"),
+            ("advances 10", "COUNT FIRST..LAST"),
+            ("advances 10 9..2", "COUNT FIRST..LAST"),
         ] {
             let error = parse(&format!("wait 1\n{script}")).expect_err(script);
             assert_eq!(error.line, 2, "{script}");

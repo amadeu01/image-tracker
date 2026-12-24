@@ -14,9 +14,11 @@ shot 1-rep-selected
 # Space plays the selected rep as a loop.
 key Space
 waitfor ■
-wait 0.7
+waitfor rep 02 clip
+# The frame goes on changing, inside the second rep (0:12.7 to 0:15.4).
+advances 5 760..924
 shot 2-playing
-wait 0.7
+advances 5 760..924
 shot 3-playing-later
 key Space
 waitgone ■
