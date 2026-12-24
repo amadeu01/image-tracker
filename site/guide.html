@@ -44,7 +44,7 @@
 <ul><li><a href="#find-bar">The app finds the bar</a></li><li><a href="#choose-lift">Choosing the lift</a></li><li><a href="#lift-squat">Squat</a></li><li><a href="#lift-deadlift">Deadlift</a></li><li><a href="#lift-bench">Bench press</a></li></ul>
 </li>
 <li><a href="#first-video">Your first video (app)</a>
-<ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
+<ul><li><a href="#open">1. Open the video</a></li><li><a href="#seed">2. Confirm the bar or place the Seed</a></li><li><a href="#calibrate">3. Calibrate</a></li><li><a href="#track">4. Track</a></li><li><a href="#results-screen">5. Look at the results</a></li></ul>
 </li>
 <li><a href="#results">Reading the results</a>
 <ul><li><a href="#headline">The three big numbers</a></li><li><a href="#rep-table">The rep table</a></li><li><a href="#chart">The chart</a></li><li><a href="#units">px/s or m/s</a></li><li><a href="#quality">Gaps and reseeds</a></li><li><a href="#check">Check against the video</a></li></ul>
@@ -163,13 +163,14 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h3 id="open">1. Open the video <a class="anchor" href="#open" aria-label="Link to section: 1. Open the video">#</a></h3>
 <p><strong>The screen:</strong> an empty window that says &ldquo;Open a video to begin&rdquo;. The side panel lists the steps.</p>
 <p>Press <strong>Open video&hellip;</strong> (or <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>&#8984;</kbd><kbd>O</kbd> on a Mac). You can also drop a file on the window.</p>
-<p><strong>Now you see:</strong> the first frame. The side panel shows a Guide, a Status card, Tracking settings and Events.</p>
-<p>Find a frame where the bar is clear and the plate is fully in view. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>. Pick a frame just before your first rep, after you have walked out of the rack.</p>
-<h3 id="seed">2. Place the Seed <a class="anchor" href="#seed" aria-label="Link to section: 2. Place the Seed">#</a></h3>
-<p>The <strong>Seed</strong> is your click that says &ldquo;follow this&rdquo;. If you confirmed the app&rsquo;s <a href="#find-bar">proposal</a>, you already have one: go to step 3.</p>
+<p><strong>Now you see:</strong> the first frame. <!-- BANNER WORDS: check against the final app -->The app starts to look for the bar, and the banner shows how far it is. The side panel has a Lift card, a Guide, a Status card, Tracking settings and Events.</p>
+<h3 id="seed">2. Confirm the bar, or place the Seed <a class="anchor" href="#seed" aria-label="Link to section: 2. Confirm the bar, or place the Seed">#</a></h3>
+<p>The <strong>Seed</strong> is the spot the app follows.</p>
+<p><!-- BANNER WORDS: check against the final app --><strong>If the app proposes a bar</strong> (see <a href="#find-bar">The app finds the bar</a>), check that the ring is on your bar and that the lift is right. Then press <strong>Confirm</strong> and go to step 3.</p>
+<p><strong>To place the Seed yourself</strong>, when there is no proposal or it is wrong, first choose a frame. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 frames. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>. Pick a frame just before your first rep, after you have walked out of the rack.</p>
 <p>Press <strong>Place Seed</strong> or the <kbd>S</kbd> key. Click where the bar sleeve comes out of the plate.</p>
 <p><strong>The screen:</strong> a magnifier follows your mouse so you can aim. A box shows the small patch of picture the app will look for. Scroll to make the box bigger or smaller.</p>
-<p><strong>After the click:</strong> the Status card shows the position and which tracker the app suggests.</p>
+<p><strong>After the click:</strong> the Status card shows the position and which tracker the app suggests. Choose the lift in the Lift card: a Seed you place yourself comes with no lift name.</p>
 <!-- VIDEO: seed -->
 <figure class="video-slot" id="video-seed">
   <video controls muted playsinline preload="none" width="1280" height="820" poster="assets/video/guide-seed.jpg" aria-label="Opening a clip and placing the Seed">
