@@ -96,6 +96,9 @@ jobs:
       - name: Test the list of ways around the rules
         run: ./scripts/test-list-exceptions.sh
 
+      - name: Test how the mutation check decides
+        run: ./scripts/test-mutants-diff.sh
+
   smoke:
     name: smoke — accuracy vs ground truth
     runs-on: ubuntu-latest
@@ -136,14 +139,15 @@ jobs:
           retention-days: 14
 
   # Mutation testing of the lines a pull request changes (scripts/mutants-diff.sh).
-  # A missed mutant in the core means a change no test would notice, and fails;
-  # so does a mutant that times out, and running past the time limit. A pull
-  # request without Rust changes in the core skips everything after the checkout.
+  # A mutant in the core that is missed now and was not missed on the base fails:
+  # a change no test would notice. So does running past the time limit. A mutant
+  # that hangs the tests is only reported. A pull request without Rust changes in
+  # the core skips everything after the checkout, and the job still reports.
   mutants-core:
     name: mutants — changed lines of tracker-core
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -176,9 +180,18 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
 
+      # What the base already misses, worked out once per base commit.
+      - name: Cache the results of the base
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache@v4
+        with:
+          path: target/mutants-base
+          key: mutants-base-${{ github.event.pull_request.base.sha }}-${{ github.run_id }}
+          restore-keys: mutants-base-${{ github.event.pull_request.base.sha }}-
+
       - name: Mutate the changed lines
         if: steps.changes.outputs.rust == 'true'
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MUTANTS_JOBS: 3

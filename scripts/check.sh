@@ -55,6 +55,7 @@ step test cargo test --workspace
 step build-release cargo build --workspace --release
 step smoke-gate-test ./scripts/test-smoke-gate.sh
 step exceptions-test ./scripts/test-list-exceptions.sh
+step mutants-diff-test ./scripts/test-mutants-diff.sh
 step smoke-accuracy smoke
 step mutants-core ./scripts/mutants-diff.sh core origin/main
 

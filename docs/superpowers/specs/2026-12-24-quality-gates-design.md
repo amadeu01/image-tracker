@@ -37,11 +37,23 @@ next agent must be able to check it.
    reason. New ones cannot be added, and the compiler says when an exception is no
    longer needed. Splitting the old ones is later work, a few at a time.
 3. **Mutation testing on pull requests**: only on changed lines. A missed mutant in
-   `tracker-core` fails the check. In `tracker-app` it is only reported, because
-   those tests depend on ffmpeg and on time. (The recommended option shown to the
-   owner, who explained the purpose but did not name an option.) When a pull request
-   changes tests of the core, the whole matching source file is mutated, because a
-   weakened test shows up only there. There is a time limit, and a timeout fails.
+   `tracker-core` fails the check **when it is not already missed on the base**.
+   In `tracker-app` it is only reported, because those tests depend on ffmpeg and
+   on time. (The recommended option shown to the owner, who explained the purpose
+   but did not name an option.) When a pull request changes tests of the core, the
+   whole matching source file is mutated, because a weakened test shows up only
+   there.
+   - *Already missed on the base*: the same files are mutated on the base commit,
+     and the results are cached by that commit. Misses are matched by file,
+     function and replacement, not by line number, and duplicates are counted.
+     Why: the first full run found hundreds of old misses, so a file rule without
+     this would fail every pull request that touches a core test, for gaps it did
+     not make. Why not a committed list of known misses: it would be a list of
+     exceptions that an agent could add to.
+   - *A mutant that hangs the tests is reported, not failed.* A hang does get
+     noticed, and nobody could write a test that clears it, so failing on it
+     would block every later change to that file. The time limit of the whole
+     job still fails.
 4. **The whole of `tracker-core`** runs once a week and on demand, and only reports.
 5. A mutant that changes nothing real is skipped only in `.cargo/mutants.toml`, with
    a reason. The attribute would need a dependency, which the core may not have.

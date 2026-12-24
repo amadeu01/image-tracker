@@ -11,10 +11,21 @@
 # it left BASE. When the tests of a tracker-core file change, the whole of that
 # file, because a weakened test shows up only there.
 #
-# The exit code is cargo-mutants' own: 0 when every mutant was caught (or there
-# was none), 2 for missed mutants, 3 for timeouts, 4 when the tests already fail
-# without a mutant. CI blocks on `core` and only reports `app`, whose tests
-# depend on ffmpeg and on time.
+# For `core`, a mutant fails the run only if the change made it a miss. The same
+# files are mutated as they are on the base, and what is already missed there is
+# taken off, matching by file, function and replacement (not by line number) and
+# counting duplicates. The base results are kept in target/mutants-base/<commit>,
+# so they are worked out once per base. There is no committed list of known
+# misses: it would be a list of exceptions.
+#
+# A mutant that times out is reported and does not fail: a test that hangs has
+# noticed it, and no test could be written that clears it. The time limit of the
+# whole CI job still fails.
+#
+# Exit code of `core`: 0 when the change adds no miss, 2 when it does, anything
+# else when the run itself failed (4: the tests fail without a mutant).
+# `app` gives cargo-mutants' own exit code and is only reported by CI, because
+# its tests depend on ffmpeg and on time.
 #
 # MUTANTS_JOBS (default 2) is the number of mutants tested at once.
 set -euo pipefail
@@ -87,14 +98,96 @@ while IFS= read -r file; do
   fi
 done <<<"$changed"
 
+# `cargo mutants` ran to the end: all caught, some missed, or some timed out.
+finished() {
+  case "$1" in
+    0 | 2 | 3) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A mutant's name without its line and column.
+key() {
+  sed -E 's/^([^:]+):[0-9]+:[0-9]+: /\1: /'
+}
+
 status=0
 cargo mutants --package "$PACKAGE" --in-diff "$DIFF" \
   --jobs "${MUTANTS_JOBS:-2}" --output "$OUT" || status=$?
+if ! finished "$status"; then
+  echo "cargo mutants failed (exit $status)."
+  exit "$status"
+fi
+if [ -s "$OUT/mutants.out/timeout.txt" ]; then
+  echo "Mutants that hung the tests (noticed, so not a failure): $OUT/mutants.out/timeout.txt"
+fi
 
-case "$status" in
-  0) ;;
-  2) echo "Missed mutants: see $OUT/mutants.out/missed.txt. Add a test of the behaviour." ;;
-  3) echo "Mutants timed out, which counts as a failure: see $OUT/mutants.out/timeout.txt." ;;
-  *) echo "cargo mutants failed (exit $status)." ;;
-esac
-exit "$status"
+MISSED="$OUT/mutants.out/missed.txt"
+if [ "$1" = app ]; then
+  exit "$status"
+fi
+if [ ! -s "$MISSED" ]; then
+  echo "No mutant was missed."
+  exit 0
+fi
+
+# What the base already misses in the files with a miss now.
+CACHE="$PWD/target/mutants-base/$BASE"
+mkdir -p "$CACHE"
+files="$(cut -d: -f1 "$MISSED" | sort -u)"
+todo=()
+while IFS= read -r file; do
+  if git cat-file -e "$BASE:$file" 2>/dev/null &&
+    [ ! -f "$CACHE/${file//\//__}.missed" ]; then
+    todo+=("$file")
+  fi
+done <<<"$files"
+
+if [ "${#todo[@]}" -ne 0 ]; then
+  echo "Mutating the same files on the base, to see what was missed already."
+  mkdir -p "$OUT/base-tree"
+  git archive "$BASE" -- Cargo.toml Cargo.lock crates | tar -x -C "$OUT/base-tree"
+  args=()
+  for file in "${todo[@]}"; do
+    args+=(--file "$file")
+  done
+  base_status=0
+  cargo mutants --dir "$OUT/base-tree" --package "$PACKAGE" "${args[@]}" \
+    --config "$PWD/.cargo/mutants.toml" \
+    --jobs "${MUTANTS_JOBS:-2}" --output "$OUT/base-run" || base_status=$?
+  if ! finished "$base_status"; then
+    echo "cargo mutants failed on the base (exit $base_status)."
+    exit "$base_status"
+  fi
+  for file in "${todo[@]}"; do
+    awk -v prefix="$file:" 'index($0, prefix) == 1' \
+      "$OUT/base-run/mutants.out/missed.txt" >"$CACHE/${file//\//__}.missed"
+  done
+fi
+
+: >"$OUT/base-missed.txt"
+while IFS= read -r file; do
+  cached="$CACHE/${file//\//__}.missed"
+  if [ -f "$cached" ]; then
+    cat "$cached" >>"$OUT/base-missed.txt"
+  fi
+done <<<"$files"
+
+# `comm` pairs lines one to one, so a second miss of the same kind is new.
+LC_ALL=C comm -23 \
+  <(key <"$MISSED" | LC_ALL=C sort) \
+  <(key <"$OUT/base-missed.txt" | LC_ALL=C sort) >"$OUT/new-keys.txt"
+# The lines of this run that carry a new key, with their line numbers.
+awk 'NR == FNR { new[$0] = 1; next }
+     { k = $0; sub(/:[0-9]+:[0-9]+:/, ":", k); if (k in new) print }' \
+  "$OUT/new-keys.txt" "$MISSED" >"$OUT/new-missed.txt"
+
+missed="$(wc -l <"$MISSED" | tr -d ' ')"
+new="$(wc -l <"$OUT/new-keys.txt" | tr -d ' ')"
+echo "Missed: $missed, of which already missed on the base: $((missed - new)), new: $new."
+if [ "$new" -ne 0 ]; then
+  cat "$OUT/new-missed.txt"
+  echo "Add a test of the behaviour for each new one. A line can appear more than"
+  echo "once when the base already missed some mutants of the same kind."
+  exit 2
+fi

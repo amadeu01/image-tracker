@@ -12,14 +12,21 @@ if [ ! -f "$dir/missed.txt" ]; then
   echo "No mutants were tested."
   exit 0
 fi
-for kind in missed timeout; do
-  echo "### $kind: $(wc -l <"$dir/$kind.txt" | tr -d ' ')"
+# $1 heading, $2 file of mutant names.
+show() {
+  [ -f "$2" ] || return 0
+  echo "### $1: $(wc -l <"$2" | tr -d ' ')"
   echo
-  if [ -s "$dir/$kind.txt" ]; then
+  if [ -s "$2" ]; then
     # The names hold code from the change: keep it inside the block.
     echo '```text'
-    tr -d '`' <"$dir/$kind.txt" | head -n 300
+    tr -d '`' <"$2" | head -n 300
     echo '```'
   fi
-done
+}
+
+out="${1}"
+show "New missed mutants (these fail)" "$out/new-missed.txt"
+show "All missed mutants, old ones included" "$dir/missed.txt"
+show "Hung the tests (reported, not a failure)" "$dir/timeout.txt"
 echo "caught: $(wc -l <"$dir/caught.txt" | tr -d ' ')"
