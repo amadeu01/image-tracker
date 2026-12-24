@@ -44,6 +44,8 @@ pub enum Command {
     Shot(String),
     /// Wait until a file beside the video has this in its name.
     WaitFile(String),
+    /// Open the file of this name beside the video, as the dialog would.
+    Open(String),
     /// Close the window now, as its close button would.
     Close,
     /// Print every painted text and where it is, for writing a script.
@@ -140,6 +142,7 @@ fn command(source: &str) -> Result<Command, String> {
             .ok_or_else(|| format!("unknown key {argument:?}")),
         "shot" => Ok(Command::Shot(text()?)),
         "waitfile" => Ok(Command::WaitFile(text()?)),
+        "open" => Ok(Command::Open(text()?)),
         "close" => alone(Command::Close),
         "texts" => alone(Command::Texts),
         _ => Err(format!("unknown command `{name}`")),
@@ -192,6 +195,13 @@ mod tests {
                 Command::Advances(10, 760, 924),
             ]
         );
+    }
+
+    #[test]
+    fn reads_the_name_of_a_file_to_open() {
+        let steps = parse("open my clip.mp4").expect("parse");
+        assert_eq!(steps[0].command, Command::Open("my clip.mp4".into()));
+        assert!(parse("open").is_err());
     }
 
     #[test]

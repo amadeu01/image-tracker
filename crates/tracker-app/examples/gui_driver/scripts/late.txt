@@ -1,5 +1,5 @@
 # The bar search ends while a Seed is being placed: the picture stays where it
-# was, so a click aimed before the banner changed still lands on its spot.
+# was, so a click aimed before the card changed still lands on its spot.
 waitfor Place Seed
 waitpicture
 click Place Seed

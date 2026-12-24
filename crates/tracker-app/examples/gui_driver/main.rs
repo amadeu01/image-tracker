@@ -3,6 +3,9 @@
 //!
 //! `gui_driver <video> <script> <screenshot-dir>`
 //!
+//! With a folder for a video the window opens without one. `GUI_WINDOW`
+//! (`900x600`) sets the size of the window.
+//!
 //! Input is injected through eframe's `raw_input_hook` and the screenshots
 //! are the app's own rendering, so no screen or accessibility permission is
 //! needed. The video's folder gets the app's exports and `HOME` its settings:
@@ -28,6 +31,9 @@ use script::{Command, Step};
 const STEP_TIMEOUT_SECONDS: u64 = 180;
 /// How long the window may go without drawing a frame.
 const STALL_TIMEOUT: u64 = 30;
+/// How long the window may be open, unless `GUI_RUN_TIMEOUT` (seconds) says
+/// otherwise.
+const RUN_TIMEOUT_SECONDS: u64 = 300;
 
 /// How the run ended; `None` while it has not.
 type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
@@ -261,6 +267,10 @@ impl Driver {
                 }
                 true
             }
+            Command::Open(name) => {
+                self.app.open_video(self.video_dir.join(name));
+                true
+            }
             Command::Close => {
                 self.at = self.steps.len();
                 true
@@ -471,6 +481,42 @@ fn watch_for_a_stall(frames_drawn: Arc<AtomicU64>) {
     });
 }
 
+/// Ends the process after `limit`, or when whoever started it is gone, so that
+/// a window nobody looks after does not stay open and keep its memory.
+fn never_stay_behind(limit: Duration) {
+    let started = Instant::now();
+    let starter = parent_process();
+    std::thread::spawn(move || {
+        let why = loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if started.elapsed() > limit {
+                break format!("the script took more than {limit:?}");
+            }
+            if parent_process() != starter {
+                break "whoever started this is gone".to_string();
+            }
+        };
+        eprintln!("FAILED: {why}");
+        std::process::exit(4);
+    });
+}
+
+#[cfg(unix)]
+fn parent_process() -> Option<u32> {
+    Some(std::os::unix::process::parent_id())
+}
+
+#[cfg(not(unix))]
+fn parent_process() -> Option<u32> {
+    None
+}
+
+/// The seconds in the variable `name`, if it is set to a number.
+fn seconds_from(name: &str, default: u64) -> Duration {
+    let set = std::env::var(name).ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(set.unwrap_or(default))
+}
+
 /// Everything read from the command line before a window is opened.
 fn prepare(args: &[String]) -> Result<(TrackerApp, Vec<Step>, PathBuf, PathBuf), String> {
     let [video, script, out] = args else {
@@ -480,6 +526,9 @@ fn prepare(args: &[String]) -> Result<(TrackerApp, Vec<Step>, PathBuf, PathBuf),
     let text = std::fs::read_to_string(script).map_err(|e| format!("cannot read {script}: {e}"))?;
     let steps = script::parse(&text).map_err(|e| format!("{script}: {e}"))?;
     std::fs::create_dir_all(out).map_err(|e| format!("cannot create {out}: {e}"))?;
+    if video.is_dir() {
+        return Ok((TrackerApp::empty(), steps, video, PathBuf::from(out)));
+    }
     let metadata =
         ffprobe::probe(&video).map_err(|e| format!("cannot open {}: {e}", video.display()))?;
     let video_dir = video
@@ -495,19 +544,28 @@ fn prepare(args: &[String]) -> Result<(TrackerApp, Vec<Step>, PathBuf, PathBuf),
     ))
 }
 
+/// `GUI_WINDOW`, else the size the app has at first.
+fn window_size() -> Result<[f32; 2], String> {
+    let Ok(wanted) = std::env::var("GUI_WINDOW") else {
+        return Ok([1280.0, 820.0]);
+    };
+    wanted
+        .split_once('x')
+        .and_then(|(width, height)| Some([width.parse().ok()?, height.parse().ok()?]))
+        .ok_or_else(|| format!("GUI_WINDOW is not a size like 900x600: {wanted}"))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (app, steps, video_dir, out) = match prepare(&args) {
+    let ready = prepare(&args).and_then(|ready| Ok((ready, window_size()?)));
+    let ((app, steps, video_dir, out), window) = match ready {
         Ok(ready) => ready,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    let step_timeout = std::env::var("GUI_STEP_TIMEOUT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(STEP_TIMEOUT_SECONDS);
+    never_stay_behind(seconds_from("GUI_RUN_TIMEOUT", RUN_TIMEOUT_SECONDS));
     let outcome: Outcome = Arc::default();
     let frames_drawn: Arc<AtomicU64> = Arc::default();
     watch_for_a_stall(Arc::clone(&frames_drawn));
@@ -517,7 +575,7 @@ fn main() -> ExitCode {
         at: 0,
         sent: false,
         since: Instant::now(),
-        step_timeout: Duration::from_secs(step_timeout),
+        step_timeout: seconds_from("GUI_STEP_TIMEOUT", STEP_TIMEOUT_SECONDS),
         seen: None,
         changed_at: Instant::now(),
         changes: 0,
@@ -535,7 +593,7 @@ fn main() -> ExitCode {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size(window)
             .with_active(false),
         ..Default::default()
     };

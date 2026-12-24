@@ -1,0 +1,34 @@
+# From the open video to the saved files with the card's buttons alone, and on
+# the way a file that is not there.
+waitpicture
+open missing.mp4
+waitfor This video can't be opened
+shot 1-cannot-open
+click Back to my video
+waitfor Yes, that's my bar
+waitpicture
+click Yes, that's my bar
+waitfor Which lift is this?
+click Squat
+waitfor Set the scale or start tracking
+click Set the scale
+waitfor Click the top edge of the plate
+video 276,120
+waitfor Now click the bottom edge
+click Undo first click
+waitfor Click the top edge of the plate
+video 276,120
+waitfor Now click the bottom edge
+video 276,210
+waitfor Scale set: 0.450 m is 90 px
+shot 2-scale-set
+click Track the set
+waitfor 1 rep so far
+click Pause
+waitfor Tracking is paused
+shot 3-paused
+click Go on
+waitfile clip.overlay.mp4
+waitgone Saving your files
+stat REPS = 3
+shot 4-results
