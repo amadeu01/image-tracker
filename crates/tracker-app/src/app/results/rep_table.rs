@@ -13,6 +13,8 @@ use crate::app::state::{format_clip_time, AppState};
 
 /// Rep-table row height (design mock: ~26px rows for comfortable click targets).
 const REP_ROW_HEIGHT: f32 = 25.0;
+/// Two lines: a column's name and its unit.
+const HEADER_HEIGHT: f32 = 28.0;
 /// ▶ button width, right-aligned in each row.
 const REP_PLAY_WIDTH: f32 = 24.0;
 
@@ -83,6 +85,16 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         selected: bool,
     }
 
+    let calibrated = state
+        .results
+        .as_ref()
+        .is_some_and(|r| matches!(r.unit, Some(tracker_core::VelocityUnit::MetersPerSecond)));
+    let (depth_header, peak_header, mean_header) = if calibrated {
+        ("DEPTH\nm", "PEAK V\nm/s", "MEAN V\nm/s")
+    } else {
+        ("DEPTH\npx", "PEAK V\npx/s", "MEAN V\npx/s")
+    };
+
     let rows: Vec<Row> = {
         let Some(results) = &state.results else {
             return;
@@ -93,10 +105,6 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         }
         // Uncalibrated (px) values render as whole pixels, calibrated
         // (m, m/s) with 2 decimals — the mock's `fmtV`/`fmtD`.
-        let calibrated = matches!(
-            results.unit,
-            Some(tracker_core::VelocityUnit::MetersPerSecond)
-        );
         let fmt = |v: f64| {
             if calibrated {
                 format!("{v:.2}")
@@ -139,16 +147,19 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
 
     // Header row: uppercase weak labels at responsive column offsets, each
     // hoverable for its 19.4 education tooltip.
+    // The unit goes under the name, so the columns stay narrow.
     let headers: [(&str, &str); 6] = [
         ("#", "Rep number (1-based)."),
-        ("DEPTH", education::TIP_DEPTH),
-        ("PEAK V", education::TIP_PEAK_V),
-        ("MEAN V", education::TIP_MEAN_V),
+        (depth_header, education::TIP_DEPTH),
+        (peak_header, education::TIP_PEAK_V),
+        (mean_header, education::TIP_MEAN_V),
         ("LOSS", education::TIP_LOSS),
         ("TIME", education::TIP_TIME),
     ];
-    let (header_rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+    let (header_rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), HEADER_HEIGHT),
+        egui::Sense::hover(),
+    );
     let col_x = rep_col_offsets(header_rect.width());
     let has_time = show_time_column(header_rect.width());
     let header_painter = ui.painter_at(header_rect);
@@ -164,13 +175,19 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
         if i == 5 && !has_time {
             continue;
         }
-        header_painter.text(
-            egui::pos2(header_rect.left() + x, header_rect.center().y),
-            col_align[i],
-            label,
+        // A galley of its own, so that both lines align to the column's edge.
+        let mut text = egui::text::LayoutJob::simple(
+            label.to_string(),
             egui::FontId::monospace(9.5),
             weak_color,
+            f32::INFINITY,
         );
+        text.halign = col_align[i].x();
+        let galley = header_painter.layout_job(text);
+        // The galley is placed by the edge it is aligned to; names stand on
+        // the first line whether or not they have a unit under them.
+        let pos = egui::pos2(header_rect.left() + x, header_rect.top() + 3.0);
+        header_painter.galley(pos, galley, weak_color);
         let (cell_left, cell_right) = match i {
             0 => (0.0, (col_x[1] - 32.0).max(col_x[0] + 18.0)),
             1..=4 => {

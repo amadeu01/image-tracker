@@ -1,0 +1,25 @@
+# Open, seed, track to the end, see the results.
+waitfor Place Seed
+waitpicture
+shot 1-opened
+waitfor Place Seed
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+shot 2-seeded
+click Track
+waitfor Finish
+# A first rep counted while the run is still going.
+waitfor rep 2 in progress
+shot 3-live
+waitfor Re-track
+waitfor Exports written next
+# What only the right run shows: three reps, when the last one was, and every
+# frame from the seed tracked.
+stat REPS = 3
+stat SET TIME = 10.0s
+waitfor 0:17.0–0:19.8
+waitfor 899 frames processed
+shot 4-results

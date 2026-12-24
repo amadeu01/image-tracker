@@ -21,22 +21,23 @@
 mod benchmark;
 mod jobs;
 mod review;
+mod rewrite;
 mod session;
 mod shutdown;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod units_tests;
 
-// `ResultsQuality`/`clip_loop_next_frame` aren't currently read from outside
-// `state::review` (nothing else needs the un-derived quality struct or the
-// clip-loop stepper directly), but both were public at `state::`'s top
-// level before this split — re-exported here for path stability even though
-// that makes them currently-unused imports from this binary crate's PoV.
+// `ResultsQuality` isn't currently read from outside `state::review`
+// (nothing else needs the un-derived quality struct directly), but it was
+// public at `state::`'s top level before this split — re-exported here for
+// path stability even though that makes it a currently-unused import from
+// this binary crate's PoV.
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
-pub use review::{
-    clip_loop_next_frame, format_clip_time, DisplayMode, ResultsQuality, SessionResults,
-};
+pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::VecDeque;
@@ -279,8 +280,16 @@ pub struct AppState {
     /// clicked and the segment accepted. `None` until then; overwritten each
     /// time a new pair is completed.
     pub calibration: Option<tracker_core::Calibration>,
-    /// The Calibration the last auto-export wrote its files with.
+    /// The Calibration the data files were last written with, whole.
     exported_calibration: Option<tracker_core::Calibration>,
+    /// The Calibration the overlay video was made with: the reps it marks
+    /// depend on it, and only a run writes it.
+    overlay_calibration: Option<tracker_core::Calibration>,
+    /// The Calibration a running rewrite of the data files uses.
+    rewriting_calibration: Option<tracker_core::Calibration>,
+    /// Set from the start of a rewrite until one writes every file: until
+    /// then the data files may be of two Calibrations.
+    data_files_unsettled: bool,
     /// The two points of the most recently completed calibration pair
     /// (success or failure), so the UI can draw a line between them even
     /// after the pair has reset for a potential third click.
@@ -380,6 +389,8 @@ pub struct AppState {
     /// `results` on retrack/new session/discard (a stale index into a new
     /// run's reps would silently select the wrong rep).
     pub selected_rep: Option<usize>,
+    /// Why the last rep clip could not be played.
+    playback_error: Option<String>,
     /// The rep whose *clip* is active (13.3's ▶ per-rep playback) — drives
     /// the scrub bar's in/out markers, which 13.2 already draws. Distinct
     /// from `selected_rep` per the design mock: clicking a segment/row
@@ -411,6 +422,9 @@ impl AppState {
             run_seed: None,
             calibration: None,
             exported_calibration: None,
+            overlay_calibration: None,
+            rewriting_calibration: None,
+            data_files_unsettled: false,
             last_calibration_segment: None,
             status: String::new(),
             job: Job::Idle,
@@ -430,6 +444,7 @@ impl AppState {
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
+            playback_error: None,
             show_path: false,
         }
     }
@@ -458,6 +473,7 @@ impl AppState {
         self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
+        self.playback_error = None;
     }
 
     /// The workflow step the guide should currently highlight (task 7.2):
@@ -521,10 +537,14 @@ impl AppState {
             Phase::ComputingMetrics => return "Computing metrics…".to_string(),
             // Calibrating a finished run needs the click instructions below.
             Phase::Review if !matches!(self.mode, Mode::Calibrating { .. }) => {
+                if let Some(why) = self.playback_error() {
+                    return format!("Could not play the rep clip: {why}");
+                }
                 if let Some(kind) = self.exporting_kind() {
                     let what = match kind {
                         ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
                         ExportKind::RepClips => "Exporting rep clips…",
+                        ExportKind::DataRewrite => "Rewriting CSV/JSON…",
                     };
                     if let Some(first_err) = self.export_errors.first() {
                         return format!("Done — {what} (error: {first_err})");

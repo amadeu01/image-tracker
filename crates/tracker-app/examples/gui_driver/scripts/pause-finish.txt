@@ -1,0 +1,26 @@
+# Pause a run, then finish it with what it has.
+waitfor Place Seed
+frame 300
+click Place Seed
+wait 0.3
+video 243,120
+waitfor seed: (243
+click Track
+# Let a whole rep go by, so that there is something to keep.
+waitfor rep 2 in progress
+click Pause
+waitfor Resume
+# Let what was already on its way arrive, then nothing more may.
+wait 0.5
+still 2
+shot 1-paused
+click Finish
+waitfor Re-track
+waitgone Pause
+# The run ended where it was, with the first rep and nothing after it.
+stat REPS = 1
+waitfor 0:09.8
+still 1
+wait 0.5
+shot 2-finished
+waitfor Exports written next
