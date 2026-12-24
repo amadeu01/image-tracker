@@ -173,6 +173,18 @@ fn lost_and_found_again() {
 }
 
 #[test]
+fn a_bar_placed_by_hand_is_said_to_be_lost_too() {
+    let mut app = with_bar(228);
+    set_scale(&mut app, 134.0);
+    let path = with_gaps(&two_rep_bar_path(), &[5, 12]);
+    finish_run(state(&mut app), path);
+    let card = guidance(&app);
+    assert_eq!(card.title, "Look at 2 moments");
+    // The person chose where to start.
+    assert!(card.also.is_empty(), "{:?}", card.also);
+}
+
+#[test]
 fn a_run_that_ended_with_the_bar_lost_does_not_say_it_was_found() {
     let mut app = squats();
     state(&mut app).tracking_run_mut().session_state = Some(SessionState::Lost);

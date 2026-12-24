@@ -176,19 +176,12 @@ impl AppState {
         counting_starts_late(frame, self.metadata.fps_num, self.metadata.fps_den).then_some(frame)
     }
 
-    /// For results of a run from the Seed the search proposed: how often the
-    /// bar was lost on the way. A Seed placed by hand is a manual run, watched
-    /// by the person who placed it.
+    /// How often the bar was lost on the way to the results on screen.
     pub fn times_lost(&self) -> u64 {
-        let (Some(results), Some(start)) = (&self.results, &self.run_start) else {
-            return 0;
-        };
-        let proposed = start.answer.as_ref().map(|a| a.proposed);
-        if proposed != Some(start.seed) {
-            return 0;
-        }
-        let quality = &results.quality;
-        times_lost(quality.gap_count, quality.reseed_count, self.gave_up())
+        self.results.as_ref().map_or(0, |results| {
+            let quality = &results.quality;
+            times_lost(quality.gap_count, quality.reseed_count, self.gave_up())
+        })
     }
 
     /// Whether the run ended because the tracker no longer trusted itself.
@@ -460,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
+    fn a_run_says_that_the_bar_was_lost() {
         let video = TempVideo::new("lift-bar-lost");
         let mut state = AppState::new(video.path.clone(), meta(Some(30)));
         search(&mut state, proposal(LiftType::Deadlift, None));
@@ -470,9 +463,9 @@ mod tests {
         assert_eq!(state.times_lost(), 3);
         let problems = card(&mut state).problems();
         assert!(problems.contains(&"Look at 3 moments".to_string()));
-        // A Seed placed by hand is a manual run.
+        // From a Seed placed by hand too.
         state.run_start.as_mut().unwrap().answer = None;
-        assert_eq!(state.times_lost(), 0);
+        assert_eq!(state.times_lost(), 3);
     }
 
     #[test]
