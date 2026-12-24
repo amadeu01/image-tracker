@@ -1295,4 +1295,286 @@ mod tests {
             );
         }
     }
+
+    fn at(fps: f64) -> SeedProposalConfig {
+        SeedProposalConfig::builder().frames_per_second(fps).build()
+    }
+
+    #[test]
+    fn a_circle_without_a_size_beside_a_good_plate_changes_nothing() {
+        let good = to_frames(rising(0, 30, 3.0));
+        let mut spoiled = good.clone();
+        for f in &mut spoiled {
+            for radius in [f64::NAN, 0.0, -5.0, f64::INFINITY] {
+                f.candidates.push(cand(300.0, Y0, radius));
+            }
+            f.candidates.push(cand(f64::NAN, Y0, R));
+        }
+        assert_eq!(propose_seed(&spoiled, &cfg()), propose_seed(&good, &cfg()));
+    }
+
+    /// Heights above the start, one per sample: `moves` are numbers of samples
+    /// and the height reached in them.
+    fn heights(moves: &[(usize, f64)]) -> Vec<f64> {
+        let mut out = vec![0.0];
+        for &(n, to) in moves {
+            let from = out[out.len() - 1];
+            out.extend((1..=n).map(|i| from + (to - from) * i as f64 / n as f64));
+        }
+        out
+    }
+
+    /// A plate at `x`, in plate diameters, going through `heights`.
+    fn plate_at(x: f64, heights: &[f64]) -> Vec<Option<PlateCandidate>> {
+        let at = |h: &f64| Some(cand(300.0 + x * D, Y0 - h * D, R));
+        heights.iter().map(at).collect()
+    }
+
+    /// Several circles in one clip, sampled every fourth picture.
+    fn clip(circles: &[Vec<Option<PlateCandidate>>]) -> Vec<FrameDetections> {
+        let samples = circles.iter().map(Vec::len).max().unwrap_or(0);
+        let seen = |k: usize| {
+            let in_sample = |c: &Vec<Option<PlateCandidate>>| c.get(k).cloned().flatten();
+            circles.iter().filter_map(in_sample).collect()
+        };
+        (0..samples).map(|k| frame(k as u64 * 4, seen(k))).collect()
+    }
+
+    /// The same circle, not found in the samples `at`.
+    fn hidden(
+        mut circle: Vec<Option<PlateCandidate>>,
+        at: impl IntoIterator<Item = usize>,
+    ) -> Vec<Option<PlateCandidate>> {
+        for k in at {
+            circle[k] = None;
+        }
+        circle
+    }
+
+    /// The number on the screen: 40 % for a track of four seconds, 40 % for a
+    /// way of two plates and 20 % for a plate found in every sample. Another
+    /// thing moving elsewhere takes up to half of it away.
+    #[test]
+    fn confidence_is_full_for_a_clear_bar_and_low_for_a_doubtful_one() {
+        let pull = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0)]));
+        let pull_and_down = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0), (20, 0.0)]));
+        let short = plate_at(0.0, &heights(&[(19, 1.0)]));
+        let short = hidden(short, [3, 7, 11, 14, 17]);
+        let beside = |x: f64, plates: f64| plate_at(x, &heights(&[(10, 0.0), (20, plates)]));
+        let ring = |c: &Option<PlateCandidate>| {
+            let c = c.as_ref()?;
+            Some(cand(c.center.x + 0.2 * D, c.center.y, 0.8 * R))
+        };
+        let sparse = plate_at(4.0, &heights(&[(14, 0.0), (16, 3.0)]));
+        let sparse = hidden(sparse, (0..30).filter(|k| k % 5 < 2));
+        for (what, circles, expected) in [
+            ("a clear pull", vec![pull.clone()], 1.0),
+            ("a pull and the way down", vec![pull_and_down], 1.0),
+            (
+                "two rings of one plate",
+                vec![pull.clone(), pull.iter().map(ring).collect()],
+                1.0,
+            ),
+            (
+                "something moves less than half as far",
+                vec![pull.clone(), beside(4.0, 0.9)],
+                1.0,
+            ),
+            (
+                "short, one plate, found in 15 of 20 samples",
+                vec![short.clone()],
+                0.2 + 0.2 + 0.15,
+            ),
+            (
+                "the same, and something else goes 0.8 plates",
+                vec![short, plate_at(4.0, &heights(&[(19, 0.8)]))],
+                (0.2 + 0.2 + 0.15) * 0.6,
+            ),
+            (
+                "the next plate goes the same way",
+                vec![pull.clone(), beside(1.0, 2.0)],
+                0.5,
+            ),
+            (
+                "something sparse goes farther",
+                vec![pull.clone(), sparse],
+                0.5,
+            ),
+            (
+                "something close starts with the bar and stops half way",
+                vec![beside(0.0, 2.7), beside(0.5, 1.35)],
+                0.75,
+            ),
+        ] {
+            let p = propose_seed(&clip(&circles), &cfg()).unwrap();
+            assert!((p.position.x - 300.0).abs() < 1e-9, "{what}: {p:?}");
+            assert!(
+                (p.confidence - expected).abs() < 1e-9,
+                "{what}: {} instead of {expected}",
+                p.confidence
+            );
+        }
+    }
+
+    #[test]
+    fn the_plate_is_as_large_as_half_of_its_circles() {
+        let mut circle = plate_at(0.0, &heights(&[(10, 0.0), (29, 3.0)]));
+        for (k, c) in circle.iter_mut().flatten().enumerate() {
+            c.radius_px = if k % 2 == 0 { 57.0 } else { 63.0 };
+        }
+        let p = propose_seed(&clip(&[circle]), &cfg()).unwrap();
+        assert!((p.plate_diameter_px - D).abs() < 1e-9, "{p:?}");
+    }
+
+    #[test]
+    fn a_plate_that_only_rocks_is_no_lift() {
+        let rocking = |plates: f64| heights(&[(10, 0.0), (8, plates), (8, 0.0), (8, plates)]);
+        assert!(propose_seed(&clip(&[plate_at(0.0, &rocking(0.45))]), &cfg()).is_none());
+        assert!(propose_seed(&clip(&[plate_at(0.0, &rocking(0.55))]), &cfg()).is_some());
+    }
+
+    #[test]
+    fn a_plate_hidden_for_up_to_1_2_seconds_is_still_the_same_plate() {
+        // Neither the way before nor the one after is enough for a deadlift.
+        let pull = plate_at(0.0, &heights(&[(10, 0.0), (30, 1.8)]));
+        for (samples, lift) in [(9, LiftType::Deadlift), (10, LiftType::Unknown)] {
+            let circle = hidden(pull.clone(), 21..21 + samples);
+            let p = propose_seed(&clip(&[circle]), &cfg()).unwrap();
+            assert_eq!(p.lift.lift, lift, "{samples} samples: {p:?}");
+        }
+    }
+
+    #[test]
+    fn after_it_was_hidden_the_bar_is_the_circle_that_fits_best() {
+        // The pull has begun by then and the plate looks 3 % larger. Another
+        // one, of just the size before, is put down three plates away.
+        let mut bar = plate_at(0.0, &heights(&[(14, 0.0), (5, 0.4), (16, 2.2)]));
+        for circle in bar[19..].iter_mut().flatten() {
+            circle.radius_px *= 1.03;
+        }
+        let other = hidden(plate_at(3.0, &[0.0; 36]), 0..19);
+        let p = propose_seed(&clip(&[hidden(bar, 15..19), other]), &cfg()).unwrap();
+        assert_eq!(p.lift.lift, LiftType::Deadlift, "{p:?}");
+    }
+
+    #[test]
+    fn a_plate_seen_elsewhere_after_the_bar_is_gone_is_not_the_bar() {
+        let bar = plate_at(0.0, &heights(&[(14, 0.0), (20, 2.2)]));
+        // Farther away than a bar gets in the time between.
+        for (fps, x) in [(30.0, 5.0), (60.0, 1.0)] {
+            let other = hidden(plate_at(x, &[-1.0; 60]), 0..39);
+            let p = propose_seed(&clip(&[bar.clone(), other]), &at(fps)).unwrap();
+            assert_eq!(p.lift.lift, LiftType::Deadlift, "at {fps} fps: {p:?}");
+        }
+    }
+
+    #[test]
+    fn a_bar_going_up_is_a_deadlift_only_after_a_second_at_rest() {
+        // Otherwise it may be a squat seen from its lowest point on.
+        for (rest, lift) in [(3, LiftType::Unknown), (8, LiftType::Deadlift)] {
+            let bar = plate_at(0.0, &heights(&[(rest, 0.0), (22, 2.2)]));
+            let p = propose_seed(&clip(&[bar]), &cfg()).unwrap();
+            assert_eq!(p.lift.lift, lift, "{rest} samples: {p:?}");
+        }
+    }
+
+    #[test]
+    fn a_hub_seen_now_and_then_is_not_the_bar_but_one_seen_nearly_always_is() {
+        for (hub_missing_in, dx) in [(2, 0.0), (6, 7.0)] {
+            let mut circle = plate_at(0.0, &heights(&[(10, 0.0), (20, 2.0)]));
+            for (k, c) in circle.iter_mut().flatten().enumerate() {
+                let hub = Point::new(c.center.x + 7.0, c.center.y);
+                c.sleeve_end = (k % hub_missing_in != 1).then_some(hub);
+            }
+            let p = propose_seed(&clip(&[circle]), &cfg()).unwrap();
+            assert!((p.position.x - 300.0 - dx).abs() < 1e-9, "{p:?}");
+        }
+    }
+
+    /// A bar carried in from the side, moved as in `before`, and squatted.
+    fn walk_and_squat(before: &[(usize, f64)], size_at_first: f64) -> Vec<FrameDetections> {
+        let walk = 12;
+        let moves = [&[(walk, 0.0)], before, &[(10, -1.5), (10, 0.0)]].concat();
+        let mut circle = plate_at(0.0, &heights(&moves));
+        for (k, c) in circle.iter_mut().flatten().enumerate() {
+            let to_go = 1.0 - (k as f64 / walk as f64).min(1.0);
+            c.center.x += 4.0 * D * to_go;
+            c.radius_px *= 1.0 - (1.0 - size_at_first) * to_go;
+        }
+        clip(&[circle])
+    }
+
+    #[test]
+    fn a_short_halt_is_no_rest_to_start_from() {
+        // 0.9 s: the bar is followed from where it came in.
+        let p = propose_seed(&walk_and_squat(&[(6, 0.0)], 1.0), &cfg()).unwrap();
+        assert_eq!((p.frame_index, p.position.x), (0, 300.0 + 4.0 * D));
+        // 1.5 s: it starts where the bar came to stand.
+        let p = propose_seed(&walk_and_squat(&[(10, 0.0)], 1.0), &cfg()).unwrap();
+        assert_eq!((p.frame_index, p.position.x), (12 * 4, 300.0));
+    }
+
+    #[test]
+    fn a_plate_that_grows_as_it_comes_closer_is_followed_from_its_first_picture() {
+        for before in [&[][..], &[(3, -0.6), (3, 0.0)]] {
+            let p = propose_seed(&walk_and_squat(before, 0.75), &cfg()).unwrap();
+            assert_eq!((p.frame_index, p.position.x), (0, 300.0 + 4.0 * D));
+        }
+    }
+
+    #[test]
+    fn the_set_starts_with_its_first_whole_rep() {
+        // Lifted out of the rack with a dip of 0.6 plates, then one rep of
+        // just one plate and one of 1.5.
+        let bar = heights(&[
+            (8, 0.0),
+            (3, -0.6),
+            (3, 0.0),
+            (10, 0.0),
+            (5, -1.0),
+            (5, 0.0),
+            (10, 0.0),
+            (6, -1.5),
+            (6, 0.0),
+        ]);
+        let p = propose_seed(&clip(&[plate_at(0.0, &bar)]), &cfg()).unwrap();
+        assert_eq!(p.frame_index, 13 * 4, "at rest again after the dip");
+    }
+
+    #[test]
+    fn the_plate_beside_the_bar_is_not_taken_for_it_where_the_bar_is_hidden() {
+        // A shorter rep comes before the one that the bar is found by.
+        let bar = heights(&[(10, 0.0), (10, 1.4), (10, 0.0), (10, 0.0), (20, 2.0)]);
+        // Farther than a bar gets from one sample to the next.
+        for (fps, x) in [(30.0, 0.6), (60.0, 0.3)] {
+            let beside = plate_at(x, &vec![0.0; bar.len()]);
+            let bar = hidden(plate_at(0.0, &bar), [6]);
+            let p = propose_seed(&clip(&[bar, beside]), &at(fps)).unwrap();
+            assert_eq!((p.frame_index, p.position.x), (0, 300.0), "at {fps} fps");
+        }
+    }
+
+    #[test]
+    fn a_fast_pull_and_a_drop_are_one_lift_at_any_frame_rate() {
+        // In plates and seconds: up at 3.3 a second, then dropped, which ends
+        // at nearly 6.
+        let height = |t: f64| {
+            let up = (3.3 * (t - 1.5)).clamp(0.0, 2.5);
+            (up - 3.5 * (t - 2.9).max(0.0).powi(2)).max(0.0)
+        };
+        for fps in [24.0, 30.0, 60.0] {
+            let until = |seconds: f64| {
+                let times = (0..).map(|k| k as f64 * 4.0 / fps);
+                let bar: Vec<f64> = times.take_while(|t| *t < seconds).map(height).collect();
+                propose_seed(&clip(&[plate_at(0.0, &bar)]), &at(fps)).unwrap()
+            };
+            let whole = until(6.0);
+            assert_eq!(whole.lift.lift, LiftType::Deadlift, "at {fps} fps");
+            assert_eq!(whole.confidence, 1.0, "at {fps} fps");
+            // Two of the four seconds that a track needs.
+            let half = until(2.0);
+            let expected = 0.2 + 0.4 * height(2.0) / 2.0 + 0.2;
+            assert!((half.confidence - expected).abs() < 0.12, "{half:?}");
+        }
+    }
 }
