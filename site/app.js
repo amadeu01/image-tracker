@@ -83,7 +83,7 @@ const state = {
   showFullPath: false,
   mode: 'results',
   stopThresholdPct: 20,
-  playing: true,
+  playing: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   animT: 0.68,
 };
 

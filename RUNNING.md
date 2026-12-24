@@ -441,10 +441,12 @@ result.
    panel's events list appends entries (tracking started, any reseed
    pauses/resumes); the guide advances to step 4 while running, then step 5
    ("Review") once done.
-6. **Occlusion / reseed** — if the bar is lost for long enough (or use a clip
-   known to lose tracking), tracking pauses.
-   *Expected*: status turns to "paused" (yellow), a "click a new seed"
-   prompt appears; clicking a new seed point on the paused frame + "Resume"
+6. **Occlusion / reseed** — use a clip known to lose tracking. By default
+   tracking continues by itself from the last tracked position.
+   *Expected*: the events list logs "auto-resumed" and the run goes on. Then
+   untick "Auto-resume on brief loss" (Tracking settings) and track again.
+   *Expected*: tracking pauses, the status turns to "paused" (yellow) and asks
+   for a new seed; clicking a new seed point on the paused frame + "Resume"
    continues tracking and the events list logs the pause/resume.
 7. **CLI track** — run the headless command from a terminal, e.g.:
 
