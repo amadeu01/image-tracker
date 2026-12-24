@@ -851,9 +851,9 @@ mod tests {
             })
             .collect();
         for k in 0..60u64 {
-            // Down 1.0 plate over 30 frames, then back up.
+            // Down 1.3 plates over 30 frames, then back up.
             let t = if k < 30 { k } else { 60 - k } as f64 / 30.0;
-            pts.push((12 + k, cand(300.0, Y0 + t * D, R)));
+            pts.push((12 + k, cand(300.0, Y0 + 1.3 * t * D, R)));
         }
         let p = propose_seed(&to_frames(pts), &cfg()).unwrap();
         assert!(p.frame_index < 12, "got {}", p.frame_index);

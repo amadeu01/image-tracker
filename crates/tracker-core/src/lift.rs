@@ -69,7 +69,7 @@ impl LiftClassifierConfig {
         Self {
             deadlift_min_rise_plates: 1.0,
             deadlift_start_low_tolerance_plates: 0.25,
-            squat_min_depth_plates: 0.75,
+            squat_min_depth_plates: 1.2,
             squat_return_tolerance_plates: 0.35,
             cut_off_min_depth_plates: 0.75,
         }
@@ -84,7 +84,8 @@ impl LiftClassifierConfig {
     pub fn deadlift_start_low_tolerance_plates(&self) -> f64 {
         self.deadlift_start_low_tolerance_plates
     }
-    /// Minimum descent below the start for a squat.
+    /// Minimum descent below the start for a squat; a shorter one could be a
+    /// bench press.
     pub fn squat_min_depth_plates(&self) -> f64 {
         self.squat_min_depth_plates
     }
@@ -197,10 +198,15 @@ pub fn classify_lift(track: &[TrackPoint], config: &LiftClassifierConfig) -> Lif
             reason: format!("descends {dip:.2} plate diameters and returns near its start height"),
         };
     }
-    if dip > 0.0 && end_offset <= config.squat_return_tolerance_plates {
-        return unknown(
-            "dip-and-return range is below the squat floor; bench is not classified from a bar track alone",
-        );
+    if dip > config.deadlift_start_low_tolerance_plates
+        && end_offset <= config.squat_return_tolerance_plates
+    {
+        return LiftClassification {
+            hint: Some(LiftHint::SquatOrBench),
+            ..unknown(&format!(
+                "Squat or bench press: please choose (down and up {dip:.2} plate diameters)"
+            ))
+        };
     }
     unknown("track matches no known lift pattern")
 }
@@ -306,5 +312,24 @@ mod tests {
     fn two_pulls_with_the_whole_plate_in_the_picture_stay_a_deadlift() {
         let c = classify_lift(&track(&[500.0, 300.0, 60.0, 500.0, 60.0, 500.0]), &cfg());
         assert_eq!(c.lift, LiftType::Deadlift);
+    }
+
+    #[test]
+    fn a_down_and_up_path_under_1_2_plates_asks_squat_or_bench() {
+        // A made-up bench press: 0.8 plate diameters down and up, twice.
+        let bench = [300.0, 340.0, 380.0, 340.0, 300.0, 380.0, 302.0];
+        for ys in [&bench[..], &[300.0, 418.0, 300.0]] {
+            let c = classify_lift(&track(ys), &cfg());
+            assert_eq!(c.lift, LiftType::Unknown, "{}", c.reason);
+            assert_eq!(c.hint, Some(LiftHint::SquatOrBench));
+            assert!(c.reason.contains("bench"), "{}", c.reason);
+        }
+    }
+
+    #[test]
+    fn a_path_that_hardly_moves_or_does_not_come_back_has_no_hint() {
+        for ys in [&[300.0, 305.0, 300.0][..], &[300.0, 380.0, 380.0]] {
+            assert_eq!(classify_lift(&track(ys), &cfg()).hint, None);
+        }
     }
 }
