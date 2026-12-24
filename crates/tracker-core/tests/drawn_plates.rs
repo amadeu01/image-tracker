@@ -107,6 +107,7 @@ fn a_whole_plate_is_measured_to_a_tenth_of_a_pixel() {
                 let found = Picture::new(w).disc(circle, color).plate();
                 assert_is(&found, circle, 0.1);
                 assert!((found.score - WHOLE_RIM).abs() < 0.03, "{found:?}");
+                assert_eq!(found.sleeve_end, None);
             }
         }
     }
@@ -299,6 +300,21 @@ fn a_plate_behind_someone_leaning_before_it_is_measured_as_well() {
                     .lean((x, y), degrees, -past * r)
                     .plate();
                 assert_is(&found, (x, y, r), tolerance);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plate_without_a_hub_has_none() {
+    for w in WIDTHS {
+        for size in [0.126, 0.145, 0.18, 0.25] {
+            for step in 0..16 {
+                let shift = |k: i32| 0.77 * f64::from(k);
+                let (x, y, r) = scaled((0.45, 0.9, size), w);
+                let circle = (x + shift(step % 4), y + shift(step / 4), r);
+                let found = Picture::new(w).disc(circle, BLUE).plate();
+                assert_eq!(found.sleeve_end, None, "{circle:?}, {w} wide");
             }
         }
     }
