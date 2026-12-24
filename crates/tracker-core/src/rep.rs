@@ -283,9 +283,6 @@ pub(crate) struct Run {
 /// trailing incomplete reps (descent with no following ascent, or with an
 /// ascent still under way) are dropped.
 pub fn segment_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
-    if velocity.len() < 2 {
-        return Vec::new();
-    }
     down_first_reps(velocity, &label_runs(velocity, config), config)
 }
 
@@ -340,12 +337,10 @@ fn down_first_reps(
                     concentric_end: runs[j].end,
                 });
             }
-            i = j + 1;
-        } else {
-            // Descent with no following ascent: incomplete trailing rep,
-            // not emitted. Skip past whatever we scanned.
-            i = j;
         }
+        // Without a following ascent it is an incomplete trailing rep, which
+        // is not emitted.
+        i = j;
     }
 
     reps
@@ -478,12 +473,11 @@ pub fn segment_reps_for_lift(
 /// run are integrated, excluding sub-dead-band ramp tails — fine given the
 /// 40 px gate vs ~190 px real-rep margin.
 pub(crate) fn run_displacement(velocity: &[VelocitySample], run: &Run) -> f64 {
-    let mut displacement = 0.0;
-    for k in run.start..run.end {
-        let dt = (velocity[k + 1].t_seconds - velocity[k].t_seconds).max(0.0);
-        displacement += 0.5 * (velocity[k].vy + velocity[k + 1].vy) * dt;
-    }
-    displacement.abs()
+    let way = |w: &[VelocitySample]| {
+        0.5 * (w[0].vy + w[1].vy) * (w[1].t_seconds - w[0].t_seconds).max(0.0)
+    };
+    let ways = velocity[run.start..=run.end].windows(2).map(way);
+    ways.sum::<f64>().abs()
 }
 
 /// Groups a label sequence into contiguous runs.
@@ -588,6 +582,20 @@ mod tests {
             let top = reps[0].end_index();
             assert!(ys[top] < 110.0, "ends at the top, not at {}", ys[top]);
         }
+    }
+
+    #[test]
+    fn a_slip_from_one_picture_to_the_next_does_not_end_the_way_up_either() {
+        // Never slow enough in between to pass for a rest.
+        let mut vys = vec![200.0; 30];
+        vys.extend([-100.0; 10]);
+        vys.extend([60.0; 3]);
+        vys.extend([-200.0; 28]);
+        vys.extend([0.0; 30]);
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        assert_eq!(reps[0].end_index(), 70, "{reps:?}");
     }
 
     /// While no lift is chosen or named the results stay as they were before
