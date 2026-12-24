@@ -508,9 +508,13 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     )?;
     write_export(&reps_csv_path, &export_reps_csv(&metrics))?;
     write_export(&reps_json_path, &export_reps_json(&metrics))?;
-    if let Some(p) = write_run_sidecar(&args.out_dir, stem, &seed)? {
-        println!("run info (UNVERIFIED) -> {}", p.display());
-    }
+    let run_info = write_run_sidecar(&args.out_dir, stem, &seed)?;
+    let unverified = if seed.auto.is_some() {
+        " (UNVERIFIED)"
+    } else {
+        ""
+    };
+    println!("run info{unverified} -> {}", run_info.display());
     tracing::info!(
         csv_path = %csv_path.display(),
         json_path = %json_path.display(),
@@ -1215,19 +1219,30 @@ mod tests {
         assert_eq!(r.lift, tracker_core::LiftType::Unknown);
     }
 
+    fn sidecar(dir: &Path, stem: &str, seed: &ResolvedSeed) -> crate::run_info::RunInfo {
+        let path = write_run_sidecar(dir, stem, seed).unwrap();
+        crate::run_info::read_run_info(&path).unwrap().unwrap()
+    }
+
     #[test]
-    fn manual_run_writes_no_sidecar() {
-        let dir = std::env::temp_dir().join(format!("cli-nosidecar-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let r = ResolvedSeed {
-            frame_index: 0,
-            position: Point::new(0.0, 0.0),
-            lift: tracker_core::LiftType::Unknown,
-            auto: None,
-            lift_chosen: false,
-        };
-        assert_eq!(write_run_sidecar(&dir, "clip", &r).unwrap(), None);
-        assert!(!dir.join("clip.run.json").exists());
+    fn manual_run_records_that_no_lift_was_looked_for() {
+        let info = sidecar(&fresh_dir("nolift"), "clip", &manual_seed());
+        assert_eq!(info.lift, "unknown");
+        assert_eq!(info.lift_reason, crate::run_info::NOT_LOOKED_FOR);
+        assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
+        assert!(info.verified);
+        assert_eq!(info.detected_plate_px, None);
+    }
+
+    #[test]
+    fn a_chosen_lift_is_recorded_as_the_persons() {
+        for seed in [manual_seed(), auto_seed()] {
+            let seed = seed.choose(Some(tracker_core::LiftType::Bench));
+            let info = sidecar(&fresh_dir("person"), "clip", &seed);
+            assert_eq!(info.lift, "bench");
+            assert_eq!(info.lift_reason, crate::run_info::CHOSEN_BY_HAND);
+            assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::Person);
+        }
     }
 
     fn manual_seed() -> ResolvedSeed {
@@ -1263,41 +1278,26 @@ mod tests {
     }
 
     #[test]
-    fn manual_run_removes_a_stale_sidecar_for_its_stem() {
+    fn manual_run_replaces_a_stale_sidecar_for_its_stem() {
         let dir = fresh_dir("stale");
-        write_run_sidecar(&dir, "clip", &auto_seed()).unwrap();
-        assert!(dir.join("clip.run.json").exists());
-        assert_eq!(
-            write_run_sidecar(&dir, "clip", &manual_seed()).unwrap(),
-            None
-        );
-        assert!(!dir.join("clip.run.json").exists());
+        sidecar(&dir, "clip", &auto_seed());
+        assert_eq!(sidecar(&dir, "clip", &manual_seed()).lift, "unknown");
     }
 
     #[test]
     fn manual_run_leaves_other_stems_sidecars_alone() {
         let dir = fresh_dir("others");
-        write_run_sidecar(&dir, "other", &auto_seed()).unwrap();
-        write_run_sidecar(&dir, "clip", &manual_seed()).unwrap();
-        assert!(dir.join("other.run.json").exists());
-    }
-
-    #[test]
-    fn manual_run_with_no_sidecar_present_is_fine() {
-        let dir = fresh_dir("none");
-        assert_eq!(
-            write_run_sidecar(&dir, "clip", &manual_seed()).unwrap(),
-            None
-        );
+        sidecar(&dir, "other", &auto_seed());
+        sidecar(&dir, "clip", &manual_seed());
+        let other = crate::run_info::read_run_info(&dir.join("other.run.json"));
+        assert_eq!(other.unwrap().unwrap().lift, "deadlift");
     }
 
     #[test]
     fn auto_run_overwrites_an_existing_sidecar() {
         let dir = fresh_dir("overwrite");
         std::fs::write(dir.join("clip.run.json"), "stale").unwrap();
-        let p = write_run_sidecar(&dir, "clip", &auto_seed())
-            .unwrap()
-            .unwrap();
+        let p = write_run_sidecar(&dir, "clip", &auto_seed()).unwrap();
         let info = crate::run_info::read_run_info(&p).unwrap().unwrap();
         assert_eq!(info.seed_frame, 12);
     }
@@ -1318,12 +1318,13 @@ mod tests {
             }),
             lift_chosen: false,
         };
-        let p = write_run_sidecar(&dir, "clip", &r).unwrap().unwrap();
+        let p = write_run_sidecar(&dir, "clip", &r).unwrap();
         let info = crate::run_info::read_run_info(&p).unwrap().unwrap();
         assert_eq!(info.lift, "deadlift");
         assert!(!info.verified);
         assert_eq!(info.seed_frame, 12);
-        assert_eq!(info.detected_plate_px, 88.0);
+        assert_eq!(info.detected_plate_px, Some(88.0));
+        assert_eq!(info.lift_chosen_by, crate::run_info::ChosenBy::App);
         assert_eq!(info.seed, [3.0, 4.0]);
         assert_eq!(info.lift_reason, "rises from floor");
     }

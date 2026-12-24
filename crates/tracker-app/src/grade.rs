@@ -339,6 +339,13 @@ fn read_run_lift(points_csv: &Path) -> Result<String, String> {
         Ok(None) => return Err("no run info: export has no .run.json sidecar".into()),
         Err(e) => return Err(format!("unreadable run info: {e}")),
     };
+    // The check is of what the app named by itself.
+    if info.lift_chosen_by == crate::run_info::ChosenBy::Person {
+        return Err("the lift was chosen by hand".into());
+    }
+    if info.detected_plate_px.is_none() && info.lift == "unknown" {
+        return Err("the seed was placed by hand, so no lift was looked for".into());
+    }
     if let Some(rest) = info.lift.strip_prefix("unknown") {
         let reason = if info.lift_reason.is_empty() {
             rest.trim_start_matches([':', ' '])
@@ -618,6 +625,28 @@ mod tests {
             read_run_lift(&d.join("u.csv")),
             Err("unknown:ambiguous".to_string())
         );
+    }
+
+    #[test]
+    fn a_lift_the_app_did_not_name_is_not_graded() {
+        let d = temp_dir("by-hand");
+        for (stem, json, why) in [
+            (
+                "p",
+                r#"{"lift":"squat","lift_reason":"chosen by hand","lift_chosen_by":"person","verified":true,"seed_frame":1,"seed":[1.0,2.0]}"#,
+                "chosen by hand",
+            ),
+            (
+                "m",
+                r#"{"lift":"unknown","lift_reason":"r","lift_chosen_by":"app","verified":true,"seed_frame":1,"seed":[1.0,2.0]}"#,
+                "no lift was looked for",
+            ),
+        ] {
+            std::fs::write(d.join(format!("{stem}.run.json")), json).unwrap();
+            let run = read_run_lift(&d.join(format!("{stem}.csv")));
+            let line = lift_check("squat", &run);
+            assert!(line.starts_with("UNKNOWN") && line.contains(why), "{line}");
+        }
     }
 
     #[test]

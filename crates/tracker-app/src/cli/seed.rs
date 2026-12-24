@@ -8,6 +8,7 @@ use tracker_core::{LiftHint, LiftType, Point};
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
 use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE};
+use crate::run_info::{ChosenBy, RunInfo, CHOSEN_BY_HAND, NOT_LOOKED_FOR};
 
 /// What the auto pre-pass decided, beyond the seed itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,34 +119,34 @@ where
     })
 }
 
-/// Writes `<stem>.run.json` for auto runs. Manual runs write nothing
-/// (`Ok(None)`) and remove a stale sidecar of the same stem left by an
-/// earlier auto run, so `grade` never reads a lift for a seeded run. A
-/// missing sidecar reads back as "verified".
+/// Writes `<stem>.run.json`: the lift, who chose it, the seed, and whether a
+/// person placed that seed (an auto-proposed one is unverified).
 pub fn write_run_sidecar(
     out_dir: &std::path::Path,
     stem: &str,
     seed: &ResolvedSeed,
-) -> Result<Option<PathBuf>, CliError> {
+) -> Result<PathBuf, CliError> {
     let path = out_dir.join(format!("{stem}.run.json"));
-    let Some(auto) = &seed.auto else {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("failed to remove stale {}: {e}", path.display())),
-        }
-        return Ok(None);
+    let lift_reason = match &seed.auto {
+        _ if seed.lift_chosen => CHOSEN_BY_HAND,
+        Some(auto) => &auto.lift_reason,
+        None => NOT_LOOKED_FOR,
     };
     crate::run_info::write_run_info(
         &path,
-        &crate::run_info::RunInfo {
+        &RunInfo {
             lift: crate::run_info::lift_name(seed.lift).to_string(),
-            lift_reason: auto.lift_reason.clone(),
-            verified: false,
+            lift_reason: lift_reason.to_string(),
+            lift_chosen_by: if seed.lift_chosen {
+                ChosenBy::Person
+            } else {
+                ChosenBy::App
+            },
+            verified: seed.auto.is_none(),
             seed_frame: seed.frame_index,
             seed: [seed.position.x, seed.position.y],
-            detected_plate_px: auto.detected_plate_px,
+            detected_plate_px: seed.auto.as_ref().map(|a| a.detected_plate_px),
         },
     )?;
-    Ok(Some(path))
+    Ok(path)
 }
