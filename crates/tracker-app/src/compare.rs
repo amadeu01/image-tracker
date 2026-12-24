@@ -38,6 +38,7 @@ use tracker_core::{
 use crate::ffmpeg_source::FfmpegFrameSource;
 use crate::ffprobe;
 use crate::overlay_export::render_overlay_video;
+use crate::partial_file;
 use crate::tracking::{self, AnyTracker, TrackerSelection, TrackerTuning};
 
 pub type CompareError = String;
@@ -692,6 +693,19 @@ pub fn to_json(rows: &[BenchmarkRow]) -> String {
     )
 }
 
+/// Writes the `--out` report so that a failed write leaves the earlier one
+/// intact. A pipe, a device or a symlink (`/dev/stdout` is one) is written
+/// to directly: renaming a file over it would replace it, not write to it.
+fn write_report(destination: &Path, contents: &str) -> std::io::Result<()> {
+    let direct = destination.starts_with("/dev")
+        || std::fs::symlink_metadata(destination).is_ok_and(|found| !found.is_file());
+    if direct {
+        std::fs::write(destination, contents)
+    } else {
+        partial_file::write_whole(destination, contents)
+    }
+}
+
 /// A message sent from the background benchmark worker (GUI "Test
 /// strategies" button, task 11.4) to the UI thread.
 #[derive(Debug, Clone)]
@@ -1105,7 +1119,7 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     }
 
     if let Some(out_path) = &args.out_path {
-        std::fs::write(out_path, to_json(&rows))
+        write_report(out_path, &to_json(&rows))
             .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
         println!("wrote {}", out_path.display());
     }
@@ -1421,6 +1435,47 @@ mod tests {
 
         assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
         assert!(format_table(&[failed]).contains("recommendation: none (no strategy ran)"));
+    }
+
+    // --- --out ---
+
+    #[test]
+    fn out_replaces_the_old_report_instead_of_writing_into_it() {
+        let dir = TempDir::new("compare-out");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "earlier report").expect("write");
+        // A second name for the old file sees anything written into it.
+        let old = dir.path().join("old.json");
+        std::fs::hard_link(&out, &old).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert_eq!(
+            std::fs::read_to_string(&old).expect("read"),
+            "earlier report"
+        );
+        let report = std::fs::read_to_string(&out).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn out_through_a_symlink_keeps_the_link() {
+        let dir = TempDir::new("compare-out-link");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, "earlier report").expect("write");
+        let out = dir.path().join("latest.json");
+        std::os::unix::fs::symlink(&target, &out).expect("link");
+
+        run_compare(compare_args(&video, 0, &out)).expect("compare");
+
+        assert!(out.is_symlink());
+        let report = std::fs::read_to_string(&target).expect("read");
+        assert!(report.starts_with("{\"strategies\":["), "{report}");
     }
 
     // --- --full ---
