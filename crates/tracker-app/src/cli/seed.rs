@@ -217,6 +217,7 @@ pub fn write_run_sidecar(
             seed: [seed.position.x, seed.position.y],
             detected_plate_px: seed.auto.as_ref().map(|a| a.detected_plate_px),
         },
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
     Ok(path)
 }

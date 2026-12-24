@@ -14,6 +14,7 @@ mod icons;
 mod late_proposal_tests;
 mod lift_control;
 mod live_panel;
+mod opening;
 mod palette;
 mod playback;
 #[cfg(test)]
@@ -33,14 +34,11 @@ mod toolbar;
 mod video_panel;
 mod viewport;
 
+pub use opening::OpenFailure;
 pub use state::{AppState, DisplayMode, Mode, Phase, Seed, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::{HashMap, VecDeque};
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -48,31 +46,15 @@ use eframe::egui;
 use crate::background::{self, Worker};
 use crate::decode_worker::{self, DecodeHandle, DecodeMessage};
 use crate::ffprobe::VideoMetadata;
-use crate::probe_worker::{self, ProbeHandle, ProbeMessage};
+use crate::probe_worker::ProbeHandle;
 use crate::seek_source::SeekingFrameDecoder;
 use crate::thumbnail_worker::{self, ThumbnailHandle, ThumbnailMessage};
 
 const UI_FRAME_CACHE_CAPACITY: usize = 8;
 /// How long closing the window waits for background jobs to stop.
 const EXIT_PATIENCE: Duration = Duration::from_secs(1);
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm"];
 const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 600.0];
-
-type FileDialogFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
-
-/// Minimal `std::task::Wake` implementation that nudges egui to repaint as
-/// soon as `rfd::AsyncFileDialog` resolves (no tokio/async-std runtime needed).
-struct RepaintWaker(egui::Context);
-
-impl Wake for RepaintWaker {
-    fn wake(self: Arc<Self>) {
-        self.0.request_repaint();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.request_repaint();
-    }
-}
 
 pub struct TrackerApp {
     pub state: Option<AppState>,
@@ -88,7 +70,7 @@ pub struct TrackerApp {
     /// Frame index whose decode most recently failed, preventing an infinite
     /// ffmpeg retry loop when `texture_frame` stays stuck behind `current_frame`.
     failed_decode_frame: Option<u64>,
-    pub open_error: Option<String>,
+    pub open_error: Option<OpenFailure>,
     /// The rep clip being played.
     playback: Option<playback::Playback>,
     thumbnails: Option<ThumbnailHandle>,
@@ -104,7 +86,7 @@ pub struct TrackerApp {
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
-    pending_file_dialog: Option<FileDialogFuture>,
+    pending_file_dialog: Option<opening::FileDialogFuture>,
     /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
     probe: Option<ProbeHandle>,
     /// Last persisted logical window size `[w, h]` (U1.3).
@@ -190,18 +172,6 @@ impl TrackerApp {
         if visuals.dark_mode != dark || visuals.panel_fill != palette::chrome_palette(dark).app_bg {
             palette::apply_chrome(ctx, dark);
         }
-    }
-
-    /// Human-readable status string while an off-thread `ffprobe` is running.
-    pub fn probing_label(&self) -> Option<String> {
-        self.probe.as_ref().map(|p| {
-            let name = p
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.path.display().to_string());
-            format!("probing {name}…")
-        })
     }
 
     fn load_video(&mut self, video_path: PathBuf, metadata: VideoMetadata) {
@@ -369,89 +339,6 @@ impl TrackerApp {
             }
         }
         any
-    }
-
-    /// Starts the non-blocking native file dialog (`rfd::AsyncFileDialog`,
-    /// PLAN 18.2 / U4.1) and polls it once immediately so the `RepaintWaker`
-    /// is registered on this frame (the dialog opens right away without
-    /// waiting for another UI event).
-    pub fn prompt_open_video(&mut self, ctx: &egui::Context) {
-        if self.pending_file_dialog.is_some() {
-            return;
-        }
-        tracing::info!("file dialog opened");
-        let fut = rfd::AsyncFileDialog::new()
-            .set_title("Open video")
-            .add_filter("Video", VIDEO_EXTENSIONS)
-            .pick_file();
-        self.pending_file_dialog = Some(Box::pin(fut));
-        self.poll_file_dialog(ctx);
-        ctx.request_repaint();
-    }
-
-    /// Polls any in-flight `AsyncFileDialog` future without blocking.
-    fn poll_file_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let Some(fut) = self.pending_file_dialog.as_mut() else {
-            return false;
-        };
-        let waker = Waker::from(Arc::new(RepaintWaker(ctx.clone())));
-        let mut cx = Context::from_waker(&waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Pending => false,
-            Poll::Ready(picked) => {
-                self.pending_file_dialog = None;
-                match picked {
-                    Some(handle) => {
-                        let path = handle.path().to_path_buf();
-                        tracing::info!(path = %path.display(), "file dialog picked path");
-                        self.open_video(path);
-                    }
-                    None => {
-                        tracing::info!("file dialog cancelled");
-                    }
-                }
-                true
-            }
-        }
-    }
-
-    /// Starts an off-thread `ffprobe` for `video_path` (PLAN 18.2 / U4.1).
-    pub fn open_video(&mut self, video_path: PathBuf) {
-        tracing::info!(video = %video_path.display(), "probing video off-thread");
-        self.open_error = None;
-        self.probe = Some(probe_worker::spawn_probe(video_path));
-    }
-
-    /// Polls any in-flight background `ffprobe` worker without blocking.
-    fn poll_probe(&mut self) -> bool {
-        let Some(handle) = &self.probe else {
-            return false;
-        };
-        let Some(msg) = handle.try_recv() else {
-            return false;
-        };
-        self.probe = None;
-        match msg {
-            ProbeMessage::Probed { path, metadata } => {
-                tracing::info!(video = %path.display(), "opening video");
-                let metadata_for_event = metadata;
-                self.load_video(path.clone(), metadata);
-                self.open_error = None;
-                if let Some(state) = &mut self.state {
-                    state.note_video_opened(&path, &metadata_for_event);
-                }
-            }
-            ProbeMessage::Error { path, message } => {
-                let text = format!("failed to open {}: {message}", path.display());
-                tracing::error!(video = %path.display(), error = %message, "failed to probe video");
-                if let Some(state) = &mut self.state {
-                    state.set_status(text.clone());
-                    state.note_error(text.clone());
-                }
-                self.open_error = Some(text);
-            }
-        }
-        true
     }
 
     /// Confirms the pending bar proposal (banner "Confirm"): it becomes the

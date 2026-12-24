@@ -178,7 +178,9 @@ pub(super) fn state_in_review() -> AppState {
 pub(in crate::app) fn state_with_failed_export(error: &str) -> AppState {
     let mut state = state_in_review();
     state.note_run_start(state.seed.expect("seeded"));
-    state.export_errors.push(error.to_string());
+    state
+        .export_errors
+        .push(crate::save_error::SaveError::other(error));
     state
 }
 

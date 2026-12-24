@@ -16,6 +16,7 @@ use super::{AppState, EventLevel, Mode};
 use crate::bench::{BenchmarkHandle, BenchmarkMessage};
 use crate::export_job::{self, ExportHandle, ExportMessage};
 use crate::prepass_job::PrepassHandle;
+use crate::save_error::SaveError;
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
 
 /// Distinguishes automatic full-run exports (CSV/JSON/overlay) from manual
@@ -92,7 +93,7 @@ impl AppState {
     }
 
     /// Errors reported by the current run's export job, if any.
-    pub fn export_errors(&self) -> &[String] {
+    pub fn export_errors(&self) -> &[SaveError] {
         &self.export_errors
     }
 
@@ -573,7 +574,7 @@ impl AppState {
             }
         }
         if worker_gone && !done {
-            let e = "the export stopped unexpectedly".to_string();
+            let e = SaveError::other("the export stopped unexpectedly");
             self.push_event(EventLevel::Error, format!("export failed: {e}"));
             self.export_errors.push(e);
             (any, done) = (true, true);
@@ -1068,7 +1069,7 @@ mod tests {
     #[test]
     fn start_tracking_from_review_clears_previous_results_and_export_errors() {
         let mut state = state_in_review();
-        state.export_errors.push("previous error".to_string());
+        state.export_errors.push(SaveError::other("previous error"));
         assert!(state.results.is_some());
         state.start_tracking();
         assert!(state.results.is_none());
@@ -1104,7 +1105,7 @@ mod tests {
 
         // Once idle with an export error, surface the error directly.
         state.job = Job::Idle;
-        state.export_errors.push("disk full".to_string());
+        state.export_errors.push(SaveError::other("disk full"));
         assert!(state.banner_text().contains("disk full"));
     }
 
@@ -1478,7 +1479,10 @@ mod tests {
         let mut state = state_exporting(vec![ExportMessage::Written(written.clone())]);
         assert!(state.poll_export(), "the UI must repaint");
         assert_eq!(state.exported_files(), [written], "queued messages first");
-        assert_eq!(state.export_errors(), ["the export stopped unexpectedly"]);
+        assert_eq!(
+            state.export_errors(),
+            [SaveError::other("the export stopped unexpectedly")]
+        );
         assert_eq!(
             errors(&state),
             ["export failed: the export stopped unexpectedly"]

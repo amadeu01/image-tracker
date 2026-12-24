@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use crate::background::{self, Worker};
 use crate::partial_file::{self, PartialFile};
 use crate::run_info::{self, RunInfo};
+use crate::save_error::SaveError;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 use tracker_core::{
@@ -33,7 +34,7 @@ pub enum ExportMessage {
     Written(PathBuf),
     /// One output failed to write; the job keeps going (best-effort, like
     /// the CLI's export step never aborts a whole run over one flag).
-    Error(String),
+    Error(SaveError),
     /// All exports attempted; no more messages follow.
     Done,
 }
@@ -179,10 +180,7 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
         }
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "export file failed");
-            let _ = tx.send(ExportMessage::Error(format!(
-                "failed to write {}: {e}",
-                path.display()
-            )));
+            let _ = tx.send(ExportMessage::Error(SaveError::writing(path, &e)));
         }
     }
 }
@@ -227,10 +225,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         }
         Err(e) => {
             tracing::warn!(path = %overlay_path.display(), error = %e, "export file failed");
-            let _ = tx.send(ExportMessage::Error(format!(
-                "failed to write {}: {e}",
-                overlay_path.display()
-            )));
+            let _ = tx.send(ExportMessage::Error(e.of_file(&overlay_path)));
         }
     }
 
@@ -375,7 +370,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
                     bounds,
                     cancel,
                 ),
-                None => Err(format!("no rep data for clip {}", i + 1)),
+                None => Err(SaveError::other(format!("no rep data for clip {}", i + 1))),
             },
             None => run_rep_clip_stream_copy(&job, &out_path, bounds, cancel),
         };
@@ -386,10 +381,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
             }
             Err(e) => {
                 tracing::warn!(path = %out_path.display(), error = %e, "rep clip failed");
-                let _ = tx.send(ExportMessage::Error(format!(
-                    "failed to write {}: {e}",
-                    out_path.display()
-                )));
+                let _ = tx.send(ExportMessage::Error(e.of_file(&out_path)));
             }
         }
     }
@@ -404,12 +396,17 @@ fn run_rep_clip_stream_copy(
     out_path: &Path,
     bounds: (u64, u64),
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), SaveError> {
     let (start_s, end_s) = clip_time_range(bounds, job.fps_num, job.fps_den);
     // Dropped without `commit` on any early return, leaving `out_path` alone.
     let partial = PartialFile::new(out_path);
     let args = rep_clip_ffmpeg_args(&job.video_path, partial.path(), start_s, end_s);
-    let failed = |e| format!("failed to run ffmpeg for {}: {e}", out_path.display());
+    let failed = |e| {
+        SaveError::other(format!(
+            "failed to run ffmpeg for {}: {e}",
+            out_path.display()
+        ))
+    };
     let mut child = Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::null())
@@ -421,18 +418,18 @@ fn run_rep_clip_stream_copy(
     let Some(status) = background::wait_unless(&mut child, cancel).map_err(failed)? else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("cancelled".to_string());
+        return Err(SaveError::other("cancelled"));
     };
     if status.success() {
         partial
             .commit()
-            .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
+            .map_err(|e| SaveError::writing(out_path, &e))
     } else {
-        Err(stream_copy_error(
-            log.join().as_bytes(),
-            &job.video_path,
-            partial.path(),
-        ))
+        let message = stream_copy_error(log.join().as_bytes(), &job.video_path, partial.path());
+        Err(SaveError {
+            problem: partial.write_problem(),
+            message,
+        })
     }
 }
 
@@ -447,6 +444,7 @@ fn stream_copy_error(stderr: &[u8], input: &Path, output: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_error::SaveProblem;
     use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
@@ -605,5 +603,64 @@ mod tests {
         let message = stream_copy_error(log, Path::new("/v/in.mp4"), Path::new("/v/out.mp4"));
 
         assert_eq!(message, "/v/in.mp4: No such file or directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_is_the_reason_for_every_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("locked-exports");
+        let video = dir.path().join("in.mp4");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+            ],
+            &video,
+        );
+        let timebase = tracker_core::Timebase::new(30, 1).expect("timebase");
+        let job = ExportJob {
+            video_path: video.clone(),
+            width: 64,
+            height: 48,
+            fps_num: 30,
+            fps_den: 1,
+            bar_path: BarPath::new(&[], &[], timebase, 0),
+            calibration: None,
+            velocity: None,
+            metrics: Vec::new(),
+            reps: Vec::new(),
+            run_info: None,
+        };
+        let clips = RepClipJob {
+            video_path: video,
+            fps_num: 30,
+            fps_den: 1,
+            bounds: vec![(0, 15)],
+            overlay: None,
+        };
+        let lock = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+        let (tx, rx) = mpsc::channel();
+
+        lock(0o555);
+        run_export(job, &tx, &AtomicBool::new(false));
+        run_rep_clip_export(clips, &tx, &AtomicBool::new(false));
+        lock(0o755);
+
+        let problems: Vec<_> = rx
+            .try_iter()
+            .filter_map(|m| match m {
+                ExportMessage::Error(e) => Some(e.problem),
+                ExportMessage::Written(path) => panic!("wrote {}", path.display()),
+                ExportMessage::Done => None,
+            })
+            .collect();
+        // Four text files, the overlay video and one rep clip.
+        assert_eq!(problems, [SaveProblem::NoPermission; 6]);
     }
 }

@@ -33,7 +33,7 @@ pub fn show(app: &mut TrackerApp, ctx: &egui::Context) {
             if app.state.is_none() {
                 let want_open = empty_state_prompt(
                     ui,
-                    app.open_error.as_deref(),
+                    app.open_error.as_ref().map(ToString::to_string).as_deref(),
                     app.probing_label().as_deref(),
                     dark_mode,
                 );

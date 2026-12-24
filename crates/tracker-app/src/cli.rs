@@ -551,7 +551,8 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         &bar_path,
         &reps,
         &AtomicBool::new(false),
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
 
     let found = bar_path
         .points()

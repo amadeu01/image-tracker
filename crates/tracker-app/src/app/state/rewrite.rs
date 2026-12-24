@@ -150,8 +150,8 @@ impl AppState {
             return;
         };
         if let Err(e) = run_info::write_run_info(&path, &info) {
-            self.export_errors.push(e.clone());
-            self.note_error(e);
+            self.note_error(e.to_string());
+            self.export_errors.push(e);
         }
     }
 

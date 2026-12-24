@@ -74,7 +74,7 @@ impl VideoMetadata {
 /// Everything that can go wrong probing a video's metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeError {
-    /// `ffprobe` is not on PATH (or otherwise failed to spawn).
+    /// `ffprobe` is not on PATH.
     FfprobeNotFound,
     /// `ffprobe` ran but exited non-zero (e.g. file missing/unreadable).
     FfprobeFailed { stderr: String },
@@ -205,6 +205,16 @@ fn parse_rational_rate(raw: &str) -> Result<(u64, u64), ProbeError> {
     Ok((num, den))
 }
 
+/// `ffprobe` did not start: it is not there, or it is and cannot be run.
+fn spawn_error(e: &std::io::Error) -> ProbeError {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => ProbeError::FfprobeNotFound,
+        _ => ProbeError::FfprobeFailed {
+            stderr: format!("could not start ffprobe: {e}"),
+        },
+    }
+}
+
 /// Runs `ffprobe` on `path` and returns its parsed metadata. No `unwrap`/
 /// `panic`: subprocess spawn failure, non-zero exit, and unparsable output
 /// all become `ProbeError` variants for the caller (UI status bar, 2.6) to
@@ -222,7 +232,7 @@ pub fn probe(path: &Path) -> Result<VideoMetadata, ProbeError> {
         .arg("json")
         .arg(timeline::file_arg(path))
         .output()
-        .map_err(|_| ProbeError::FfprobeNotFound)?;
+        .map_err(|e| spawn_error(&e))?;
 
     if !output.status.success() {
         let stderr = timeline::without_file_arg(&String::from_utf8_lossy(&output.stderr), path);
@@ -623,5 +633,14 @@ mod tests {
 
         assert!(message.contains(&*missing.to_string_lossy()), "{message}");
         assert_eq!(message.matches("file:").count(), 1, "{message}");
+    }
+
+    #[test]
+    fn only_an_ffprobe_that_is_not_there_counts_as_missing() {
+        use std::io::{Error, ErrorKind};
+        let missing = spawn_error(&Error::from(ErrorKind::NotFound));
+        assert_eq!(missing, ProbeError::FfprobeNotFound);
+        let locked = spawn_error(&Error::from(ErrorKind::PermissionDenied));
+        assert!(matches!(locked, ProbeError::FfprobeFailed { .. }));
     }
 }

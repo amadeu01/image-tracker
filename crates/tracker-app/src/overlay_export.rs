@@ -12,8 +12,16 @@ use tracker_core::{
     render_overlay, render_rep_bottoms, BarPath, OverlayStyle, PathPoint, Rep, VideoSink,
 };
 
-use crate::ffmpeg_sink::FfmpegVideoSink;
+use crate::ffmpeg_sink::{FfmpegEncodeError, FfmpegVideoSink};
 use crate::ffmpeg_source::FfmpegFrameSource;
+use crate::save_error::SaveError;
+
+fn encode_error(what: &str, error: &FfmpegEncodeError) -> SaveError {
+    SaveError {
+        problem: error.save_problem(),
+        message: format!("{what}: {error}"),
+    }
+}
 
 /// Renders `bar_path`'s overlay (plus rep-bottom markers, if any) onto
 /// `video_path`, writing the result to `out_path`. Decodes only up to the
@@ -34,7 +42,7 @@ pub fn render_overlay_video(
     bar_path: &tracker_core::BarPath,
     reps: &[tracker_core::Rep],
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), SaveError> {
     let last_frame = bar_path
         .points()
         .last()
@@ -48,19 +56,19 @@ pub fn render_overlay_video(
     let frame_indices: Vec<u64> = bar_path.points().iter().map(|p| p.frame_index).collect();
 
     let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
-        .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
+        .map_err(|e| SaveError::other(format!("failed to spawn ffmpeg decoder: {e}")))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
-        .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
+        .map_err(|e| encode_error("failed to spawn ffmpeg encoder", &e))?;
 
     let style = OverlayStyle::builder().build();
 
     let mut frame_index: u64 = 0;
     while let Some(mut frame) = source
         .next_frame_checked()
-        .map_err(|e| format!("decode error at frame {frame_index}: {e}"))?
+        .map_err(|e| SaveError::other(format!("decode error at frame {frame_index}: {e}")))?
     {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(SaveError::other("cancelled"));
         }
         if frame_index > last_frame {
             break;
@@ -75,12 +83,12 @@ pub fn render_overlay_video(
             &style,
         );
         sink.write_frame(&frame)
-            .map_err(|e| format!("encode error at frame {frame_index}: {e}"))?;
+            .map_err(|e| encode_error(&format!("encode error at frame {frame_index}"), &e))?;
         frame_index += 1;
     }
 
     sink.finish_unless(cancel)
-        .map_err(|e| format!("failed to finalize overlay video: {e}"))
+        .map_err(|e| encode_error("failed to finalize overlay video", &e))
 }
 
 // -- Task 19.3: per-rep bar-path overlay burned into a rep clip -----------
@@ -133,7 +141,7 @@ pub fn render_rep_clip_overlay(
     frame_indices: &[u64],
     bounds: (u64, u64),
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), SaveError> {
     let (start_frame, end_frame) = bounds;
     let timebase = bar_path.timebase();
     let scoped_points: Vec<PathPoint> =
@@ -142,19 +150,19 @@ pub fn render_rep_clip_overlay(
     let reps = std::slice::from_ref(rep);
 
     let mut source = FfmpegFrameSource::spawn(video_path, width, height, fps_num, fps_den)
-        .map_err(|e| format!("failed to spawn ffmpeg decoder: {e}"))?;
+        .map_err(|e| SaveError::other(format!("failed to spawn ffmpeg decoder: {e}")))?;
     let mut sink = FfmpegVideoSink::spawn(out_path, width, height, fps_num, fps_den)
-        .map_err(|e| format!("failed to spawn ffmpeg encoder: {e}"))?;
+        .map_err(|e| encode_error("failed to spawn ffmpeg encoder", &e))?;
 
     let style = OverlayStyle::builder().build();
 
     let mut frame_index: u64 = 0;
     while let Some(mut frame) = source
         .next_frame_checked()
-        .map_err(|e| format!("decode error at frame {frame_index}: {e}"))?
+        .map_err(|e| SaveError::other(format!("decode error at frame {frame_index}: {e}")))?
     {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(SaveError::other("cancelled"));
         }
         if frame_index > end_frame {
             break;
@@ -170,13 +178,13 @@ pub fn render_rep_clip_overlay(
                 &style,
             );
             sink.write_frame(&frame)
-                .map_err(|e| format!("encode error at frame {frame_index}: {e}"))?;
+                .map_err(|e| encode_error(&format!("encode error at frame {frame_index}"), &e))?;
         }
         frame_index += 1;
     }
 
     sink.finish_unless(cancel)
-        .map_err(|e| format!("failed to finalize rep clip overlay video: {e}"))
+        .map_err(|e| encode_error("failed to finalize rep clip overlay video", &e))
 }
 
 #[cfg(test)]

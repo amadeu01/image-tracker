@@ -48,6 +48,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::ffprobe::VideoMetadata;
+use crate::save_error::SaveError;
 use crate::tracking::TrackingRunState;
 
 /// Severity of an [`AppEvent`], used by the side panel to color the events
@@ -253,7 +254,7 @@ pub struct AppState {
     /// Export errors encountered during the current run's export job, surfaced
     /// directly in the Results card and banner rather than only in the
     /// collapsed Events feed.
-    export_errors: Vec<String>,
+    export_errors: Vec<SaveError>,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and

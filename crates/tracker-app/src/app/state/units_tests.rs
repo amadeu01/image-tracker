@@ -126,7 +126,7 @@ fn a_rewrite_that_fails_says_so_and_the_files_stay_out_of_date() {
         "{:?}",
         state.export_errors()
     );
-    assert!(state.export_errors()[0].contains("lift.json"));
+    assert!(state.export_errors()[0].message.contains("lift.json"));
     assert!(state.exports_are_stale());
     assert!(state.can_rewrite_data_files(), "it can be tried again");
 }
