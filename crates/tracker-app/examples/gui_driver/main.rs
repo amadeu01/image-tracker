@@ -42,6 +42,8 @@ struct Driver {
     step_timeout: Duration,
     /// What the current `still` or `advances` step saw last.
     seen: Option<(u64, u64)>,
+    /// When `seen` last changed, for `settle`.
+    changed_at: Instant,
     /// Frame changes the current `advances` step has counted.
     changes: u32,
     /// Injected one per frame.
@@ -49,6 +51,8 @@ struct Driver {
     /// What the last frame painted.
     texts: Vec<(String, egui::Rect)>,
     picture: Option<egui::Rect>,
+    /// Where `aim` pointed.
+    aimed: Option<egui::Pos2>,
     /// Screenshot asked for and not yet saved.
     shot: Option<String>,
     failure: Option<String>,
@@ -103,7 +107,7 @@ impl Driver {
     /// The scrub bar's frame box: the current frame number standing between
     /// the two step buttons.
     fn frame_box(&self) -> Option<egui::Pos2> {
-        let current = self.app.state.as_ref()?.current_frame.to_string();
+        let current = self.app.state.as_ref()?.current_frame().to_string();
         let prev = *self.find("<< prev").first()?;
         let next = *self.find("next >>").first()?;
         self.find(&current)
@@ -119,7 +123,7 @@ impl Driver {
     /// The window position of a video pixel.
     fn on_picture(&self, x: f32, y: f32) -> Option<egui::Pos2> {
         let picture = self.picture?;
-        let video = self.app.state.as_ref()?.metadata;
+        let video = *self.app.state.as_ref()?.metadata();
         Some(egui::pos2(
             picture.left() + x / video.display_width() as f32 * picture.width(),
             picture.top() + y / video.display_height() as f32 * picture.height(),
@@ -134,7 +138,7 @@ impl Driver {
     /// The frame on show and the number of frames tracked so far.
     fn progress(&self) -> Option<(u64, u64)> {
         let state = self.app.state.as_ref()?;
-        Some((state.current_frame, state.tracking_run.frames_processed))
+        Some((state.current_frame(), state.tracking_run().frames_processed))
     }
 
     /// Whether `value` stands just under `label`, as in the value cards.
@@ -159,6 +163,14 @@ impl Driver {
             ));
         }
         Ok(self.since.elapsed().as_secs_f32() >= seconds)
+    }
+
+    fn settle(&mut self, seconds: f32) -> Result<bool, String> {
+        let now = self.progress().ok_or("no video is open")?;
+        if self.seen.replace(now) != Some(now) {
+            self.changed_at = Instant::now();
+        }
+        Ok(self.changed_at.elapsed().as_secs_f32() >= seconds)
     }
 
     fn advances(&mut self, count: u32, first: u64, last: u64) -> Result<bool, String> {
@@ -193,7 +205,11 @@ impl Driver {
             Command::WaitFile(part) => self.file_beside_the_video(part),
             Command::WaitPicture => self.picture.is_some() && self.picture_is_current(),
             Command::Stat(label, value) => self.stat_reads(label, value),
+            Command::OnPicture(text) => self.picture.is_some_and(|picture| {
+                self.find(text).iter().any(|r| picture.contains(r.center()))
+            }),
             Command::Still(seconds) => self.still(*seconds)?,
+            Command::Settle(seconds) => self.settle(*seconds)?,
             Command::Advances(count, first, last) => self.advances(*count, *first, *last)?,
             Command::Click(label) => match self.find(label).first() {
                 Some(r) => {
@@ -210,6 +226,18 @@ impl Driver {
                 }
                 _ => false,
             },
+            Command::Aim(x, y) => match self.on_picture(*x, *y) {
+                Some(pos) if self.picture_is_current() => {
+                    self.aimed = Some(pos);
+                    true
+                }
+                _ => false,
+            },
+            Command::Fire => {
+                let pos = self.aimed.ok_or("nothing was aimed at")?;
+                self.click(pos);
+                true
+            }
             Command::Frame(frame) => self.type_frame(*frame)?,
             Command::Key(key) => {
                 for pressed in [true, false] {
@@ -244,7 +272,7 @@ impl Driver {
     /// that the app went there.
     fn type_frame(&mut self, frame: u64) -> Result<bool, String> {
         if self.sent {
-            let now = self.app.state.as_ref().map(|s| s.current_frame);
+            let now = self.app.state.as_ref().map(|s| s.current_frame());
             return match now {
                 Some(now) if now == frame => Ok(true),
                 _ => Err(format!("the frame box left the app on frame {now:?}")),
@@ -491,10 +519,12 @@ fn main() -> ExitCode {
         since: Instant::now(),
         step_timeout: Duration::from_secs(step_timeout),
         seen: None,
+        changed_at: Instant::now(),
         changes: 0,
         queued: Vec::new(),
         texts: Vec::new(),
         picture: None,
+        aimed: None,
         shot: None,
         failure: None,
         video_dir,

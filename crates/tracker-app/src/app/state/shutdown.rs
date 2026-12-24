@@ -11,6 +11,8 @@ impl AppState {
         match std::mem::replace(&mut self.job, Job::Idle) {
             Job::Tracking { handle, .. } => handle.into_worker(),
             Job::Exporting { handle, .. } => handle.into_worker(),
+            // The bar search decodes through ffmpeg too.
+            Job::FindingBar { handle, .. } => handle.into_worker(),
             // A benchmark whose handle is gone starts no further strategy,
             // and writes no files.
             Job::Benchmarking { .. } | Job::Idle => None,

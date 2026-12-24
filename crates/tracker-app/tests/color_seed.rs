@@ -6,7 +6,7 @@
 mod common;
 
 use common::{Canvas, Clip};
-use tracker_app::compare::{run_strategy, FilterKind, FrameOutcome, Strategy};
+use tracker_app::bench::{run_strategy, FilterKind, FrameOutcome, Strategy};
 use tracker_app::tracking::{TrackerSelection, TrackerTuning};
 use tracker_core::{Point, Preprocessor, PreprocessorChain, Source};
 

@@ -25,6 +25,9 @@
   <span class="pill" id="fname">–</span>
   <span class="pill" id="coord">click to set</span>
   <span class="pill" id="status">–</span>
+  <span class="pill" id="src" title="where these labels were loaded from">–</span>
+  <span class="pill" id="rev">–</span>
+  <span class="pill" id="plate" hidden></span>
   <span style="flex:1"></span>
   zoom
   <button class="z" data-z="2">2×</button>
@@ -32,33 +35,55 @@
   <button class="z" data-z="8">8×</button>
   <button id="occ">mark occluded <kbd>o</kbd></button>
   <button id="clear">clear <kbd>c</kbd></button>
+  <button id="measure">measure plate <kbd>m</kbd></button>
   <button id="save">save CSV</button>
 </header>
 
 <div class="stage"><canvas id="cv"></canvas></div>
 
-<p style="margin:0 14px"><kbd>←</kbd>/<kbd>→</kbd> frames · <kbd>o</kbd> occluded · <kbd>c</kbd> clear · click sets the point · arrow-drag not needed, just click again to move it. Scroll the page if the image is taller than the window.</p>
+<p style="margin:0 14px"><kbd>←</kbd>/<kbd>→</kbd> frames · <kbd>o</kbd> occluded · <kbd>c</kbd> clear · <kbd>m</kbd> measure plate (two clicks on opposite plate edges; does not change the label) · click sets the point · arrow-drag not needed, just click again to move it. Scroll the page if the image is taller than the window.</p>
 
 <table id="list"></table>
 <textarea id="csv" readonly></textarea>
 
+<script src="label_lib.js"></script>
 <script>
+const { parseLabelCsv, unopenedFrames, plateDistance } = LabelLib;
 const params = new URLSearchParams(location.search);
 const VID = params.get('v') || 'v3';
 let FRAMES = [], i = 0, Z = 4, pts = {};
+let opened = [];                    // frame indices the reviewer has opened
+let measuring = false, mA = null, mB = null;   // plate measure mode
+let saveArmedUntil = 0;             // second click on save is accepted until this time
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 let img = new Image();
 
 async function boot() {
   const r = await fetch('frames_index.json'); const idx = await r.json();
   FRAMES = idx[VID] || [];
+  // Source order: this browser's unsaved work, then the saved truth file,
+  // then an agent-made draft (drafts/ is not ground truth until saved here).
   const saved = localStorage.getItem('labels_'+VID);
-  if (saved) pts = JSON.parse(saved);
+  let source = 'empty';
+  if (saved) { pts = JSON.parse(saved); source = 'browser'; }
+  else {
+    for (const [path, name] of [[VID + '.csv', 'saved file'], ['drafts/' + VID + '.csv', 'draft']]) {
+      const res = await fetch(path).catch(() => null);
+      if (res && res.ok) { pts = parseLabelCsv(await res.text(), FRAMES); source = name; break; }
+    }
+  }
+  document.getElementById('src').textContent = 'source: ' + source;
+  opened = JSON.parse(localStorage.getItem('opened_'+VID) || '[]');
   document.title = VID + ' — bar label tool';
   load();
 }
 function load() {
   const f = FRAMES[i];
+  if (f !== undefined && !opened.includes(f)) {
+    opened.push(f);
+    localStorage.setItem('opened_'+VID, JSON.stringify(opened));
+  }
+  mA = mB = null;
   img = new Image();
   img.onload = draw;
   img.src = 'frames/' + VID + '_' + f + '.png';
@@ -80,6 +105,15 @@ function draw() {
     ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.stroke();
   }
+  if (mA) {
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2;
+    const ax = mA.x * Z + Z/2, ay = mA.y * Z + Z/2;
+    ctx.beginPath(); ctx.arc(ax, ay, 5, 0, 7); ctx.stroke();
+    if (mB) {
+      const bx = mB.x * Z + Z/2, by = mB.y * Z + Z/2;
+      ctx.beginPath(); ctx.arc(bx, by, 5, 0, 7); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    }
+  }
 }
 function render() {
   const f = FRAMES[i], p = pts[f];
@@ -90,10 +124,17 @@ function render() {
   const rows = FRAMES.map((f,n) => {
     const q = pts[f];
     return `<tr class="${n===i?'cur':''}"><td>${f}</td><td>${q?(q.status==='visible'?q.x:'—'):''}</td>`
-         + `<td>${q?(q.status==='visible'?q.y:'—'):''}</td><td>${q?q.status:''}</td></tr>`;
+         + `<td>${q?(q.status==='visible'?q.y:'—'):''}</td><td>${q?q.status:''}</td>`
+         + `<td>${q && !opened.includes(f) ? 'unopened' : ''}</td></tr>`;
   }).join('');
   document.getElementById('list').innerHTML =
-    '<tr><th>frame</th><th>x</th><th>y</th><th>status</th></tr>' + rows;
+    '<tr><th>frame</th><th>x</th><th>y</th><th>status</th><th>review</th></tr>' + rows;
+  document.getElementById('rev').textContent =
+    'reviewed ' + (FRAMES.length - unopenedFrames(FRAMES, opened).length) + ' / ' + FRAMES.length;
+  const pl = document.getElementById('plate');
+  pl.hidden = !measuring;
+  pl.textContent = mA && mB ? 'plate ' + plateDistance(mA, mB).toFixed(1) + ' px'
+                 : mA ? 'click the opposite edge' : 'click one plate edge';
   document.getElementById('csv').value = toCSV();
   localStorage.setItem('labels_'+VID, JSON.stringify(pts));
   draw();
@@ -109,9 +150,19 @@ function toCSV() {
 cv.addEventListener('click', e => {
   const r = cv.getBoundingClientRect();
   const x = Math.floor((e.clientX - r.left) / Z), y = Math.floor((e.clientY - r.top) / Z);
+  if (measuring) {                       // never touches the label
+    if (!mA || mB) { mA = { x, y }; mB = null; } else { mB = { x, y }; }
+    render();
+    return;
+  }
   pts[FRAMES[i]] = { x, y, status:'visible' };
   render();
 });
+document.getElementById('measure').onclick = () => {
+  measuring = !measuring; mA = mB = null;
+  document.getElementById('measure').classList.toggle('on', measuring);
+  render();
+};
 document.getElementById('next').onclick = () => { i = Math.min(i+1, FRAMES.length-1); load(); };
 document.getElementById('prev').onclick = () => { i = Math.max(i-1, 0); load(); };
 document.getElementById('occ').onclick = () => { pts[FRAMES[i]] = { status:'occluded' }; render(); };
@@ -122,6 +173,15 @@ document.querySelectorAll('.z').forEach(b => b.onclick = () => {
   draw();
 });
 document.getElementById('save').onclick = async () => {
+  // Frames nobody opened are unreviewed drafts: saving them takes a second click.
+  const left = unopenedFrames(FRAMES, opened).length;
+  if (left > 0 && Date.now() > saveArmedUntil) {
+    saveArmedUntil = Date.now() + 4000;
+    document.getElementById('save').textContent = left + ' unopened - click again to save';
+    setTimeout(() => { if (Date.now() >= saveArmedUntil) document.getElementById('save').textContent = 'save CSV'; }, 4100);
+    return;
+  }
+  saveArmedUntil = 0;
   const res = await fetch('/save?v=' + VID, { method:'POST', body: toCSV() });
   document.getElementById('save').textContent = res.ok ? 'saved ✓' : 'save failed';
   setTimeout(()=>document.getElementById('save').textContent='save CSV', 1500);
@@ -131,6 +191,7 @@ addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') document.getElementById('prev').click();
   if (e.key === 'o') document.getElementById('occ').click();
   if (e.key === 'c') document.getElementById('clear').click();
+  if (e.key === 'm') document.getElementById('measure').click();
 });
 document.querySelector('.z[data-z="4"]').classList.add('on');
 boot();
