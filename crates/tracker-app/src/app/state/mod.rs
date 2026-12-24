@@ -36,6 +36,7 @@ pub(super) mod test_support;
 #[cfg(test)]
 mod units_tests;
 
+pub use crate::clip_time::format_clip_time;
 // `ResultsQuality` isn't currently read from outside `state::review`
 // (nothing else needs the un-derived quality struct directly), but it was
 // public at `state::`'s top level before this split — re-exported here for
@@ -44,7 +45,7 @@ mod units_tests;
 #[allow(unused_imports)]
 pub use jobs::{ExportKind, Job};
 #[allow(unused_imports)]
-pub use review::{format_clip_time, DisplayMode, ResultsQuality, SessionResults};
+pub use review::{DisplayMode, ResultsQuality, SessionResults};
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 #[allow(unused_imports)]
 pub use settings::{
