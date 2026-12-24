@@ -72,6 +72,11 @@ pub struct SessionResults {
     /// 13.3/13.4 rep table and velocity chart consume this directly rather
     /// than recomputing it, so both agree on the same numbers.
     pub loss_percent: Vec<Option<f64>>,
+    /// The lift the reps were segmented for, kept so that rebuilding them
+    /// (after a Calibration change) gives the same phase order.
+    pub lift: tracker_core::LiftType,
+    /// The plate size the reps were judged with, kept for the same reason.
+    pub plate_px: Option<f64>,
 }
 
 impl SessionResults {
@@ -79,18 +84,38 @@ impl SessionResults {
     /// any) in effect, and how many times the run was reseeded
     /// (`TrackingRunState::reseed_count`). Smoothing window (5) and the
     /// calibrated/uncalibrated rep dead-band match the CLI's `run_track`
-    /// (`cli.rs`) exactly (`tracking::rep_segmentation_config`), so GUI and
+    /// (`cli.rs`) exactly (`tracking::rep_config`), so GUI and
     /// CLI runs of the same video/seed never disagree on rep count.
     pub fn build(
         bar_path: tracker_core::BarPath,
         calibration: Option<tracker_core::Calibration>,
         reseed_count: u64,
     ) -> Self {
+        Self::build_for_lift(
+            bar_path,
+            calibration,
+            reseed_count,
+            tracker_core::LiftType::Unknown,
+            None,
+        )
+    }
+
+    /// Like [`build`](Self::build) but segments reps for `lift` (a
+    /// deadlift is concentric-first). `Unknown` behaves exactly like
+    /// `build`.
+    pub fn build_for_lift(
+        bar_path: tracker_core::BarPath,
+        calibration: Option<tracker_core::Calibration>,
+        reseed_count: u64,
+        lift: tracker_core::LiftType,
+        plate_px: Option<f64>,
+    ) -> Self {
         let velocity = tracker_core::velocity_series(bar_path.points(), 5, calibration.as_ref());
         let reps = match &velocity {
-            Ok(v) => tracker_core::segment_reps(
+            Ok(v) => tracker_core::segment_reps_for_lift(
+                lift,
                 v,
-                tracking::rep_segmentation_config(calibration.is_some()),
+                tracking::rep_config(calibration.as_ref(), plate_px),
             ),
             Err(_) => Vec::new(),
         };
@@ -128,6 +153,8 @@ impl SessionResults {
             unit,
             quality,
             loss_percent,
+            lift,
+            plate_px,
         }
     }
 
@@ -152,8 +179,8 @@ impl SessionResults {
     pub fn rep_frame_bounds(&self, index: usize) -> Option<(u64, u64)> {
         let velocity = self.velocity.as_ref().ok()?;
         let rep = self.reps.get(index)?;
-        let start = velocity.get(rep.eccentric_start)?.frame_index;
-        let end = velocity.get(rep.concentric_end)?.frame_index;
+        let start = velocity.get(rep.start_frame_index())?.frame_index;
+        let end = velocity.get(rep.end_index())?.frame_index;
         Some((start, end))
     }
 
@@ -192,23 +219,17 @@ impl SessionResults {
     }
 }
 
-/// `M:SS.s` timestamp of `frame` under the `fps_num/fps_den` timebase (the
-/// rep table's TIME column, task 13.3 — the mock's `fmtTime`: minutes,
-/// zero-padded seconds with one decimal). Degenerate timebases render as
-/// `0:00.0` rather than dividing by zero.
-pub fn format_clip_time(frame: u64, fps_num: u64, fps_den: u64) -> String {
-    let seconds = if fps_num == 0 || fps_den == 0 {
-        0.0
-    } else {
-        frame as f64 * fps_den as f64 / fps_num as f64
-    };
-    // Round to tenths *before* splitting, so 9.97s carries into "0:10.0"
-    // instead of printing "0:010.0" (or "0:60.0" at the minute).
-    let tenths = (seconds * 10.0).round() as u64;
-    format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
-}
-
 impl AppState {
+    /// Derived velocity/reps/metrics, once a run is done.
+    pub fn results(&self) -> Option<&SessionResults> {
+        self.results.as_ref()
+    }
+
+    /// The selected rep (0-based), if any.
+    pub fn selected_rep(&self) -> Option<usize> {
+        self.selected_rep
+    }
+
     /// Stores `results` along with what is derived from them. The selected rep
     /// and armed clip survive only if every rep keeps its frame bounds.
     pub(super) fn set_results(&mut self, results: SessionResults) {
@@ -227,7 +248,9 @@ impl AppState {
         if let Ok(timebase) =
             tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
         {
-            self.live_summary = self.tracking_run.live_summary(timebase, self.calibration);
+            self.live_summary =
+                self.tracking_run
+                    .live_summary(timebase, self.calibration, results.lift);
         }
         self.results = Some(results);
     }
@@ -239,18 +262,14 @@ impl AppState {
             return;
         };
         let reseed_count = old.quality.reseed_count;
-        let results = SessionResults::build(bar_path.clone(), self.calibration, reseed_count);
+        let results = SessionResults::build_for_lift(
+            bar_path.clone(),
+            self.calibration,
+            reseed_count,
+            self.chosen_lift.unwrap_or(old.lift),
+            old.plate_px,
+        );
         self.set_results(results);
-    }
-
-    /// Whether the files listed may not hold what the results now show:
-    /// written under a different Calibration, or left by a rewrite that did
-    /// not finish whole.
-    pub fn exports_predate_calibration(&self) -> bool {
-        let exported = self.exporting_kind() == Some(super::ExportKind::Auto)
-            || !self.exported_files.is_empty();
-        let stale = self.calibration != self.exported_calibration || self.data_files_may_be_mixed();
-        self.results.is_some() && exported && stale
     }
 
     pub fn display_mode(&self) -> DisplayMode {
@@ -360,6 +379,7 @@ impl AppState {
             return;
         }
         let clip_count = bounds.len();
+        let lift = results.lift;
         let burn_overlay = self.settings.burn_overlay_in_rep_clips;
         // Task 19.3: when the user has the checkbox on, each clip carries
         // its own per-rep bar-path segment burned in — the same
@@ -375,6 +395,8 @@ impl AppState {
             reps: results.reps.clone(),
         });
         self.export_errors.clear();
+        self.clips_basis = Some(self.file_basis(lift));
+        self.clips_of_earlier_run = false;
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
         self.push_event(
             EventLevel::Info,
@@ -620,21 +642,6 @@ mod tests {
     }
 
     #[test]
-    fn format_clip_time_matches_the_mock_m_ss_s_format() {
-        assert_eq!(format_clip_time(0, 30, 1), "0:00.0");
-        assert_eq!(format_clip_time(190, 30, 1), "0:06.3");
-        assert_eq!(format_clip_time(1854, 30, 1), "1:01.8");
-        assert_eq!(format_clip_time(600, 600, 19), "0:19.0");
-        assert_eq!(format_clip_time(100, 0, 1), "0:00.0", "degenerate fps");
-    }
-
-    #[test]
-    fn format_clip_time_carries_a_rounded_up_second_into_the_next_digit() {
-        assert_eq!(format_clip_time(299, 30, 1), "0:10.0");
-        assert_eq!(format_clip_time(1799, 30, 1), "1:00.0");
-    }
-
-    #[test]
     fn rep_clip_export_gate_requires_reps_and_no_active_export() {
         let mut state = state_in_review();
         assert!(state.can_export_rep_clips());
@@ -838,5 +845,28 @@ mod tests {
                 "{mode:?}: {texts:?}"
             );
         }
+    }
+
+    #[test]
+    fn rebuilding_after_a_calibration_keeps_the_lift_the_reps_were_segmented_for() {
+        let mut state = super::super::test_support::state_in_review();
+        let bar_path = super::super::test_support::deadlift_bar_path();
+        let results = SessionResults::build_for_lift(
+            bar_path.clone(),
+            None,
+            0,
+            tracker_core::LiftType::Deadlift,
+            None,
+        );
+        state.bar_path = Some(bar_path);
+        state.set_results(results);
+
+        state.rebuild_results();
+
+        let rebuilt = state.results().expect("results");
+        assert_eq!(
+            rebuilt.reps[0].order,
+            tracker_core::PhaseOrder::ConcentricFirst
+        );
     }
 }

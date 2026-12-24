@@ -26,6 +26,11 @@ pub trait FrameDecoder {
 
     /// Decode and return the frame at `index` (0-based).
     fn decode_frame(&mut self, index: u64) -> Result<Self::Frame, Self::Error>;
+
+    /// The clip's frames per second. 30 for a source that has no clip.
+    fn frames_per_second(&self) -> f64 {
+        30.0
+    }
 }
 
 /// Clamp a requested frame index into `[0, frame_count - 1]`.

@@ -25,14 +25,14 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
     if frame_indices.is_empty() {
         return;
     }
-    let current_frame = app.state.as_ref().map(|s| s.current_frame).unwrap_or(0);
+    let current_frame = app.state.as_ref().map(|s| s.current_frame()).unwrap_or(0);
     let highlighted = thumbnail_strip::nearest_slot(&frame_indices, current_frame);
     let placeholder_width = app
         .state
         .as_ref()
         .map(|s| {
-            let w = s.metadata.display_width().max(1) as f32;
-            let h = s.metadata.display_height().max(1) as f32;
+            let w = s.metadata().display_width().max(1) as f32;
+            let h = s.metadata().display_height().max(1) as f32;
             (THUMBNAIL_HEIGHT as f32 * (w / h)).clamp(24.0, 120.0)
         })
         .unwrap_or(THUMBNAIL_HEIGHT as f32 * 16.0 / 9.0);
@@ -44,7 +44,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
     let has_results = app
         .state
         .as_ref()
-        .map(|s| s.results.is_some())
+        .map(|s| s.results().is_some())
         .unwrap_or(false);
     let open = app.filmstrip_override.unwrap_or(!has_results);
     let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);

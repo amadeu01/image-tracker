@@ -11,6 +11,8 @@
 
 use eframe::egui;
 
+use super::tab_focus::greyable;
+
 use super::palette::{self, StatusKind};
 use super::state::AppState;
 use super::theme;
@@ -70,7 +72,7 @@ pub mod education {
              Color}}, plus Circle) over ~200 frames from the current seed, in the \
              background. Reports tracked % (frames the object was found) and jitter \
              (frame-to-frame position noise); the recommended winner is highlighted.",
-            crate::compare::strategy_matrix().len()
+            crate::bench::strategy_matrix().len()
         )
     }
     pub const TIP_APPLY_WINNER: &str =
@@ -208,28 +210,36 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut state.settings_mut().gaussian_enabled, "Gaussian blur")
                         .on_hover_text(education::TIP_GAUSSIAN);
-                    ui.add_enabled(
-                        state.settings().gaussian_enabled,
-                        egui::DragValue::new(&mut state.settings_mut().gaussian_sigma)
-                            .speed(0.05)
-                            .range(0.5..=5.0)
-                            .prefix("σ="),
-                    )
-                    .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    // A greyed number box would swallow Tab: say the value.
+                    if state.settings().gaussian_enabled {
+                        ui.add(
+                            egui::DragValue::new(&mut state.settings_mut().gaussian_sigma)
+                                .speed(0.05)
+                                .range(0.5..=5.0)
+                                .prefix("σ="),
+                        )
+                        .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    } else {
+                        ui.weak(format!("σ={}", state.settings().gaussian_sigma))
+                            .on_hover_text(education::TIP_GAUSSIAN_SIGMA);
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut state.settings_mut().median_enabled, "Median filter")
                         .on_hover_text(education::TIP_MEDIAN);
-                    ui.add_enabled_ui(state.settings().median_enabled, |ui| {
+                    if state.settings().median_enabled {
                         egui::ComboBox::from_id_salt("median_k_combo")
                             .selected_text(format!("k={}", state.settings().median_k))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.settings_mut().median_k, 3, "k=3");
                                 ui.selectable_value(&mut state.settings_mut().median_k, 5, "k=5");
-                            });
-                    })
-                    .response
-                    .on_hover_text(education::TIP_MEDIAN_K);
+                            })
+                            .response
+                            .on_hover_text(education::TIP_MEDIAN_K);
+                    } else {
+                        ui.weak(format!("k={}", state.settings().median_k))
+                            .on_hover_text(education::TIP_MEDIAN_K);
+                    }
                 });
 
                 ui.add_space(6.0);
@@ -353,7 +363,7 @@ fn explainer_section(ui: &mut egui::Ui) {
 }
 
 /// "Test strategies" button + progress/results (task 11.4): runs the
-/// fixed `compare::strategy_matrix` in the background over a ~200-frame segment
+/// fixed `bench::strategy_matrix` in the background over a ~200-frame segment
 /// starting at the current Seed, then shows a compact table (strategy /
 /// tracked% / jitter) with the recommended winner highlighted and an
 /// "Apply winner" button that copies its filter chain + tracker kind into
@@ -364,8 +374,7 @@ fn explainer_section(ui: &mut egui::Ui) {
 pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         let enabled = state.can_test_strategies();
-        let button = ui
-            .add_enabled(enabled, egui::Button::new("Test strategies"))
+        let button = greyable(ui, enabled, egui::Button::new("Test strategies"))
             .on_hover_text(education::tip_test_strategies());
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.start_strategy_benchmark();
@@ -426,12 +435,11 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
     }
 
     let Some(winner) = winner.and_then(|i| rows.get(i)) else {
-        ui.label(crate::compare::no_winner_reason(&rows));
+        ui.label(crate::bench::no_winner_reason(&rows));
         return;
     };
     ui.horizontal(|ui| {
-        let button = ui
-            .add_enabled(state.is_idle(), egui::Button::new("Apply winner"))
+        let button = greyable(ui, state.is_idle(), egui::Button::new("Apply winner"))
             .on_hover_text(education::TIP_APPLY_WINNER);
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.apply_benchmark_winner();
@@ -442,7 +450,7 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
 
 /// The rows that cannot be recommended, grouped by why, in row order. A
 /// verdict on a whole tracker is listed under its name, not once per filter.
-fn excluded_by_reason(rows: &[crate::compare::BenchmarkRow]) -> Vec<(&str, Vec<String>)> {
+fn excluded_by_reason(rows: &[crate::bench::BenchmarkRow]) -> Vec<(&str, Vec<String>)> {
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
     for row in rows {
         let Some(reason) = row.excluded_reason() else {

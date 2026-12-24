@@ -15,6 +15,7 @@ use super::palette::{self, LossSeverity, StatusKind};
 use super::side_panel::{section_card, section_label, section_label_inline};
 use super::state::AppState;
 use crate::tracking::{LivePhase, LiveSummary};
+use tracker_core::LiftType;
 
 /// Formats velocity according to calibration state (`0.82` for m/s, whole px/s
 /// when uncalibrated).
@@ -34,7 +35,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     let threshold = state.settings().stop_threshold_pct;
     let summary = state.live_summary();
     let running = state.is_tracking();
-    let searching = state.tracking_run.is_searching();
+    let searching = state.tracking_run().is_searching();
 
     // -- 2-column headline row: REPS + PHASE ------------------------------
     // `ui.columns` splits the *current* width exactly, so the row can never
@@ -69,7 +70,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
             );
             let sub = if running {
                 format!("rep {} in progress", reps + 1)
-            } else if state.results.is_some() {
+            } else if state.results().is_some() {
                 "set complete".to_string()
             } else {
                 "ready to track".to_string()
@@ -132,7 +133,7 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
             );
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new("ecc > bottom > con")
+                    egui::RichText::new(phase_order_line(state.shown_lift()))
                         .size(11.5)
                         .color(weak),
                 )
@@ -264,12 +265,14 @@ pub fn show_side_panel(ui: &mut egui::Ui, state: &AppState) {
     });
 
     ui.add_space(8.0);
-    let fps = state.metadata.fps_num as f64 / state.metadata.fps_den.max(1) as f64;
+    let fps = state.metadata().fps_num as f64 / state.metadata().fps_den.max(1) as f64;
     ui.add(
         egui::Label::new(
             egui::RichText::new(format!(
                 "frames processed: {} · gaps: {} · {:.1} fps",
-                state.tracking_run.frames_processed, state.tracking_run.gap_count, fps
+                state.tracking_run().frames_processed,
+                state.tracking_run().gap_count,
+                fps
             ))
             .monospace()
             .size(11.5)
@@ -337,6 +340,14 @@ pub fn paint_video_velocity_hud(
         phase_galley,
         egui::Color32::from_rgb(0x9a, 0x9a, 0xa2),
     );
+}
+
+/// The parts of one rep, in the order the lift goes through them.
+fn phase_order_line(lift: LiftType) -> &'static str {
+    match lift {
+        LiftType::Deadlift => "con > top > ecc",
+        _ => "ecc > bottom > con",
+    }
 }
 
 fn phase_style(
@@ -437,6 +448,13 @@ fn card_kicker(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deadlift_rep_is_shown_pull_first() {
+        assert_eq!(phase_order_line(LiftType::Deadlift), "con > top > ecc");
+        assert_eq!(phase_order_line(LiftType::Squat), "ecc > bottom > con");
+        assert_eq!(phase_order_line(LiftType::Bench), "ecc > bottom > con");
+    }
 
     #[test]
     fn format_live_velocity_uses_two_decimals_when_calibrated_and_whole_px_otherwise() {

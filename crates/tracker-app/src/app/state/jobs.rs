@@ -13,8 +13,9 @@
 
 use super::review::SessionResults;
 use super::{AppState, EventLevel, Mode};
-use crate::compare::{BenchmarkHandle, BenchmarkMessage};
+use crate::bench::{BenchmarkHandle, BenchmarkMessage};
 use crate::export_job::{self, ExportHandle, ExportMessage};
+use crate::prepass_job::PrepassHandle;
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
 
 /// Distinguishes automatic full-run exports (CSV/JSON/overlay) from manual
@@ -41,6 +42,14 @@ pub enum Job {
         handle: TrackingHandle,
         paused: bool,
     },
+    /// The unseeded pre-pass is searching the clip for the bar (see
+    /// `proposal.rs`). `progress` is `(samples_done, samples_total)`, `None`
+    /// until the first progress message. Cancelable; dropping the handle
+    /// cancels it.
+    FindingBar {
+        handle: PrepassHandle,
+        progress: Option<(u64, u64)>,
+    },
     /// The auto-export (or per-rep-clip export) job is writing files.
     Exporting {
         handle: ExportHandle,
@@ -56,6 +65,16 @@ pub enum Job {
 }
 
 impl AppState {
+    /// Reducer state of the (possibly finished) tracking run.
+    pub fn tracking_run(&self) -> &TrackingRunState {
+        &self.tracking_run
+    }
+
+    /// The completed bar path, once a run reached clean end-of-video.
+    pub fn bar_path(&self) -> Option<&tracker_core::BarPath> {
+        self.bar_path.as_ref()
+    }
+
     /// User-editable tracking configuration.
     pub fn settings(&self) -> &super::TrackingSettings {
         &self.settings
@@ -124,12 +143,6 @@ impl AppState {
     /// allowed (disabled while tracking is actively advancing frames).
     pub fn can_scrub(&self) -> bool {
         !self.is_actively_tracking()
-    }
-
-    /// Whether seed placement mode/clicks are allowed (allowed outside active
-    /// tracking, or while paused awaiting a manual reseed).
-    pub fn can_edit_seed(&self) -> bool {
-        !self.is_tracking() || self.is_awaiting_reseed()
     }
 
     /// Whether calibration mode/clicks are allowed (only when no tracking run
@@ -211,6 +224,7 @@ impl AppState {
         };
         self.clear_run_outputs();
         self.tracking_run = TrackingRunState::started();
+        self.note_run_start(seed);
         self.run_seed = Some((seed, self.suggested_tracker));
         // Disarm PlacingSeed / Calibrating so clicking or scrolling the video
         // during live tracking doesn't overwrite the seed or mutate tuning.
@@ -285,7 +299,8 @@ impl AppState {
                     tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
                 {
                     if let Some(summary) =
-                        self.tracking_run.live_summary(timebase, self.calibration)
+                        self.tracking_run
+                            .live_summary(timebase, self.calibration, self.lift())
                     {
                         self.live_reps = Some(summary.completed_reps);
                         self.live_summary = Some(summary);
@@ -317,11 +332,8 @@ impl AppState {
                     ),
                 );
                 if let Some(bar_path) = self.bar_path.clone() {
-                    let results = SessionResults::build(
-                        bar_path,
-                        self.calibration,
-                        self.tracking_run.reseed_count,
-                    );
+                    self.name_lift_from_path(bar_path.points());
+                    let results = self.build_results(bar_path);
                     match &results.velocity {
                         Ok(v) => {
                             self.push_event(
@@ -349,6 +361,19 @@ impl AppState {
         any
     }
 
+    /// Derives the Review-step results for a finished run, segmenting reps
+    /// for the lift the user confirmed (`Unknown` -> eccentric-first, the
+    /// pre-existing behaviour).
+    pub(super) fn build_results(&self, bar_path: tracker_core::BarPath) -> SessionResults {
+        SessionResults::build_for_lift(
+            bar_path,
+            self.calibration,
+            self.tracking_run.reseed_count,
+            self.run_lift(),
+            self.tracking_run.plate_px,
+        )
+    }
+
     /// Whether the "Test strategies" button (task 11.4) should currently be
     /// available: a Seed must be placed, and no job already running.
     pub fn can_test_strategies(&self) -> bool {
@@ -356,7 +381,7 @@ impl AppState {
     }
 
     /// Spawns the background strategy benchmark (task 11.4): the fixed
-    /// `compare::strategy_matrix` over a `compare::DEFAULT_COMPARE_FRAMES`-frame
+    /// `bench::strategy_matrix` over a `bench::DEFAULT_COMPARE_FRAMES`-frame
     /// segment starting at the current Seed. No-op if
     /// `can_test_strategies` is false. Reuses the current settings' tuning
     /// as the shared baseline (patch/search radius etc); only the filter
@@ -369,7 +394,7 @@ impl AppState {
         let Some(seed) = self.seed else { return };
         let tuning = self.settings.tuning();
         let coast_limit = self.settings.coast_limit;
-        let strategy_count = crate::compare::strategy_matrix().len();
+        let strategy_count = crate::bench::strategy_matrix().len();
         tracing::info!(
             video = %self.video_path.display(),
             seed_frame = seed.frame_index,
@@ -385,17 +410,17 @@ impl AppState {
         );
         // dt (17.2) for the tracker's motion model; falls back to a
         // plausible 30fps if the reported fps is degenerate, same policy as
-        // the CLI `compare` path (compare.rs).
+        // the CLI `compare` path (bench module).
         let dt = tracker_core::Timebase::new(self.metadata.fps_num, self.metadata.fps_den)
             .map(|tb| 1.0 / tb.fps())
             .unwrap_or(1.0 / 30.0);
-        let handle = crate::compare::spawn_benchmark(
+        let handle = crate::bench::spawn_benchmark(
             self.video_path.clone(),
             self.metadata.display_width(),
             self.metadata.display_height(),
             seed.frame_index,
             seed.position,
-            crate::compare::DEFAULT_COMPARE_FRAMES,
+            crate::bench::DEFAULT_COMPARE_FRAMES,
             self.metadata.fps_num,
             self.metadata.fps_den,
             dt,
@@ -433,7 +458,7 @@ impl AppState {
                 }
                 BenchmarkMessage::Done(rows) => {
                     let winner_label =
-                        crate::compare::recommend_viable(&rows).map(|i| rows[i].strategy.label());
+                        crate::bench::recommend_viable(&rows).map(|i| rows[i].strategy.label());
                     let message = match &winner_label {
                         Some(label) => format!(
                             "strategy benchmark complete ({} strategies, winner: {label})",
@@ -442,7 +467,7 @@ impl AppState {
                         None => format!(
                             "strategy benchmark complete ({} strategies), none to recommend. {}",
                             rows.len(),
-                            crate::compare::no_winner_reason(&rows)
+                            crate::bench::no_winner_reason(&rows)
                         ),
                     };
                     tracing::info!(
@@ -487,8 +512,9 @@ impl AppState {
         let job = self.export_job_for(results);
         self.exported_files.clear();
         self.export_errors.clear();
-        self.exported_calibration = self.calibration;
-        self.overlay_calibration = self.calibration;
+        self.data_basis = self.file_basis(results.lift);
+        self.overlay_basis = self.data_basis;
+        self.clips_of_earlier_run |= self.clips_basis.take().is_some();
         self.data_files_unsettled = false;
         self.push_event(EventLevel::Info, "auto-export started".to_string());
         self.job = Job::Exporting {
@@ -510,6 +536,7 @@ impl AppState {
             velocity: results.velocity.as_ref().ok().cloned(),
             metrics: results.metrics.clone(),
             reps: results.reps.clone(),
+            run_info: self.run_info(results.lift),
         }
     }
 
@@ -772,32 +799,48 @@ mod tests {
 
     #[test]
     fn poll_tracking_done_populates_results_and_starts_export() {
-        let mut state = AppState::new(
-            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
-            meta(Some(30)),
-        );
+        let video = super::super::test_support::TempVideo::new("populates");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        let (handle, tx) = tracking::TrackingHandle::for_test();
+        state.job = Job::Tracking {
+            handle,
+            paused: false,
+        };
         state.tracking_run = TrackingRunState::started();
         state.tracking_run.reseed_count = 1;
-        let bar_path = one_rep_bar_path();
-        state.tracking_run.bar_path = Some(bar_path);
-        let finished = state.tracking_run.apply(tracking::TrackingMessage::Done(
-            state.tracking_run.bar_path.clone().unwrap(),
-        ));
-        assert!(finished);
-        // Mirror what `poll_tracking` does on a `Done` message without a
-        // real worker thread/channel (unit-testable slice of the same
-        // logic that method runs).
-        state.bar_path = state.tracking_run.bar_path.clone();
-        if let Some(bp) = state.bar_path.clone() {
-            let results =
-                SessionResults::build(bp, state.calibration, state.tracking_run.reseed_count);
-            assert_eq!(results.reps.len(), 1);
-            assert_eq!(results.quality.reseed_count, 1);
-            assert_eq!(results.quality.gap_count, 0, "the path has no gap");
-            state.results = Some(results);
-        }
-        assert!(state.results.is_some());
+        tx.send(tracking::TrackingMessage::Done(one_rep_bar_path()))
+            .unwrap();
+        assert!(state.poll_tracking());
+        assert!(!state.is_tracking());
+        let results = state.results.as_ref().expect("results built by poll");
+        assert_eq!(results.reps.len(), 1);
+        assert_eq!(results.quality.reseed_count, 1);
+        assert_eq!(results.quality.gap_count, 0, "the path has no gap");
         assert_eq!(state.current_step(), WorkflowStep::Review);
+    }
+
+    #[test]
+    fn poll_tracking_done_segments_reps_for_the_confirmed_lift() {
+        let video = super::super::test_support::TempVideo::new("segments");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        state.confirmed_lift = tracker_core::LiftType::Deadlift;
+        let (handle, tx) = tracking::TrackingHandle::for_test();
+        state.job = Job::Tracking {
+            handle,
+            paused: false,
+        };
+        state.tracking_run = TrackingRunState::started();
+        tx.send(tracking::TrackingMessage::Done(
+            super::super::test_support::deadlift_bar_path(),
+        ))
+        .unwrap();
+        assert!(state.poll_tracking());
+        let results = state.results.as_ref().expect("results built by poll");
+        assert_eq!(results.reps.len(), 1, "{:?}", results.reps);
+        assert_eq!(
+            results.reps[0].order,
+            tracker_core::PhaseOrder::ConcentricFirst
+        );
     }
 
     // -- Task 10.4: session lifecycle controls ------------------------------
@@ -1120,7 +1163,11 @@ mod tests {
         // here too).
         if state.tracking_run.should_recompute_live_reps() {
             let tb = tracker_core::Timebase::new(30, 1).unwrap();
-            if let Some(count) = state.tracking_run.live_rep_count(tb, state.calibration) {
+            if let Some(count) = state.tracking_run.live_rep_count(
+                tb,
+                state.calibration,
+                tracker_core::LiftType::Unknown,
+            ) {
                 state.live_reps = Some(count);
             }
         }
@@ -1143,7 +1190,7 @@ mod tests {
         let tb = tracker_core::Timebase::new(30, 1).unwrap();
         let count = state
             .tracking_run
-            .live_rep_count(tb, state.calibration)
+            .live_rep_count(tb, state.calibration, tracker_core::LiftType::Unknown)
             .unwrap();
         assert_eq!(count, 1);
     }
@@ -1212,10 +1259,8 @@ mod tests {
         // reversed (or skipped), the job would still read as `Tracking`, or
         // `start_export` would silently clobber a live tracking handle. Both
         // are exactly the illegal-overlap states `Job` exists to rule out.
-        let mut state = AppState::new(
-            PathBuf::from("/nonexistent-tracker-test/x.mp4"),
-            meta(Some(30)),
-        );
+        let video = super::super::test_support::TempVideo::new("exporting");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
         state.tracking_run = TrackingRunState::started();
         state.tracking_run.gap_count = 0;
         let bar_path = one_rep_bar_path();
@@ -1244,16 +1289,16 @@ mod tests {
         let mut state = state_in_review();
         let results = state.results.clone().unwrap();
         state.start_export(&results);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
 
         state.toggle_calibrating();
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
         state.set_calibration_length(0.5);
-        assert!(state.exports_predate_calibration());
+        assert!(state.exports_are_stale());
         // Back to the exported calibration: nothing is out of date.
         state.set_calibration_length(1.0);
-        assert!(!state.exports_predate_calibration());
+        assert!(!state.exports_are_stale());
     }
 
     // -- One job at a time -------------------------------------------------

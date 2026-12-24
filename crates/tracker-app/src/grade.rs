@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use tracker_core::{
-    accuracy::{grade, AccuracyReport, GroundTruthLabel, LabelStatus},
+    accuracy::{grade, AccuracyReport, GroundTruthLabel, LabelStatus, PASS_FRACTION},
     Point, Sample, Source,
 };
 
@@ -27,12 +27,12 @@ pub type GradeError = String;
 
 /// A plate diameter must be a positive finite pixel count: it is a divisor
 /// (errors are expressed in plate-diameters) and the tolerance scale.
-fn check_plate_px(v: f64) -> Result<f64, GradeError> {
+fn check_plate_px(v: f64, what: &str) -> Result<f64, GradeError> {
     if v.is_finite() && v > 0.0 {
         Ok(v)
     } else {
         Err(format!(
-            "--plate-px must be a positive finite number of pixels, got {v}"
+            "{what}: plate_px must be a positive finite number of pixels, got {v}"
         ))
     }
 }
@@ -60,25 +60,97 @@ pub const DEFAULT_PLATE_DIAMETER_PX: f64 = 134.0;
 /// uncertainty.
 pub const DEFAULT_TOLERANCE_DIAMETERS: f64 = 0.1;
 
+/// Owner-supplied expectations for one clip, read from the manifest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipExpectation {
+    pub clip: String,
+    pub lift: String,
+    pub reps: Option<u64>,
+}
+
+/// Where the plate scale used for grading came from; printed in every report.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlateSource {
+    Manifest,
+    Flag,
+    Default,
+}
+
 #[derive(Debug, Clone)]
 pub struct GradeArgs {
     pub points_csv: PathBuf,
     pub truth_csv: PathBuf,
     pub plate_diameter_px: f64,
+    pub plate_source: PlateSource,
     pub tolerance_diameters: f64,
+    /// Present only when `--manifest`/`--clip` were given.
+    pub expectation: Option<ClipExpectation>,
+}
+
+/// Looks up `clip` in the manifest JSON text. A null/missing `plate_px` is an
+/// error (never the 134 default): the owner must measure it.
+fn lookup_clip(manifest_text: &str, clip: &str) -> Result<(ClipExpectation, f64), GradeError> {
+    let v: serde_json::Value =
+        serde_json::from_str(manifest_text).map_err(|e| format!("bad manifest JSON: {e}"))?;
+    let obj = v.as_object().ok_or("manifest must be a JSON object")?;
+    let Some(entry) = obj.get(clip) else {
+        let mut known: Vec<&str> = obj.keys().map(String::as_str).collect();
+        known.sort_unstable();
+        return Err(format!(
+            "clip `{clip}` not in manifest; known clips: {}",
+            known.join(", ")
+        ));
+    };
+    let plate = entry
+        .get("plate_px")
+        .and_then(serde_json::Value::as_f64)
+        .ok_or_else(|| {
+            format!(
+                "clip `{clip}`: plate_px is not set in the manifest; the owner must fill plate_px (no default is assumed)"
+            )
+        })?;
+    let plate = check_plate_px(plate, &format!("clip `{clip}`"))?;
+    let lift = entry
+        .get("lift")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("clip `{clip}`: manifest entry has no `lift`"))?
+        .to_string();
+    let reps = entry.get("reps").and_then(serde_json::Value::as_u64);
+    Ok((
+        ClipExpectation {
+            clip: clip.to_string(),
+            lift,
+            reps,
+        },
+        plate,
+    ))
 }
 
 pub fn parse_grade_args(args: &[String]) -> Result<GradeArgs, GradeError> {
     let mut positional: Vec<&String> = Vec::new();
     let mut plate = DEFAULT_PLATE_DIAMETER_PX;
+    let mut plate_explicit = false;
     let mut tol = DEFAULT_TOLERANCE_DIAMETERS;
+    let mut manifest: Option<PathBuf> = None;
+    let mut clip: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--plate-px" => {
                 let v = args.get(i + 1).ok_or("--plate-px needs a value")?;
                 plate = v.parse().map_err(|_| format!("bad --plate-px: {v}"))?;
-                check_plate_px(plate)?;
+                check_plate_px(plate, "--plate-px")?;
+                plate_explicit = true;
+                i += 2;
+            }
+            "--manifest" => {
+                let v = args.get(i + 1).ok_or("--manifest needs a value")?;
+                manifest = Some(PathBuf::from(v));
+                i += 2;
+            }
+            "--clip" => {
+                let v = args.get(i + 1).ok_or("--clip needs a value")?;
+                clip = Some(v.clone());
                 i += 2;
             }
             "--tolerance-dia" => {
@@ -93,15 +165,58 @@ pub fn parse_grade_args(args: &[String]) -> Result<GradeArgs, GradeError> {
             }
         }
     }
-    if positional.len() != 2 {
-        return Err("expected <points.csv> <truth.csv>".into());
+    match (manifest, clip) {
+        (None, None) => {
+            if positional.len() != 2 {
+                return Err("expected <points.csv> <truth.csv>".into());
+            }
+            Ok(GradeArgs {
+                points_csv: PathBuf::from(positional[0]),
+                truth_csv: PathBuf::from(positional[1]),
+                plate_diameter_px: plate,
+                plate_source: if plate_explicit {
+                    PlateSource::Flag
+                } else {
+                    PlateSource::Default
+                },
+                tolerance_diameters: tol,
+                expectation: None,
+            })
+        }
+        (Some(manifest), Some(clip)) => {
+            if positional.is_empty() || positional.len() > 2 {
+                return Err("expected <points.csv> [<truth.csv>]".into());
+            }
+            let text = std::fs::read_to_string(&manifest)
+                .map_err(|e| format!("{}: {e}", manifest.display()))?;
+            let (expectation, manifest_plate) = lookup_clip(&text, &clip)?;
+            let truth_csv = match positional.get(1) {
+                Some(p) => PathBuf::from(p),
+                None => manifest
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(format!("{clip}.csv")),
+            };
+            Ok(GradeArgs {
+                points_csv: PathBuf::from(positional[0]),
+                truth_csv,
+                // An explicit --plate-px is a deliberate user override.
+                plate_diameter_px: if plate_explicit {
+                    plate
+                } else {
+                    manifest_plate
+                },
+                plate_source: if plate_explicit {
+                    PlateSource::Flag
+                } else {
+                    PlateSource::Manifest
+                },
+                tolerance_diameters: tol,
+                expectation: Some(expectation),
+            })
+        }
+        _ => Err("--manifest and --clip must be given together".into()),
     }
-    Ok(GradeArgs {
-        points_csv: PathBuf::from(positional[0]),
-        truth_csv: PathBuf::from(positional[1]),
-        plate_diameter_px: plate,
-        tolerance_diameters: tol,
-    })
 }
 
 /// Reads an exported points CSV into `Sample`s.
@@ -203,7 +318,130 @@ pub fn run_grade(args: GradeArgs) -> Result<AccuracyReport, GradeError> {
     let tolerance_px = args.tolerance_diameters * args.plate_diameter_px;
     let report = grade(&samples, &labels, tolerance_px);
     print_report(&report, &args);
+    if let Some(exp) = &args.expectation {
+        print_run_checks(&args.points_csv, exp);
+    }
     Ok(report)
+}
+
+/// `<stem>.csv` -> `<stem><suffix>` next to it.
+fn sibling(points_csv: &Path, suffix: &str) -> PathBuf {
+    points_csv.with_extension(suffix.trim_start_matches('.'))
+}
+
+/// What the auto run reported for the lift (from the `<stem>.run.json` sidecar): `Ok(name)` or `Err(reason)` when
+/// unknown / not recorded. An `Err` starting with `unknown:` means the run
+/// itself said unknown (a MISS); any other `Err` means no data (UNKNOWN).
+fn read_run_lift(points_csv: &Path) -> Result<String, String> {
+    let sidecar = crate::run_info::sidecar_path(points_csv);
+    let info = match crate::run_info::read_run_info(&sidecar) {
+        Ok(Some(info)) => info,
+        Ok(None) => return Err("no run info: export has no .run.json sidecar".into()),
+        Err(e) => return Err(format!("unreadable run info: {e}")),
+    };
+    // The check is of what the app named by itself.
+    if info.lift_chosen_by == crate::run_info::ChosenBy::Person {
+        return Err("the lift was chosen by hand".into());
+    }
+    if info.detected_plate_px.is_none() && info.lift == "unknown" {
+        return Err("the seed was placed by hand, so no lift was looked for".into());
+    }
+    if let Some(rest) = info.lift.strip_prefix("unknown") {
+        let reason = if info.lift_reason.is_empty() {
+            rest.trim_start_matches([':', ' '])
+        } else {
+            info.lift_reason.as_str()
+        };
+        return Err(format!("unknown:{reason}"));
+    }
+    Ok(info.lift)
+}
+
+/// Result line for the LIFT TYPE check.
+pub fn lift_check(expected: &str, run: &Result<String, String>) -> String {
+    match run {
+        Ok(got) if got == expected => "PASS".into(),
+        Ok(got) => format!("MISS (expected {expected}, got {got})"),
+        Err(e) if e.starts_with("unknown:") => {
+            let reason = e["unknown:".len()..].trim();
+            let reason = if reason.is_empty() {
+                "no reason given"
+            } else {
+                reason
+            };
+            format!("MISS (unknown: {reason})")
+        }
+        Err(e) => format!("UNKNOWN ({e})"),
+    }
+}
+
+/// Result line for the REP COUNT check.
+pub fn rep_check(expected: Option<u64>, got: Option<usize>) -> String {
+    match (expected, got) {
+        (None, _) => "UNKNOWN (manifest reps not filled)".into(),
+        (Some(_), None) => "UNKNOWN (run has no .reps.json)".into(),
+        (Some(e), Some(g)) if e == g as u64 => "PASS".into(),
+        (Some(e), Some(g)) => format!("MISS (expected {e}, got {g})"),
+    }
+}
+
+fn read_run_reps(path: &Path) -> Option<usize> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    v.as_array().map(Vec::len)
+}
+
+fn print_run_checks(points_csv: &Path, exp: &ClipExpectation) {
+    let lift = read_run_lift(points_csv);
+    let reps = read_run_reps(&sibling(points_csv, ".reps.json"));
+    println!();
+    println!("run checks ({})", exp.clip);
+    println!("  LIFT TYPE            {}", lift_check(&exp.lift, &lift));
+    println!("  REP COUNT            {}", rep_check(exp.reps, reps));
+}
+
+/// The plate-scale line shown at the top of every report.
+fn plate_line(args: &GradeArgs) -> String {
+    let source = match args.plate_source {
+        PlateSource::Manifest => "manifest".to_string(),
+        PlateSource::Flag => "--plate-px".to_string(),
+        PlateSource::Default => format!("default {DEFAULT_PLATE_DIAMETER_PX}"),
+    };
+    format!("plate_px: {} (source: {source})", args.plate_diameter_px)
+}
+
+/// Manifest-mode pass-bar lines: how many visible labels the run tracked,
+/// then PASS/MISS on the coverage-adjusted within-tolerance fraction. The
+/// percentages come from the report's own counts/accessors; the pass line
+/// prints the integer counts and two decimals so a near-miss never rounds up
+/// to the bar ("90.0%" next to MISS).
+fn coverage_lines(r: &AccuracyReport) -> Vec<String> {
+    let total = r.visible_labels();
+    let Some(adjusted) = r.coverage_adjusted_within() else {
+        return vec![
+            "visible labels tracked: 0/0".into(),
+            "pass bar: UNKNOWN (no visible labels)".into(),
+        ];
+    };
+    let verdict = if r.meets_pass_bar() == Some(true) {
+        "PASS"
+    } else {
+        "MISS"
+    };
+    vec![
+        format!(
+            "visible labels tracked: {}/{} ({:.1}% coverage)",
+            r.scored_frames,
+            total,
+            100.0 * r.scored_frames as f64 / total as f64
+        ),
+        format!(
+            "pass bar: {verdict} ({}/{} visible labels within tolerance = {:.2}%, need {:.0}%)",
+            r.within_count,
+            total,
+            adjusted * 100.0,
+            PASS_FRACTION * 100.0
+        ),
+    ]
 }
 
 pub fn print_report(r: &AccuracyReport, args: &GradeArgs) {
@@ -217,6 +455,7 @@ pub fn print_report(r: &AccuracyReport, args: &GradeArgs) {
     };
     println!();
     println!("accuracy vs ground truth ({})", args.truth_csv.display());
+    println!("  {}", plate_line(args));
     println!("  scored frames        {}", r.scored_frames);
     println!("  unmatched labels     {}", r.unmatched_frames);
     println!(
@@ -252,11 +491,326 @@ pub fn print_report(r: &AccuracyReport, args: &GradeArgs) {
     );
     println!("  coasted while absent {}", r.coasted_while_absent);
     println!("  correctly absent     {}", r.correctly_absent);
+    if args.expectation.is_some() {
+        for line in coverage_lines(r) {
+            println!("  {line}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn temp_manifest(tag: &str, body: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("grade-test-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("clips.json");
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    const MANIFEST: &str = r#"{
+      "v5": {"video": "a.mp4", "lift": "deadlift", "reps": 3, "plate_px": 88.5},
+      "v6": {"video": "b.mp4", "lift": "squat", "reps": null, "plate_px": null}
+    }"#;
+
+    #[test]
+    fn manifest_plate_px_overrides_the_default() {
+        let m = temp_manifest("plate", MANIFEST);
+        let a = parse_grade_args(&s(&[
+            "--manifest",
+            m.to_str().unwrap(),
+            "--clip",
+            "v5",
+            "x.csv",
+        ]))
+        .unwrap();
+        assert_eq!(a.plate_diameter_px, 88.5);
+        assert_eq!(a.truth_csv, m.parent().unwrap().join("v5.csv"));
+        let e = a.expectation.unwrap();
+        assert_eq!((e.lift.as_str(), e.reps), ("deadlift", Some(3)));
+    }
+
+    #[test]
+    fn missing_plate_px_in_manifest_is_a_clear_error_not_the_134_default() {
+        let m = temp_manifest("noplate", MANIFEST);
+        let err = parse_grade_args(&s(&[
+            "--manifest",
+            m.to_str().unwrap(),
+            "--clip",
+            "v6",
+            "x.csv",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("v6") && err.contains("fill plate_px"), "{err}");
+    }
+
+    #[test]
+    fn unknown_clip_id_lists_known_clips() {
+        let m = temp_manifest("unk", MANIFEST);
+        let err = parse_grade_args(&s(&[
+            "--manifest",
+            m.to_str().unwrap(),
+            "--clip",
+            "v9",
+            "x.csv",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("v9") && err.contains("v5, v6"), "{err}");
+    }
+
+    #[test]
+    fn unknown_lift_is_reported_as_miss_with_reason() {
+        let r = Err("unknown: ambiguous trajectory".to_string());
+        assert_eq!(
+            lift_check("deadlift", &r),
+            "MISS (unknown: ambiguous trajectory)"
+        );
+        let none = Err("export has no lift field".to_string());
+        assert_eq!(
+            lift_check("deadlift", &none),
+            "UNKNOWN (export has no lift field)"
+        );
+    }
+
+    #[test]
+    fn lift_mismatch_is_reported() {
+        assert_eq!(lift_check("deadlift", &Ok("deadlift".into())), "PASS");
+        assert_eq!(
+            lift_check("deadlift", &Ok("squat".into())),
+            "MISS (expected deadlift, got squat)"
+        );
+    }
+
+    #[test]
+    fn rep_count_mismatch_is_reported() {
+        assert_eq!(rep_check(Some(5), Some(5)), "PASS");
+        assert_eq!(rep_check(Some(5), Some(4)), "MISS (expected 5, got 4)");
+    }
+
+    #[test]
+    fn rep_count_unknown_when_manifest_reps_null() {
+        assert_eq!(
+            rep_check(None, Some(4)),
+            "UNKNOWN (manifest reps not filled)"
+        );
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("grade-run-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn read_run_lift_reads_lift_and_reason_from_the_sidecar() {
+        let d = temp_dir("ok");
+        std::fs::write(
+            d.join("c.run.json"),
+            r#"{"lift":"deadlift","lift_reason":"r","verified":false,"seed_frame":1,"seed":[1.0,2.0],"detected_plate_px":80.0}"#,
+        )
+        .unwrap();
+        assert_eq!(read_run_lift(&d.join("c.csv")), Ok("deadlift".to_string()));
+        std::fs::write(
+            d.join("u.run.json"),
+            r#"{"lift":"unknown","lift_reason":"ambiguous","verified":false,"seed_frame":1,"seed":[1.0,2.0],"detected_plate_px":80.0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_run_lift(&d.join("u.csv")),
+            Err("unknown:ambiguous".to_string())
+        );
+    }
+
+    #[test]
+    fn a_lift_the_app_did_not_name_is_not_graded() {
+        let d = temp_dir("by-hand");
+        for (stem, json, why) in [
+            (
+                "p",
+                r#"{"lift":"squat","lift_reason":"chosen by hand","lift_chosen_by":"person","verified":true,"seed_frame":1,"seed":[1.0,2.0]}"#,
+                "chosen by hand",
+            ),
+            (
+                "m",
+                r#"{"lift":"unknown","lift_reason":"r","lift_chosen_by":"app","verified":true,"seed_frame":1,"seed":[1.0,2.0]}"#,
+                "no lift was looked for",
+            ),
+        ] {
+            std::fs::write(d.join(format!("{stem}.run.json")), json).unwrap();
+            let run = read_run_lift(&d.join(format!("{stem}.csv")));
+            let line = lift_check("squat", &run);
+            assert!(line.starts_with("UNKNOWN") && line.contains(why), "{line}");
+        }
+    }
+
+    #[test]
+    fn read_run_lift_without_sidecar_is_unknown_no_run_info() {
+        let d = temp_dir("absent");
+        let e = read_run_lift(&d.join("nope.csv")).unwrap_err();
+        assert!(
+            !e.starts_with("unknown:") && e.contains("no run info"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn read_run_lift_corrupt_sidecar_is_a_clear_message() {
+        let d = temp_dir("bad");
+        std::fs::write(d.join("c.run.json"), "{not json").unwrap();
+        let e = read_run_lift(&d.join("c.csv")).unwrap_err();
+        assert!(
+            e.contains("c.run.json") && !e.starts_with("unknown:"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn non_positive_or_non_finite_plate_px_is_a_clear_error() {
+        for bad in ["0", "-5", "NaN", "inf"] {
+            let e = parse_grade_args(&s(&["p.csv", "t.csv", "--plate-px", bad])).unwrap_err();
+            assert!(e.contains("plate"), "{bad}: {e}");
+        }
+        let m = temp_manifest("zeroplate", r#"{"v1": {"lift": "squat", "plate_px": 0}}"#);
+        let e = parse_grade_args(&s(&[
+            "--manifest",
+            m.to_str().unwrap(),
+            "--clip",
+            "v1",
+            "x.csv",
+        ]))
+        .unwrap_err();
+        assert!(e.contains("v1") && e.contains("plate_px"), "{e}");
+    }
+
+    #[test]
+    fn existing_positional_grade_invocation_is_unchanged() {
+        let a = parse_grade_args(&s(&["p.csv", "t.csv", "--plate-px", "100"])).unwrap();
+        assert_eq!(a.points_csv, PathBuf::from("p.csv"));
+        assert_eq!(a.truth_csv, PathBuf::from("t.csv"));
+        assert_eq!(a.plate_diameter_px, 100.0);
+        assert!(a.expectation.is_none());
+        let d = parse_grade_args(&s(&["p.csv", "t.csv"])).unwrap();
+        assert_eq!(d.plate_diameter_px, DEFAULT_PLATE_DIAMETER_PX);
+        assert!(parse_grade_args(&s(&["p.csv"])).is_err());
+    }
+
+    use tracker_core::accuracy::grade as core_grade;
+
+    fn args(source: PlateSource, plate: f64) -> GradeArgs {
+        GradeArgs {
+            points_csv: PathBuf::from("p.csv"),
+            truth_csv: PathBuf::from("t.csv"),
+            plate_diameter_px: plate,
+            plate_source: source,
+            tolerance_diameters: 0.1,
+            expectation: None,
+        }
+    }
+
+    fn report(seed_at: u64) -> AccuracyReport {
+        let samples: Vec<Sample> = (seed_at..10)
+            .map(|i| Sample {
+                frame_index: i,
+                position: Point::new(0.0, 0.0),
+                source: Source::Tracked,
+                confidence: Some(0.95),
+            })
+            .collect();
+        let labels: Vec<GroundTruthLabel> = (0..10)
+            .map(|i| GroundTruthLabel {
+                frame_index: i,
+                status: LabelStatus::Visible(Point::new(0.0, 0.0)),
+            })
+            .collect();
+        core_grade(&samples, &labels, 5.0)
+    }
+
+    #[test]
+    fn plate_line_names_the_source_of_the_scale() {
+        assert_eq!(
+            plate_line(&args(PlateSource::Default, 134.0)),
+            "plate_px: 134 (source: default 134)"
+        );
+        assert_eq!(
+            plate_line(&args(PlateSource::Manifest, 88.5)),
+            "plate_px: 88.5 (source: manifest)"
+        );
+        assert_eq!(
+            plate_line(&args(PlateSource::Flag, 100.0)),
+            "plate_px: 100 (source: --plate-px)"
+        );
+    }
+
+    #[test]
+    fn plate_source_is_tracked_while_parsing() {
+        let a = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let d = parse_grade_args(&a(&["p.csv", "t.csv"])).unwrap();
+        assert_eq!(d.plate_source, PlateSource::Default);
+        let f = parse_grade_args(&a(&["p.csv", "t.csv", "--plate-px", "9"])).unwrap();
+        assert_eq!(f.plate_source, PlateSource::Flag);
+    }
+
+    #[test]
+    fn late_seed_prints_coverage_and_a_miss() {
+        let lines = coverage_lines(&report(5));
+        assert_eq!(lines[0], "visible labels tracked: 5/10 (50.0% coverage)");
+        assert_eq!(
+            lines[1],
+            "pass bar: MISS (5/10 visible labels within tolerance = 50.00%, need 90%)"
+        );
+    }
+
+    #[test]
+    fn a_near_miss_never_prints_as_the_bar_itself() {
+        // 449 of 499 visible labels within tolerance = 89.98%: one decimal
+        // would read "90.0%" beside MISS.
+        let labels: Vec<GroundTruthLabel> = (0..499)
+            .map(|i| GroundTruthLabel {
+                frame_index: i,
+                status: LabelStatus::Visible(Point::new(0.0, 0.0)),
+            })
+            .collect();
+        let samples: Vec<Sample> = (0..499)
+            .map(|i| Sample {
+                frame_index: i,
+                position: Point::new(if i < 449 { 0.0 } else { 100.0 }, 0.0),
+                source: Source::Tracked,
+                confidence: Some(0.95),
+            })
+            .collect();
+        let lines = coverage_lines(&core_grade(&samples, &labels, 5.0));
+        assert_eq!(
+            lines[0],
+            "visible labels tracked: 499/499 (100.0% coverage)"
+        );
+        assert_eq!(
+            lines[1],
+            "pass bar: MISS (449/499 visible labels within tolerance = 89.98%, need 90%)"
+        );
+    }
+
+    #[test]
+    fn full_coverage_prints_a_pass() {
+        let lines = coverage_lines(&report(0));
+        assert_eq!(lines[0], "visible labels tracked: 10/10 (100.0% coverage)");
+        assert_eq!(
+            lines[1],
+            "pass bar: PASS (10/10 visible labels within tolerance = 100.00%, need 90%)"
+        );
+    }
+
+    #[test]
+    fn no_visible_labels_prints_unknown_not_pass() {
+        let lines = coverage_lines(&core_grade(&[], &[], 5.0));
+        assert!(lines.iter().all(|l| !l.contains("PASS")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("UNKNOWN")), "{lines:?}");
+    }
 
     fn parse(flag: &str, value: &str) -> Result<GradeArgs, GradeError> {
         let args = ["points.csv", "truth.csv", flag, value].map(String::from);

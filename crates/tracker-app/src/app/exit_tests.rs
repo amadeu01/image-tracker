@@ -128,8 +128,8 @@ fn closing_during_a_rep_clip_export_removes_the_unfinished_clip() {
     let path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
     let state = app.state.as_mut().expect("state");
     state.settings_mut().burn_overlay_in_rep_clips = true;
-    state.bar_path = Some(path.clone());
-    state.results = Some(state::SessionResults::build(path, None, 0));
+    *state.bar_path_mut() = Some(path.clone());
+    *state.results_mut() = Some(state::SessionResults::build(path, None, 0));
     state.start_rep_clip_export();
     assert!(state.is_exporting(), "the synthetic path has no rep");
     wait_for("unfinished clip", || {
