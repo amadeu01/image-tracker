@@ -425,16 +425,19 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
         ui.weak(format!("{}: {reason}", names.join(", ")));
     }
 
-    if winner.is_none() {
+    let Some(winner) = winner.and_then(|i| rows.get(i)) else {
         ui.label(crate::compare::no_winner_reason(&rows));
-    } else {
+        return;
+    };
+    ui.horizontal(|ui| {
         let button = ui
             .add_enabled(state.is_idle(), egui::Button::new("Apply winner"))
             .on_hover_text(education::TIP_APPLY_WINNER);
         if super::toolbar::say_why_it_waits(button, state).clicked() {
             state.apply_benchmark_winner();
         }
-    }
+        ui.weak(format!("will apply {}", winner.strategy.label()));
+    });
 }
 
 /// The rows that cannot be recommended, grouped by why, in row order. A

@@ -50,8 +50,9 @@ impl AppState {
 
     /// Applies the benchmarked winner's filter chain + tracker kind to
     /// `self.settings` ("Apply winner" button, task 11.4). No-op without a
-    /// winner, or while a job is running. A strategy is always exactly one filter (or none), so at most
-    /// one of `gaussian_enabled`/`median_enabled` is ever set true here.
+    /// winner, or while a job is running. A strategy is always exactly one
+    /// filter (or none), so at most one of `gaussian_enabled`/`median_enabled`
+    /// is ever set true here.
     pub fn apply_benchmark_winner(&mut self) {
         if !self.is_idle() {
             return;
@@ -265,6 +266,19 @@ mod tests {
             "{texts:?}"
         );
         assert!(!texts.iter().any(|t| t == "Apply winner"), "{texts:?}");
+    }
+
+    #[test]
+    fn the_strategy_apply_winner_will_apply_is_named() {
+        let mut state = state_in_review();
+        state.benchmark_rows = Some(ruled_out_color_ahead());
+
+        let texts = painted(&mut state);
+
+        assert!(
+            texts.iter().any(|t| t == "will apply none/template"),
+            "{texts:?}"
+        );
     }
 
     #[test]
