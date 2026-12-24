@@ -7,8 +7,9 @@ use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, Point};
 
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
-use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE};
-use crate::run_info::{ChosenBy, RunInfo, CHOSEN_BY_HAND, NOT_LOOKED_FOR};
+use crate::lift_choice::{lift_label, lift_question, plain_reason, BENCH_NOTE};
+use crate::run_info::{lift_provenance, RunInfo};
+use crate::run_notes::{lost_bar_note, no_reps_note};
 
 /// What the auto pre-pass decided, beyond the seed itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +19,8 @@ pub struct AutoSeedInfo {
     pub confidence: f64,
     /// What an unknown lift can still be narrowed down to.
     pub hint: Option<LiftHint>,
+    /// The lift the search named; `--lift` does not change it.
+    pub lift: LiftType,
 }
 
 /// The seed a run tracks from, plus the lift it implies. `auto` is `Some`
@@ -72,15 +75,43 @@ impl ResolvedSeed {
             hint: auto.hint,
             reason: auto.lift_reason.clone(),
         };
-        let after = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
-        if (after.lift, after.hint) != (self.lift, auto.hint) {
+        let plate = auto.detected_plate_px;
+        if let Some(after) = crate::prepass::lift_changed_by_path(&before, path, plate) {
             self.lift = after.lift;
             self.lift_from_path = true;
             auto.hint = after.hint;
-            auto.lift_reason = after.reason;
+            auto.lift_reason = plain_reason(&after.reason);
         }
         self
     }
+}
+
+/// What an automatic run warns about once it has its reps. A manual run has
+/// nothing to add.
+pub fn run_warnings(
+    seed: &ResolvedSeed,
+    path: &[PathPoint],
+    reps: usize,
+    gaps: u64,
+    reseeds: u64,
+    gave_up: bool,
+) -> Vec<String> {
+    let Some(auto) = &seed.auto else {
+        return Vec::new();
+    };
+    let before = LiftClassification {
+        lift: auto.lift,
+        hint: auto.hint,
+        reason: auto.lift_reason.clone(),
+    };
+    let app = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
+    let no_reps = (seed.lift_chosen && reps == 0)
+        .then(|| no_reps_note(seed.lift, app.lift))
+        .flatten();
+    [lost_bar_note(gaps, reseeds, gave_up), no_reps]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// What a run says about the lift. `None` for a manual seed without
@@ -152,7 +183,8 @@ where
         position: p.position,
         lift: p.lift.lift,
         auto: Some(AutoSeedInfo {
-            lift_reason: p.lift.reason,
+            lift_reason: plain_reason(&p.lift.reason),
+            lift: p.lift.lift,
             detected_plate_px: p.plate_diameter_px,
             confidence: p.confidence,
             hint: p.lift.hint,
@@ -170,21 +202,16 @@ pub fn write_run_sidecar(
     seed: &ResolvedSeed,
 ) -> Result<PathBuf, CliError> {
     let path = out_dir.join(format!("{stem}.run.json"));
-    let lift_reason = match &seed.auto {
-        _ if seed.lift_chosen => CHOSEN_BY_HAND,
-        Some(auto) => &auto.lift_reason,
-        None => NOT_LOOKED_FOR,
-    };
+    let (lift_reason, lift_chosen_by) = lift_provenance(
+        seed.lift_chosen,
+        seed.auto.as_ref().map(|a| a.lift_reason.as_str()),
+    );
     crate::run_info::write_run_info(
         &path,
         &RunInfo {
             lift: crate::run_info::lift_name(seed.lift).to_string(),
-            lift_reason: lift_reason.to_string(),
-            lift_chosen_by: if seed.lift_chosen {
-                ChosenBy::Person
-            } else {
-                ChosenBy::App
-            },
+            lift_reason,
+            lift_chosen_by,
             verified: seed.auto.is_none(),
             seed_frame: seed.frame_index,
             seed: [seed.position.x, seed.position.y],

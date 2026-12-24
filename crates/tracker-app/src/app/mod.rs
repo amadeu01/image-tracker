@@ -24,13 +24,13 @@ mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
+mod tab_focus;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;
 mod video_panel;
 mod viewport;
 
-pub(crate) use state::format_clip_time;
 pub use state::{AppState, DisplayMode, Mode, Phase, Seed, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::{HashMap, VecDeque};

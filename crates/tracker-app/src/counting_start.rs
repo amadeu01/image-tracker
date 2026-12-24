@@ -2,7 +2,7 @@
 //! goes forward from the Seed, and a bar the app could not find earlier may
 //! already have moved. One text for the proposal, Results and command line.
 
-use crate::app::format_clip_time;
+use crate::clip_time::format_clip_time;
 
 /// An automatic start sooner than this leaves no room for a whole rep.
 const ROOM_FOR_A_REP_SECONDS: f64 = 2.0;

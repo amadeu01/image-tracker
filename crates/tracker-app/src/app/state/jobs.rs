@@ -369,7 +369,7 @@ impl AppState {
             bar_path,
             self.calibration,
             self.tracking_run.reseed_count,
-            self.lift(),
+            self.run_lift(),
             self.tracking_run.plate_px,
         )
     }

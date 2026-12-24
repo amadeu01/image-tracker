@@ -1,0 +1,12 @@
+{
+  "lift": "deadlift",
+  "lift_reason": "test reason",
+  "lift_chosen_by": "app",
+  "verified": true,
+  "seed_frame": 7,
+  "seed": [
+    12.0,
+    34.0
+  ],
+  "detected_plate_px": 80.0
+}

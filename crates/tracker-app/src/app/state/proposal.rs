@@ -63,46 +63,104 @@ impl AppState {
         }
     }
 
-    /// "Proposed bar . Squat . confidence 87%" for the pending proposal, with
-    /// the person's lift if they chose one; an unknown lift reads "Not chosen".
+    /// Whether the pending proposal was found on another frame than the one
+    /// on screen.
+    pub fn proposal_is_elsewhere(&self) -> bool {
+        self.proposal
+            .as_ref()
+            .is_some_and(|p| p.frame_index != self.current_frame)
+    }
+
+    /// Jumps to the frame the pending proposal was found on.
+    pub fn show_proposal(&mut self) {
+        if let Some(frame) = self.proposal.as_ref().map(|p| p.frame_index) {
+            self.scrub_frame(frame as i64);
+            self.proposal_unseen = false;
+        }
+    }
+
+    /// "Proposed bar (confidence 87%) . Lift: Squat" for the pending proposal.
+    /// The confidence is the search's in the bar it found, so it stands next
+    /// to the bar and never next to a lift the person chose.
     pub fn proposal_headline(&self) -> Option<String> {
         let p = self.proposal.as_ref()?;
+        let chosen = if self.chosen_lift.is_some() {
+            ", chosen by you"
+        } else {
+            ""
+        };
         Some(format!(
-            "Proposed bar \u{b7} {} \u{b7} confidence {:.0}%",
+            "Proposed bar (confidence {:.0}%) \u{b7} Lift: {}{chosen}",
+            p.confidence * 100.0,
             lift_label(self.shown_lift()),
+        ))
+    }
+
+    /// Whether the pending proposal arrived while the person was doing
+    /// something else, and they have not looked at it yet.
+    pub fn proposal_unseen(&self) -> bool {
+        self.proposal.is_some() && self.proposal_unseen
+    }
+
+    /// The first line about the pending proposal: what was found.
+    pub(in crate::app) fn proposal_found_line(&self) -> Option<String> {
+        let p = self.proposal.as_ref()?;
+        if self.proposal_unseen {
+            return Some("The app found a bar. Look at it before you confirm.".to_string());
+        }
+        let half_calibrated = matches!(
+            self.mode,
+            Mode::Calibrating {
+                first_point: Some(_),
+                ..
+            }
+        );
+        let kept = if half_calibrated {
+            " Your first calibration point is kept."
+        } else {
+            ""
+        };
+        Some(format!(
+            "Proposed bar (confidence {:.0}%). Confirm only if this is the bar.{kept}",
             p.confidence * 100.0
         ))
     }
 
+    /// What stands before the lift choice beside the proposal. The only place
+    /// in the banner that asks for the lift.
+    pub(in crate::app) fn proposal_lift_label(&self) -> Option<&'static str> {
+        let p = self.proposal.as_ref()?;
+        Some(if self.chosen_lift.is_some() {
+            "Lift (chosen by you):"
+        } else if p.lift.lift == LiftType::Unknown {
+            lift_question(p.lift.hint)
+        } else {
+            "Lift:"
+        })
+    }
+
+    /// From when on reps are counted, for a proposal later than the start.
+    pub(in crate::app) fn proposal_counting_note(&self) -> Option<String> {
+        self.counting_start_at(self.proposal.as_ref()?.frame_index)
+    }
+
     /// Banner text for the pre-pass states, or `None` when it has nothing to
-    /// say (the caller falls through to the mode text).
+    /// say (the caller falls through to the mode text). A proposal is one
+    /// thought per line; the banner draws the lift choice on the second.
     pub(super) fn prepass_banner_text(&self) -> Option<String> {
         if let Some(percent) = self.prepass_percent() {
             return Some(format!("Finding the bar\u{2026} {percent}%"));
         }
-        if let Some(headline) = self.proposal_headline() {
-            let p = self.proposal.as_ref()?;
-            let from = self
-                .counting_start_at(p.frame_index)
-                .map_or_else(String::new, |note| format!(" {note}"));
-            if self.chosen_lift.is_some() {
-                return Some(format!("{headline} \u{2014} chosen by you.{from}"));
+        if let Some(found) = self.proposal_found_line() {
+            if self.proposal_unseen {
+                return Some(found);
             }
-            let ask = if p.lift.lift == LiftType::Unknown {
-                let question = lift_question(p.lift.hint);
-                let stop = if question.ends_with('.') { "" } else { "." };
-                // The reason for "squat or bench press" asks by itself.
-                let asked = p.lift.reason.starts_with(question);
-                let question = if asked {
-                    String::new()
-                } else {
-                    format!(" {question}{stop}")
-                };
-                format!("{question} Confirm only if this is the bar.")
-            } else {
-                String::new()
-            };
-            return Some(format!("{headline} \u{2014} {}.{ask}{from}", p.lift.reason));
+            let lines = [
+                Some(found),
+                self.proposal_lift_label().map(str::to_string),
+                self.proposal_counting_note(),
+            ];
+            return Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"));
         }
         if self.seed.is_none() {
             if let Some(notice) = &self.prepass_notice {
@@ -149,6 +207,8 @@ impl AppState {
     /// drive the job with a hand-built channel instead of ffmpeg.
     pub(super) fn attach_prepass(&mut self, handle: PrepassHandle) {
         self.prepass_notice = None;
+        self.acted_since_search = false;
+        self.search_started_on = self.current_frame;
         self.job = Job::FindingBar {
             handle,
             progress: None,
@@ -213,7 +273,14 @@ impl AppState {
                         lift_label(p.lift.lift)
                     ),
                 );
-                self.set_frame(p.frame_index as i64);
+                // The picture only moves on its own for a person who has not
+                // touched it since the search began.
+                self.proposal_unseen = self.acted_since_search
+                    || self.current_frame != self.search_started_on
+                    || self.mode != Mode::ViewOnly;
+                if !self.proposal_unseen {
+                    self.set_frame(p.frame_index as i64);
+                }
                 self.proposal = Some(p);
             }
             Ok(None) => self.fall_back_to_manual("no moving plate found"),
@@ -240,6 +307,9 @@ impl AppState {
     /// position) and its lift is kept for rep segmentation. Returns the new
     /// Seed so the caller can request the tracker suggestion for its frame.
     pub fn confirm_proposal(&mut self) -> Option<Seed> {
+        if self.proposal_unseen() {
+            return None;
+        }
         let p = self.proposal.take()?;
         self.app_answer = Some(AppAnswer::of(&p));
         let seed = Seed {
@@ -249,7 +319,10 @@ impl AppState {
         self.seed = Some(seed);
         self.confirmed_lift = p.lift.lift;
         self.prepass_notice = None;
-        self.mode = Mode::ViewOnly;
+        // A calibration under way goes on after the Seed is set.
+        if !matches!(self.mode, Mode::Calibrating { .. }) {
+            self.mode = Mode::ViewOnly;
+        }
         self.set_frame(p.frame_index as i64);
         tracing::info!(
             frame = p.frame_index,
@@ -497,6 +570,120 @@ mod tests {
         assert!(!cancel.load(Ordering::Relaxed));
         drop(state);
         assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_confidence_is_said_of_the_bar_and_not_of_the_persons_lift() {
+        let mut state = state_with_proposal(LiftType::Squat);
+        state.choose_lift(LiftType::Bench);
+        assert_eq!(
+            state.proposal_headline().unwrap(),
+            "Proposed bar (confidence 87%) \u{b7} Lift: Bench press, chosen by you"
+        );
+    }
+
+    #[test]
+    fn a_late_proposal_leaves_the_picture_of_a_person_who_has_done_something() {
+        type Act = fn(&mut AppState);
+        let acts: [(&str, Act); 4] = [
+            ("scrubbed", |s| s.scrub_frame(20)),
+            ("scrubbed and came back", |s| {
+                s.scrub_frame(20);
+                s.scrub_frame(0);
+            }),
+            ("placing a seed", AppState::toggle_placing_seed),
+            ("calibrating", AppState::toggle_calibrating),
+        ];
+        for (what, act) in acts {
+            let (mut state, tx, _) = state_finding_bar();
+            act(&mut state);
+            let (frame, mode) = (state.current_frame(), state.mode());
+            tx.send(PrepassMessage::Done(Ok(Some(proposal(LiftType::Squat)))))
+                .unwrap();
+            assert!(state.poll_prepass());
+
+            assert_eq!(
+                (state.current_frame(), state.mode()),
+                (frame, mode),
+                "{what}"
+            );
+            assert!(state.proposal_unseen(), "{what}");
+            let banner = state.banner_text();
+            let mut lines = banner.lines();
+            assert_eq!(
+                lines.next(),
+                Some("The app found a bar. Look at it before you confirm."),
+                "{what}"
+            );
+            let instruction = lines.next().unwrap_or_default();
+            assert_eq!(
+                instruction.contains("Click"),
+                mode != Mode::ViewOnly,
+                "{what}"
+            );
+            assert_eq!(state.confirm_proposal(), None, "{what}: not seen yet");
+            assert!(state.seed().is_none(), "{what}");
+
+            state.show_proposal();
+            assert_eq!((state.current_frame(), state.mode()), (7, mode), "{what}");
+            assert!(!state.proposal_unseen(), "{what}");
+            let banner = state.banner_text();
+            assert!(
+                banner.contains("Confirm only if this is the bar."),
+                "{banner}"
+            );
+            assert!(state.confirm_proposal().is_some(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_half_done_calibration_is_kept_and_said_to_be_kept() {
+        let (mut state, tx, _) = state_finding_bar();
+        state.toggle_calibrating();
+        state.place_calibration_point(Point::new(1.0, 2.0));
+        let half_done = state.mode();
+        tx.send(PrepassMessage::Done(Ok(Some(proposal(LiftType::Squat)))))
+            .unwrap();
+        assert!(state.poll_prepass());
+        assert!(state.banner_text().contains("1 of 2 points placed"));
+
+        state.show_proposal();
+        let banner = state.banner_text();
+        assert!(
+            banner.contains("Your first calibration point is kept."),
+            "{banner}"
+        );
+        state.confirm_proposal().unwrap();
+        assert_eq!(state.mode(), half_done);
+        assert!(state.banner_text().contains("1 of 2 points placed"));
+    }
+
+    #[test]
+    fn the_proposal_says_one_thing_per_line_and_asks_for_the_lift_once() {
+        let mut found = proposal(LiftType::Unknown);
+        found.frame_index = 90;
+        found.lift.hint = Some(tracker_core::LiftHint::SquatOrBench);
+        found.lift.reason = "Squat or bench press: please choose (down and up)".into();
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(500)));
+        let (tx, rx) = mpsc::channel();
+        state.attach_prepass(PrepassHandle::new(rx, Arc::default()));
+        tx.send(PrepassMessage::Done(Ok(Some(found)))).unwrap();
+        assert!(state.poll_prepass());
+
+        assert_eq!(
+            state.banner_text(),
+            "Proposed bar (confidence 87%). Confirm only if this is the bar.\n\
+             Squat or bench press: please choose\n\
+             Counting starts at 0:03.0. Earlier reps are not included."
+        );
+    }
+
+    #[test]
+    fn a_proposal_moves_the_picture_of_a_person_who_has_done_nothing() {
+        let state = state_with_proposal(LiftType::Squat);
+        assert_eq!(state.current_frame(), 7);
+        assert!(!state.proposal_is_elsewhere());
+        assert!(!state.banner_text().contains("Show the bar"));
     }
 
     #[test]
@@ -776,11 +963,12 @@ mod tests {
     }
 
     #[test]
-    fn proposal_banner_names_lift_confidence_and_reason() {
+    fn proposal_banner_says_the_confidence_and_then_the_lift_choice() {
         let state = state_with_proposal(LiftType::Squat);
-        let text = state.banner_text();
-        assert!(text.starts_with("Proposed bar \u{b7} Squat \u{b7} confidence 87%"));
-        assert!(text.contains("test reason"));
+        assert_eq!(
+            state.banner_text(),
+            "Proposed bar (confidence 87%). Confirm only if this is the bar.\nLift:"
+        );
     }
 
     #[test]

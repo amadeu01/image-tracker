@@ -14,11 +14,16 @@ pub enum Command {
     WaitGone(String),
     /// Wait until the picture shows the current frame.
     WaitPicture,
+    /// Wait until text containing this is painted on the video picture.
+    OnPicture(String),
     /// Wait until the value card under this label reads exactly this.
     Stat(String, String),
     /// For this many seconds, neither the frame nor the tracked frame count
     /// may change.
     Still(f32),
+    /// Wait until neither the frame nor the tracked frame count has changed
+    /// for this many seconds; the step's time limit ends the wait.
+    Settle(f32),
     /// Wait until the frame has changed this many times, never leaving
     /// `first..=last`.
     Advances(u32, u64, u64),
@@ -109,11 +114,13 @@ fn command(source: &str) -> Result<Command, String> {
         "waitfor" => Ok(Command::WaitFor(text()?)),
         "waitgone" => Ok(Command::WaitGone(text()?)),
         "waitpicture" => alone(Command::WaitPicture),
+        "onpicture" => Ok(Command::OnPicture(text()?)),
         "stat" => text()?
             .split_once(" = ")
             .map(|(label, value)| Command::Stat(label.trim().into(), value.trim().into()))
             .ok_or_else(|| format!("`stat` needs LABEL = VALUE, not {argument:?}")),
         "still" => Ok(Command::Still(number(&text()?)?)),
+        "settle" => Ok(Command::Settle(number(&text()?)?)),
         "advances" => advances(&text()?)
             .ok_or_else(|| format!("`advances` needs COUNT FIRST..LAST, not {argument:?}")),
         "click" => Ok(Command::Click(text()?)),
@@ -162,8 +169,9 @@ mod tests {
 
     #[test]
     fn reads_the_commands_that_check_what_the_app_does() {
-        let steps = parse("waitpicture\nstat SET TIME = 10.0s\nstill 2\nadvances 10 760..924")
-            .expect("parse");
+        let steps =
+            parse("waitpicture\nstat SET TIME = 10.0s\nstill 2\nsettle 3\nadvances 10 760..924")
+                .expect("parse");
         let commands: Vec<_> = steps.into_iter().map(|s| s.command).collect();
         assert_eq!(
             commands,
@@ -171,6 +179,7 @@ mod tests {
                 Command::WaitPicture,
                 Command::Stat("SET TIME".into(), "10.0s".into()),
                 Command::Still(2.0),
+                Command::Settle(3.0),
                 Command::Advances(10, 760, 924),
             ]
         );

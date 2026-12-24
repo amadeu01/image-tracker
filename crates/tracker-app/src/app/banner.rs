@@ -51,30 +51,48 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) -> Option<BannerA
             // than the rest of the chrome — same text/color logic as
             // before this restyle, just a smaller point size so it reads
             // as a hint strip rather than another heading-weight line.
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(state.banner_text())
-                        .color(text)
-                        .size(12.5),
-                );
-                if state.is_finding_bar() && ui.button("Cancel").clicked() {
-                    state.cancel_prepass();
-                }
-            });
-            if state.proposal().is_some() {
-                // The lift can be corrected here, before confirming.
+            let line = |ui: &mut egui::Ui, words: String| {
+                ui.label(egui::RichText::new(words).color(text).size(12.5));
+            };
+            let Some(found) = state.proposal_found_line() else {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Lift:");
-                    lift_control::radios(ui, state);
-                    lift_control::bench_note(ui, state);
-                    ui.separator();
-                    if ui.button("Confirm").clicked() {
-                        action = Some(BannerAction::ConfirmProposal);
-                    }
-                    if ui.button("Not the bar").clicked() {
-                        state.reject_proposal();
+                    line(ui, state.banner_text());
+                    if state.is_finding_bar() && ui.button("Cancel").clicked() {
+                        state.cancel_prepass();
                     }
                 });
+                return;
+            };
+            ui.horizontal_wrapped(|ui| line(ui, found));
+            let unseen = state.proposal_unseen();
+            ui.horizontal_wrapped(|ui| {
+                if !unseen {
+                    // The lift can be corrected here, before confirming.
+                    if let Some(label) = state.proposal_lift_label() {
+                        line(ui, label.to_string());
+                    }
+                    lift_control::radios(ui, state);
+                    lift_control::bench_note(ui, state, text);
+                    ui.separator();
+                }
+                let show = unseen || state.proposal_is_elsewhere();
+                if show && ui.button("Show the bar").clicked() {
+                    state.show_proposal();
+                }
+                if !unseen && ui.button("Confirm").clicked() {
+                    action = Some(BannerAction::ConfirmProposal);
+                }
+                if ui.button("Not the bar").clicked() {
+                    state.reject_proposal();
+                }
+            });
+            if unseen {
+                // What a click does stays readable under the buttons.
+                if let Some(instruction) = state.banner_text().lines().nth(1) {
+                    ui.horizontal_wrapped(|ui| line(ui, instruction.to_string()));
+                }
+            } else if let Some(note) = state.proposal_counting_note() {
+                ui.horizontal_wrapped(|ui| line(ui, note));
             }
         });
     action

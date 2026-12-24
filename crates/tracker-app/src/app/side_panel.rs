@@ -422,6 +422,11 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(note) = state.counting_start_note() {
         ui.label(egui::RichText::new(note).small());
     }
+    let warn = palette::status_color(ui.visuals().dark_mode, StatusKind::Warn);
+    let notes = [state.lost_bar_note(), state.no_reps_note()];
+    for note in notes.into_iter().flatten() {
+        ui.colored_label(warn, note);
+    }
     let Some(results) = state.results() else {
         return;
     };

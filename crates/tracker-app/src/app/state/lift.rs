@@ -8,8 +8,9 @@
 
 use super::{AppState, EventLevel, Job, Seed};
 use crate::counting_start::counting_start_note;
-use crate::lift_choice::lift_label;
-use crate::run_info::{self, ChosenBy, RunInfo};
+use crate::lift_choice::{lift_label, plain_reason};
+use crate::run_info::{self, RunInfo};
+use crate::run_notes::{lost_bar_note, no_reps_note};
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -17,6 +18,8 @@ use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedPropos
 pub(super) struct AppAnswer {
     hint: Option<LiftHint>,
     reason: String,
+    /// The lift the search named, whatever the person chose.
+    lift: LiftType,
     plate_px: f64,
     /// The Seed as the search proposed it, before any correction by hand.
     proposed: Seed,
@@ -26,7 +29,8 @@ impl AppAnswer {
     pub(super) fn of(p: &SeedProposal) -> Self {
         Self {
             hint: p.lift.hint,
-            reason: p.lift.reason.clone(),
+            reason: plain_reason(&p.lift.reason),
+            lift: p.lift.lift,
             plate_px: p.plate_diameter_px,
             proposed: Seed {
                 position: p.position,
@@ -40,13 +44,26 @@ impl AppAnswer {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RunStart {
     seed: Seed,
+    /// What the search said about the proposal.
     answer: Option<AppAnswer>,
+    /// What the tracked path of this run said instead. It goes with the run:
+    /// the next one starts from the proposal's answer again.
+    from_path: Option<LiftClassification>,
 }
 
 impl AppState {
     /// The lift a run started now would count reps for.
     pub fn lift(&self) -> LiftType {
         self.chosen_lift.unwrap_or(self.confirmed_lift)
+    }
+
+    /// The lift the finished run counts reps for: the person's, else the
+    /// tracked path's, else the proposal's.
+    pub(super) fn run_lift(&self) -> LiftType {
+        let from_path = self.run_start.as_ref().and_then(|s| s.from_path.as_ref());
+        self.chosen_lift
+            .or(from_path.map(|a| a.lift))
+            .unwrap_or(self.confirmed_lift)
     }
 
     /// The lift to show as chosen: the person's, else the one behind the
@@ -65,8 +82,12 @@ impl AppState {
 
     /// What an unknown lift can still be narrowed down to.
     pub fn lift_hint(&self) -> Option<LiftHint> {
-        match &self.proposal {
-            Some(p) => p.lift.hint,
+        if let Some(p) = &self.proposal {
+            return p.lift.hint;
+        }
+        let run = self.results.as_ref().and(self.run_start.as_ref());
+        match run.and_then(|s| s.from_path.as_ref()) {
+            Some(from_path) => from_path.hint,
             None => self.app_answer.as_ref().and_then(|a| a.hint),
         }
     }
@@ -88,6 +109,7 @@ impl AppState {
             return;
         }
         self.chosen_lift = Some(lift);
+        self.acted_since_search = true;
         tracing::info!(?lift, "lift chosen");
         self.push_event(
             EventLevel::Info,
@@ -117,24 +139,18 @@ impl AppState {
             hint: answer.hint,
             reason: answer.reason,
         };
-        let (before_lift, before_hint) = (before.lift, before.hint);
-        let after = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
-        if (after.lift, after.hint) == (before_lift, before_hint) {
+        let Some(after) = crate::prepass::lift_changed_by_path(&before, path, answer.plate_px)
+        else {
             return;
-        }
-        self.confirmed_lift = after.lift;
-        let answer = AppAnswer {
-            hint: after.hint,
-            reason: after.reason,
-            ..answer
         };
-        self.app_answer = Some(answer.clone());
+        let label = lift_label(after.lift);
         if let Some(start) = &mut self.run_start {
-            start.answer = Some(answer);
+            let reason = plain_reason(&after.reason);
+            start.from_path = Some(LiftClassification { reason, ..after });
         }
         self.push_event(
             EventLevel::Info,
-            format!("lift from the tracked path: {}", lift_label(after.lift)),
+            format!("lift from the tracked path: {label}"),
         );
     }
 
@@ -153,6 +169,36 @@ impl AppState {
         automatic.then(|| self.counting_start_at(start.seed.frame_index))?
     }
 
+    /// For results of a run from the Seed the search proposed: that the bar
+    /// was lost on the way.
+    pub fn lost_bar_note(&self) -> Option<String> {
+        let quality = &self.results.as_ref()?.quality;
+        let start = self.run_start.as_ref()?;
+        if start.answer.as_ref()?.proposed != start.seed {
+            return None;
+        }
+        let gave_up = self.tracking_run.session_state == Some(tracker_core::SessionState::Lost);
+        lost_bar_note(quality.gap_count, quality.reseed_count, gave_up)
+    }
+
+    /// Says that the chosen lift found no reps where the app sees another one.
+    pub fn no_reps_note(&self) -> Option<String> {
+        let results = self.results.as_ref()?;
+        let chosen = self.chosen_lift?;
+        if !results.reps.is_empty() {
+            return None;
+        }
+        let answer = self.run_start.as_ref()?.answer.as_ref()?;
+        let before = LiftClassification {
+            lift: answer.lift,
+            hint: answer.hint,
+            reason: answer.reason.clone(),
+        };
+        let path = results.bar_path.points();
+        let app = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
+        no_reps_note(chosen, app.lift)
+    }
+
     pub(super) fn counting_start_at(&self, frame: u64) -> Option<String> {
         counting_start_note(frame, self.metadata.fps_num, self.metadata.fps_den)
     }
@@ -162,6 +208,7 @@ impl AppState {
         self.run_start = Some(RunStart {
             seed,
             answer: self.app_answer.clone(),
+            from_path: None,
         });
         self.tracking_run.plate_px = self.run_plate_px();
     }
@@ -169,14 +216,17 @@ impl AppState {
     /// The `.run.json` of the results `lift` was counted for.
     pub(super) fn run_info(&self, lift: LiftType) -> Option<RunInfo> {
         let start = self.run_start.as_ref()?;
-        let (lift_reason, lift_chosen_by) = match (self.chosen_lift, &start.answer) {
-            (Some(_), _) => (run_info::CHOSEN_BY_HAND, ChosenBy::Person),
-            (None, Some(answer)) => (answer.reason.as_str(), ChosenBy::App),
-            (None, None) => (run_info::NOT_LOOKED_FOR, ChosenBy::App),
-        };
+        let (lift_reason, lift_chosen_by) = run_info::lift_provenance(
+            self.chosen_lift.is_some(),
+            start
+                .from_path
+                .as_ref()
+                .map(|a| a.reason.as_str())
+                .or(start.answer.as_ref().map(|a| a.reason.as_str())),
+        );
         Some(RunInfo {
             lift: run_info::lift_name(lift).to_string(),
-            lift_reason: lift_reason.to_string(),
+            lift_reason,
             lift_chosen_by,
             // A run in the window only ever starts from a person's Seed.
             verified: true,
@@ -196,6 +246,7 @@ mod tests {
     use super::super::Mode;
     use super::*;
     use crate::prepass_job::{PrepassHandle, PrepassMessage};
+    use crate::run_info::ChosenBy;
     use crate::tracking::{self, TrackingRunState};
     use tracker_core::{PhaseOrder, Point};
 
@@ -359,19 +410,44 @@ mod tests {
     }
 
     #[test]
+    fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
+        let mut state = state_with(LiftType::Deadlift, None);
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.results.as_mut().unwrap().quality.reseed_count = 3;
+        assert_eq!(
+            state.lost_bar_note().unwrap(),
+            "The bar was lost 3 times. Check the path against the video."
+        );
+        // A Seed placed by hand is a manual run.
+        state.run_start.as_mut().unwrap().answer = None;
+        assert_eq!(state.lost_bar_note(), None);
+    }
+
+    #[test]
+    fn a_chosen_lift_without_reps_names_the_lift_the_path_shows() {
+        let mut state = state_with(LiftType::Deadlift, None);
+        state.confirm_proposal().unwrap();
+        state.choose_lift(LiftType::Squat);
+        finish_run(&mut state);
+        state.results.as_mut().unwrap().reps.clear();
+        assert_eq!(
+            state.no_reps_note().unwrap(),
+            "No reps found as Squat. The path looks like a Deadlift."
+        );
+    }
+
+    #[test]
     fn the_banner_asks_for_an_unknown_lift_until_one_is_chosen() {
         let mut state = state_with(LiftType::Unknown, Some(LiftHint::SquatOrBench));
         let asked = state.banner_text();
         assert!(
-            asked.contains("Squat or bench press: please choose."),
+            asked.contains("Squat or bench press: please choose"),
             "{asked}"
         );
         state.choose_lift(LiftType::Bench);
         let told = state.banner_text();
-        assert!(
-            told.contains("Bench press") && told.contains("chosen by you"),
-            "{told}"
-        );
+        assert!(told.contains("chosen by you"), "{told}");
         assert!(!told.contains("please choose"), "{told}");
 
         let open = state_with(LiftType::Unknown, None).banner_text();
@@ -575,6 +651,22 @@ mod tests {
     }
 
     #[test]
+    fn a_later_run_whose_path_says_nothing_keeps_the_proposals_answer() {
+        let video = TempVideo::new("lift-retrack");
+        let mut state = AppState::new(video.path.clone(), meta(Some(500)));
+        run_over_a_cut_off_squat(&mut state, LiftType::Deadlift);
+        assert_eq!(state.results().unwrap().lift, LiftType::Squat);
+
+        state.job = Job::Idle;
+        finish_run(&mut state);
+
+        assert_eq!(state.results().unwrap().lift, LiftType::Deadlift);
+        assert_eq!(state.shown_lift(), LiftType::Deadlift);
+        let info = state.run_info(LiftType::Deadlift).unwrap();
+        assert_eq!(info.lift_reason, "test reason");
+    }
+
+    #[test]
     fn the_tracked_path_never_wins_over_the_person() {
         let video = TempVideo::new("lift-path-person");
         let mut state = AppState::new(video.path.clone(), meta(Some(500)));
@@ -592,7 +684,7 @@ mod tests {
         let banner = state.banner_text();
         assert_eq!(banner.matches("please choose").count(), 1, "{banner}");
         assert!(
-            banner.ends_with("Confirm only if this is the bar."),
+            banner.starts_with("Proposed bar (confidence 87%). Confirm only if this is the bar."),
             "{banner}"
         );
     }

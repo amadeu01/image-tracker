@@ -7,6 +7,8 @@
 
 use eframe::egui;
 
+use super::super::tab_focus::greyable;
+
 use super::education;
 use crate::app::palette;
 use crate::app::state::{format_clip_time, AppState};
@@ -333,15 +335,15 @@ pub fn rep_table(ui: &mut egui::Ui, state: &mut AppState) {
             state.settings().burn_overlay_in_rep_clips,
         );
     }
-    let button = ui
-        .add_enabled(
-            state.can_export_rep_clips(),
-            egui::Button::new("Export all rep clips"),
-        )
-        .on_hover_text(
-            "write one <video>.repNN.mp4 per rep next to the video \
+    let button = greyable(
+        ui,
+        state.can_export_rep_clips(),
+        egui::Button::new("Export all rep clips"),
+    )
+    .on_hover_text(
+        "write one <video>.repNN.mp4 per rep next to the video \
              (ffmpeg, in the background)",
-        );
+    );
     if crate::app::toolbar::say_why_it_waits(button, state).clicked() {
         state.start_rep_clip_export();
     }

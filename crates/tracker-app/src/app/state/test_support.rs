@@ -311,3 +311,15 @@ pub(in crate::app) fn paint(
     out.shapes.iter().for_each(|s| walk(&s.shape, &mut painted));
     painted
 }
+
+/// Hands `found` to `state` as the bar search would.
+pub(in crate::app) fn deliver_proposal(state: &mut AppState, found: tracker_core::SeedProposal) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.attach_prepass(crate::prepass_job::PrepassHandle::new(
+        rx,
+        Default::default(),
+    ));
+    tx.send(crate::prepass_job::PrepassMessage::Done(Ok(Some(found))))
+        .expect("send");
+    assert!(state.poll_prepass());
+}

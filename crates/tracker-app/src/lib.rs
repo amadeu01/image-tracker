@@ -5,6 +5,7 @@ pub mod background;
 pub mod bench;
 pub mod cli;
 pub mod clip_playback;
+pub mod clip_time;
 pub mod counting_start;
 pub mod decode_worker;
 pub mod export_job;
@@ -22,6 +23,7 @@ pub mod probe_worker;
 #[cfg(test)]
 mod recorded_paths;
 pub mod run_info;
+pub mod run_notes;
 pub mod screen_map;
 pub mod seek_source;
 mod stderr_tail;

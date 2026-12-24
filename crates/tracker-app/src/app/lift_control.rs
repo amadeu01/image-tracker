@@ -8,7 +8,6 @@ use tracker_core::LiftType;
 use super::palette::{self, StatusKind};
 use super::side_panel::{section_card, section_label};
 use super::state::AppState;
-use super::toolbar::say_why_it_waits;
 use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE, LIFTS};
 
 /// The side panel's "Lift" card.
@@ -23,7 +22,8 @@ pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState) {
                 lift_question(state.lift_hint()),
             );
         }
-        bench_note(ui, state);
+        let weak = ui.visuals().weak_text_color();
+        bench_note(ui, state, weak);
     });
 }
 
@@ -31,22 +31,37 @@ pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState) {
 pub(super) fn radios(ui: &mut egui::Ui, state: &mut AppState) {
     for lift in LIFTS {
         let button = egui::RadioButton::new(state.shown_lift() == lift, lift_label(lift));
-        let response = ui.add_enabled(state.can_choose_lift(), button);
+        // A greyed radio button would swallow Tab, so while a job runs it is
+        // only faded; `choose_lift` refuses.
+        let can_choose = state.can_choose_lift();
+        let response = ui
+            .scope(|ui| {
+                if !can_choose {
+                    ui.multiply_opacity(0.5);
+                }
+                ui.add(button)
+            })
+            .inner;
         let response = if lift == LiftType::Bench {
             response.on_hover_text(BENCH_NOTE)
         } else {
             response
         };
-        if say_why_it_waits(response, state).clicked() {
+        let response = match state.busy_hint() {
+            Some(why) if !can_choose => response.on_hover_text(why),
+            _ => response,
+        };
+        if response.clicked() {
             state.choose_lift(lift);
         }
     }
 }
 
 /// Said beside the control while Bench press is chosen.
-pub(super) fn bench_note(ui: &mut egui::Ui, state: &AppState) {
+pub(super) fn bench_note(ui: &mut egui::Ui, state: &AppState, color: egui::Color32) {
     if state.shown_lift() == LiftType::Bench {
-        ui.weak(format!("{}: {BENCH_NOTE}", lift_label(LiftType::Bench)));
+        let note = format!("{}: {BENCH_NOTE}", lift_label(LiftType::Bench));
+        ui.colored_label(color, note);
     }
 }
 
@@ -112,5 +127,21 @@ mod tests {
             shows(&painted, "Bench press: Not tested on real video yet"),
             "{painted:?}"
         );
+    }
+
+    #[test]
+    fn the_bench_note_takes_the_colour_of_the_text_around_it() {
+        let ctx = egui::Context::default();
+        let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
+        state.choose_lift(LiftType::Bench);
+        let out = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| bench_note(ui, &state, egui::Color32::BLACK));
+        });
+        let color = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.color),
+            _ => None,
+        });
+        assert_eq!(color, Some(egui::Color32::BLACK));
     }
 }
