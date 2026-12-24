@@ -355,8 +355,8 @@ lock onto a rack upright. They cannot referee themselves.
 The referee is `groundtruth/*.csv` — hand-labelled positions — scored by the
 `grade` subcommand against an exported run. Any change to tracking behaviour is
 validated by re-grading, not by watching a metric go up. `scripts/smoke-report.sh`
-runs that grading in CI. Current proven baseline: v3 85 % within 0.1 plate-dia,
-v4 100 % (mean 3.2 px). Background:
+runs that grading in CI. Current proven baseline: v3 85 % (11 of 13 labels) within 0.1 plate-dia,
+v4 100 % (mean 3.3 px). Background:
 [docs/design/tracking-audit-2026-07-21.md](design/tracking-audit-2026-07-21.md),
 [groundtruth/README.md](../groundtruth/README.md).
 
