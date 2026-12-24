@@ -381,10 +381,10 @@ fn refine_in_crop(
 /// its shorter side is about 96 px, and a gradient-directed circular Hough runs
 /// over the radii a plate can have. Each peak is then refined by a
 /// least-squares fit on a full-resolution crop around it (never the whole
-/// frame) and scored; candidates below [`MIN_SCORE`] are dropped.
+/// frame) and scored; candidates below `MIN_SCORE` are dropped.
 ///
 /// Pass 2 (collar/hub): for each kept plate, a small-radius Hough inside the
-/// plate ([`MIN_HUB_RADIUS`] to [`MAX_HUB_RADIUS`]) on the same downsampled
+/// plate (`MIN_HUB_RADIUS` to `MAX_HUB_RADIUS`) on the same downsampled
 /// image, so its cost does not grow with the plate size; the hub centre is
 /// refined on a crop and becomes `sleeve_end`.
 pub fn find_plates(frame: &Frame) -> Vec<PlateCandidate> {

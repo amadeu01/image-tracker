@@ -474,14 +474,14 @@ graph LR
   `sleeve_end` is the centre of the small inner collar circle (the **hub
   centre**; found by a second small-radius pass inside the plate, `None` if
   not found), and `score` is unclamped rim evidence, at least 0.4. Its limits
-  are constants, in fractions of the picture's shorter side or of the rim.
+  are constants at the top of the file.
 - **`seed_proposal`** - `propose_seed(&[FrameDetections], frames_per_second)
   -> Option<SeedProposal>`. Its limits are constants (`limits.rs`); those per
   frame or per sample are fitted to the frame rate. Candidates are linked
-  sample to sample by global nearest-neighbour with a speed gate (plate diameters per elapsed frame) and
-  a plate-size consistency check; short occlusions are bridged by a separate
-  **merge** step with its own, looser **merge-only gates** (speed 0.2, size
-  0.15, best successor first). Tracks with low **persistence** (detections /
+  sample to sample by global nearest-neighbour with a speed gate (plate
+  diameters per elapsed frame) and a plate-size consistency check; short
+  occlusions are bridged by a separate **merge** step with its own, looser
+  **merge-only gates** (speed 0.2, size 0.15, best successor first). Tracks with low **persistence** (detections /
   samples spanned) are dropped. What is left is judged by its **strokes**
   (`stroke.rs`): movements straight up or down that were seen from sample to
   sample. A bar that rests for most of the clip has one; a floor plate, rack
