@@ -935,17 +935,10 @@ pub fn run_compare(args: CompareArgs) -> Result<(), CompareError> {
     let base_tuning = TrackerTuning::default();
     let coast_limit = tracking::DEFAULT_COAST_LIMIT;
 
-    // --full overrides --frames: run from the seed frame to the end of the
-    // video. When ffprobe can't report a frame count, decode until EOF
-    // (run_strategy already stops cleanly at end of stream).
-    let frames = if args.full {
-        metadata
-            .frame_count
-            .map(|n| n.saturating_sub(args.seed_frame))
-            .unwrap_or(u64::MAX)
-    } else {
-        args.frames
-    };
+    // --full overrides --frames: decode until the stream ends (`run_strategy`
+    // stops there). `metadata.frame_count` is an estimate from the duration,
+    // so it cannot say where that is.
+    let frames = if args.full { u64::MAX } else { args.frames };
 
     if let Some(dir) = args.overlay_dir.as_deref().filter(|_| args.export_overlays) {
         std::fs::create_dir_all(dir)
@@ -1428,6 +1421,30 @@ mod tests {
 
         assert_eq!(recommend_viable(std::slice::from_ref(&failed)), None);
         assert!(format_table(&[failed]).contains("recommendation: none (no strategy ran)"));
+    }
+
+    // --- --full ---
+
+    #[test]
+    fn full_runs_past_an_underestimated_frame_count() {
+        let dir = TempDir::new("compare-full");
+        let video = dir.path().join("clip.ts");
+        clip(&video, 1);
+        // Two MPEG-TS streams end to end: ffprobe still reports the duration
+        // of one (10 frames), while the decoder yields all 20.
+        let one = std::fs::read(&video).expect("read");
+        std::fs::write(&video, [one.as_slice(), &one].concat()).expect("write");
+        let estimate = ffprobe::probe(&video).expect("probe").frame_count;
+        assert_eq!(estimate, Some(10), "the clip no longer fools the estimate");
+        let out = dir.path().join("out.json");
+
+        let mut args = compare_args(&video, 0, &out);
+        args.full = true;
+        run_compare(args).expect("compare");
+
+        let json = std::fs::read_to_string(&out).expect("read");
+        let json: serde_json::Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(json["strategies"][0]["frames_total"], 19);
     }
 
     // --- table/JSON formatting ---
