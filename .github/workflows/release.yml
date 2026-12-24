@@ -26,6 +26,10 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      # A tag can be put on any commit, so CI may never have run on this one.
+      - name: cargo test
+        run: cargo test --workspace
+
       - name: cargo build --release
         run: cargo build --workspace --release
 

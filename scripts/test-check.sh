@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests that a check which cannot run is a failure, not a pass: the end of
 # scripts/check.sh, and scripts/check-file-sizes.sh. Each runs in a throwaway
-# folder with stubs for everything it calls.
+# folder with stubs for everything it calls. Also that the release workflow runs
+# the tests.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +47,11 @@ expect fail "CHECK FAILED: exceptions-list" "the list crashes" "$WORK/repo/scrip
 printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/find"
 chmod +x "$WORK/bin/find"
 expect fail "cannot list" "the files cannot be listed" "$WORK/repo/scripts/check-file-sizes.sh"
+
+# A `v*` tag can be put on any commit, so the release cannot count on CI having
+# run the tests.
+expect ok "cargo test" "a release runs the tests" \
+  grep -xE ' +run: cargo test --workspace' "$SCRIPTS/../.github/workflows/release.yml"
 
 if [ "$FAILURES" -ne 0 ]; then
   echo "== check test FAILED: $FAILURES case(s) =="
