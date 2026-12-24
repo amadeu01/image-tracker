@@ -8,10 +8,14 @@
 //! bridged by merging tracks whose end and start are consistent in speed and
 //! size.
 //!
-//! Static tracks (floor plates, rack hardware, jitter) are rejected by a
-//! robust vertical range (10th to 90th percentile of one consistent point per
-//! track) and the track with the largest range wins. The proposal sits at the
-//! first stable run of that track. No pixel scale is baked in.
+//! What counts is a stroke: a movement straight up or down that was seen from
+//! sample to sample (see `stroke.rs`). A bar that rests for most of the clip
+//! has one, while floor plates, rack hardware and a track that jumps from one
+//! object to the next have none, however far apart their ends are. The bar
+//! makes the longest strokes, and the reps of a set are about equally long, so
+//! the first stroke comparable to the longest is the first rep. The proposal
+//! sits where the same circle is first seen before it. No pixel scale is baked
+//! in.
 //!
 //! `PlateCandidate::score` saturates and is only coarsely comparable across
 //! frames, so confidence is derived from track length, persistence, vertical
@@ -20,6 +24,7 @@
 use crate::geometry::Point;
 use crate::lift::{classify_lift, LiftClassification, LiftClassifierConfig, TrackPoint};
 use crate::plate_finder::PlateCandidate;
+use crate::stroke::strokes;
 
 /// Plate candidates found in one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +63,10 @@ pub struct SeedProposalConfig {
     stable_window_samples: usize,
     min_relative_diameter: f64,
     min_vertical_travel_plates: f64,
+    stroke_slack_plates: f64,
+    max_step_fraction: f64,
+    comparable_stroke_fraction: f64,
+    max_jump_plates: f64,
     sleeve_end_min_fraction: f64,
     ambiguity_ratio: f64,
     full_confidence_points: usize,
@@ -85,6 +94,10 @@ impl SeedProposalConfig {
             stable_window_samples: 6,
             min_relative_diameter: 0.6,
             min_vertical_travel_plates: 0.5,
+            stroke_slack_plates: 0.1,
+            max_step_fraction: 0.5,
+            comparable_stroke_fraction: 0.75,
+            max_jump_plates: 0.75,
             sleeve_end_min_fraction: 0.8,
             ambiguity_ratio: 0.5,
             full_confidence_points: 30,
@@ -143,16 +156,37 @@ impl SeedProposalConfig {
     pub fn min_relative_diameter(&self) -> f64 {
         self.min_relative_diameter
     }
-    /// Minimum robust vertical range, in plate diameters, for a track.
+    /// Minimum length of a stroke, in plate diameters.
     pub fn min_vertical_travel_plates(&self) -> f64 {
         self.min_vertical_travel_plates
+    }
+    /// How far a circle may come back, in plate diameters, without ending
+    /// its stroke: the jitter of the plate finder.
+    pub fn stroke_slack_plates(&self) -> f64 {
+        self.stroke_slack_plates
+    }
+    /// Largest part of a stroke that a single step may make up. Above it the
+    /// circle was not seen on the way and may have changed objects.
+    pub fn max_step_fraction(&self) -> f64 {
+        self.max_step_fraction
+    }
+    /// Length, as a fraction of the longest stroke, from which a stroke
+    /// counts as another rep of the same set.
+    pub fn comparable_stroke_fraction(&self) -> f64 {
+        self.comparable_stroke_fraction
+    }
+    /// Step, in plate diameters, above which a track before or after its
+    /// stroke is taken to have changed objects.
+    pub fn max_jump_plates(&self) -> f64 {
+        self.max_jump_plates
     }
     /// Fraction of a track's samples that must carry a sleeve end for the
     /// sleeve end to be used as the track's point.
     pub fn sleeve_end_min_fraction(&self) -> f64 {
         self.sleeve_end_min_fraction
     }
-    /// Second-best travel / best travel at or above which confidence drops.
+    /// Travel of the best rival / travel of the proposed bar at or above which
+    /// confidence drops. A rival moves in another place.
     pub fn ambiguity_ratio(&self) -> f64 {
         self.ambiguity_ratio
     }
@@ -233,6 +267,22 @@ impl SeedProposalConfigBuilder {
         self.cfg.min_vertical_travel_plates = v;
         self
     }
+    pub fn stroke_slack_plates(mut self, v: f64) -> Self {
+        self.cfg.stroke_slack_plates = v;
+        self
+    }
+    pub fn max_step_fraction(mut self, v: f64) -> Self {
+        self.cfg.max_step_fraction = v;
+        self
+    }
+    pub fn comparable_stroke_fraction(mut self, v: f64) -> Self {
+        self.cfg.comparable_stroke_fraction = v;
+        self
+    }
+    pub fn max_jump_plates(mut self, v: f64) -> Self {
+        self.cfg.max_jump_plates = v;
+        self
+    }
     pub fn sleeve_end_min_fraction(mut self, v: f64) -> Self {
         self.cfg.sleeve_end_min_fraction = v;
         self
@@ -278,7 +328,7 @@ impl SeedProposalConfigBuilder {
 }
 
 /// One linked detection.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Linked {
     sample: usize,
     frame_index: u64,
@@ -336,7 +386,8 @@ fn clean_samples(detections: &[FrameDetections]) -> Vec<(u64, Vec<&PlateCandidat
     out
 }
 
-fn link_tracks(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
+/// Tracks of circles followed from sample to sample, occlusions not bridged.
+fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
     let samples = clean_samples(detections);
     let mut tracks: Vec<Track> = Vec::new();
     for (s, (frame_index, cands)) in samples.iter().enumerate() {
@@ -387,7 +438,7 @@ fn link_tracks(detections: &[FrameDetections], config: &SeedProposalConfig) -> V
             }
         }
     }
-    merge_tracks(tracks, config)
+    tracks
 }
 
 /// Bridge occlusions: join a track's end to a later track's start when the
@@ -490,16 +541,6 @@ fn first_stable(track: &[Linked], config: &SeedProposalConfig) -> Option<usize> 
     None
 }
 
-/// 10th to 90th percentile vertical range, in pixels.
-fn robust_range_px(track: &[Linked], sleeve: bool) -> f64 {
-    let mut ys: Vec<f64> = track.iter().map(|p| point_of(p, sleeve).y).collect();
-    ys.sort_by(|a, b| a.total_cmp(b));
-    let n = ys.len();
-    let lo = ys[((n - 1) as f64 * 0.1).floor() as usize];
-    let hi = ys[((n - 1) as f64 * 0.9).ceil() as usize];
-    hi - lo
-}
-
 /// Detected points over samples spanned by a track, in `(0, 1]`.
 fn persistence(track: &[Linked]) -> f64 {
     let span = track[track.len() - 1].sample - track[0].sample + 1;
@@ -511,99 +552,149 @@ fn median_diameter(track: &[Linked]) -> f64 {
     median(&mut d)
 }
 
-struct Candidate<'a> {
-    track: &'a [Linked],
-    sleeve: bool,
-    range_px: f64,
+/// A stroke of one track: the plate moved from `from` to `to`.
+struct Movement {
+    from: Linked,
+    to: Linked,
+    travel_px: f64,
     diameter_px: f64,
-    /// Range over the shared scale; set after all tracks are known.
-    travel: f64,
+}
+
+/// The strokes of every track that is dense, steady and large enough to be
+/// the bar's plate.
+fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
+    // Largest persistent circle, static ones included, so a head cannot become
+    // the reference merely because the real plate sits still. Limitation: a
+    // persistent static circle more than 1/min_relative_diameter times the
+    // real plate would hide it.
+    let mut largest_px = 0.0_f64;
+    let mut found = Vec::new();
+    for track in tracks {
+        // Sporadic false circles chained across gaps are sparse; a real plate
+        // is present most of the time.
+        if persistence(track) < config.min_track_persistence {
+            continue;
+        }
+        let Some(start) = first_stable(track, config) else {
+            continue;
+        };
+        let track = &track[start..];
+        if track.len() < config.min_track_points {
+            continue;
+        }
+        let diameter_px = median_diameter(track);
+        largest_px = largest_px.max(diameter_px);
+        let heights: Vec<f64> = track.iter().map(|p| p.center.y).collect();
+        let slack = config.stroke_slack_plates * diameter_px;
+        found.extend(
+            strokes(&heights, slack, config.max_step_fraction)
+                .into_iter()
+                .filter(|s| s.travel >= config.min_vertical_travel_plates * diameter_px)
+                .map(|s| Movement {
+                    from: track[s.start],
+                    to: track[s.end],
+                    travel_px: s.travel,
+                    diameter_px,
+                }),
+        );
+    }
+    found.retain(|m| m.diameter_px >= config.min_relative_diameter * largest_px);
+    found
+}
+
+/// The first movement about as long as the longest one.
+fn first_rep<'a>(movements: &'a [Movement], config: &SeedProposalConfig) -> Option<&'a Movement> {
+    let longest = movements.iter().map(|m| m.travel_px).fold(0.0, f64::max);
+    movements
+        .iter()
+        .filter(|m| m.travel_px >= config.comparable_stroke_fraction * longest)
+        .min_by(|a, b| {
+            (a.from.frame_index.cmp(&b.from.frame_index)).then(b.travel_px.total_cmp(&a.travel_px))
+        })
+}
+
+/// Whether both movements go between the same two places: another rep of the
+/// same bar, or another ring of the same plate, and no rival.
+fn same_place(a: &Movement, b: &Movement) -> bool {
+    let ends = |m: &Movement| {
+        let (from, to) = (m.from.center, m.to.center);
+        if from.y < to.y {
+            (from, to)
+        } else {
+            (to, from)
+        }
+    };
+    let ((top_a, bottom_a), (top_b, bottom_b)) = (ends(a), ends(b));
+    dist_plates(top_a, top_b, b.diameter_px) < 1.0
+        && dist_plates(bottom_a, bottom_b, b.diameter_px) < 1.0
+}
+
+/// The part of `track` around `movement` in which the circle stays on the same
+/// object, from its first stable sample on.
+fn same_object<'a>(
+    track: &'a [Linked],
+    movement: &Movement,
+    config: &SeedProposalConfig,
+) -> &'a [Linked] {
+    let index_of = |p: &Linked| track.partition_point(|q| q.sample < p.sample);
+    let (from, to) = (index_of(&movement.from), index_of(&movement.to));
+    let stays = |w: &[Linked]| {
+        dist_plates(w[0].center, w[1].center, movement.diameter_px) <= config.max_jump_plates
+    };
+    let before = track[..=from].windows(2).rev().take_while(|w| stays(w));
+    let after = track[to..].windows(2).take_while(|w| stays(w));
+    let start = from - before.count();
+    let part = &track[start..=to + after.count()];
+    let stable = first_stable(part, config).unwrap_or(0);
+    &part[stable.min(from - start)..]
 }
 
 /// Propose the seed for tracking: the first stable point of the moving plate.
 ///
-/// Returns `None` when no track is long enough, stable and travels far
-/// enough, so a static floor plate or rack hardware is never proposed.
+/// Returns `None` when no track was seen moving far enough, so a static floor
+/// plate or rack hardware is never proposed.
 pub fn propose_seed(
     detections: &[FrameDetections],
     config: &SeedProposalConfig,
 ) -> Option<SeedProposal> {
-    let tracks = link_tracks(detections, config);
-    // Persistence = points / samples spanned. Sporadic false circles chained
-    // across long gaps are sparse; a real plate is present most of the time.
-    // Filtered before the static test and the shared scale so a sparse chain
-    // can neither win nor inflate the scale.
-    let tracks: Vec<Track> = tracks
-        .into_iter()
-        .filter(|t| persistence(t) >= config.min_track_persistence)
-        .collect();
-    // Every persistent track with a stable stretch, moving or static.
-    let mut cands: Vec<Candidate> = tracks
+    let tracks = link_samples(detections, config);
+    let movements = movements(&tracks, config);
+    let rep = first_rep(&movements, config)?;
+    let rival_travel_px = movements
         .iter()
-        .filter_map(|t| {
-            let start = first_stable(t, config)?;
-            let track = &t[start..];
-            if track.len() < config.min_track_points {
-                return None;
-            }
-            let sleeve = use_sleeve(track, config);
-            Some(Candidate {
-                track,
-                sleeve,
-                range_px: robust_range_px(track, sleeve),
-                diameter_px: median_diameter(track),
-                travel: 0.0,
-            })
-        })
-        .collect();
-    // Bound for "too small to be the bar": the largest persistent circle,
-    // static ones included, so a head cannot become the reference merely
-    // because the real plate sits still. Limitation: a persistent static
-    // circle more than 1/min_relative_diameter times the real plate would
-    // hide it (none seen in the four real clips, see the task-15 report).
-    let bound = cands.iter().map(|c| c.diameter_px).fold(0.0, f64::max);
-    // Static test: the track's own range in its own plate diameters.
-    cands.retain(|c| c.range_px / c.diameter_px >= config.min_vertical_travel_plates);
-    cands.retain(|c| c.diameter_px >= config.min_relative_diameter * bound);
-    // Travel scale: the largest remaining (moving) diameter.
-    let scale = cands.iter().map(|c| c.diameter_px).fold(0.0, f64::max);
-    for c in &mut cands {
-        c.travel = c.range_px / scale;
-    }
-    cands.sort_by(|a, b| b.travel.total_cmp(&a.travel));
-    let best = cands.first()?;
-    let second_travel = cands.get(1).map(|c| c.travel);
+        .filter(|m| !same_place(m, rep))
+        .map(|m| m.travel_px)
+        .fold(0.0, f64::max);
+    // Travel scale: the largest moving diameter.
+    let scale = movements.iter().map(|m| m.diameter_px).fold(0.0, f64::max);
 
-    let track = best.track;
-    let mut diameters: Vec<f64> = track.iter().map(|p| p.diameter_px).collect();
-    let plate_diameter_px = median(&mut diameters);
-
+    // Occlusions are bridged only now: strokes must not contain a bridge.
+    let bridged = merge_tracks(tracks, config);
+    let whole = bridged.iter().find(|t| t.contains(&rep.from))?;
+    let track = same_object(whole, rep, config);
+    let sleeve = use_sleeve(track, config);
     let points: Vec<TrackPoint> = track
         .iter()
         .map(|p| TrackPoint {
             frame_index: p.frame_index,
-            position: point_of(p, best.sleeve),
+            position: point_of(p, sleeve),
             plate_diameter_px: p.diameter_px,
         })
         .collect();
     let lift = classify_lift(&points, &config.lift_classifier);
 
-    let first = track[0];
     let length_term = (track.len() as f64 / config.full_confidence_points.max(1) as f64).min(1.0);
-    let travel_term = (best.travel / config.full_confidence_travel_plates).min(1.0);
-    let persistence_term = persistence(track);
-    let mut confidence = 0.4 * length_term + 0.4 * travel_term + 0.2 * persistence_term;
-    if let Some(second) = second_travel {
-        let ratio = second / best.travel;
-        if ratio >= config.ambiguity_ratio {
-            confidence *= 1.0 - 0.5 * ratio.min(1.0);
-        }
+    let travel_term = (rep.travel_px / scale / config.full_confidence_travel_plates).min(1.0);
+    let mut confidence = 0.4 * length_term + 0.4 * travel_term + 0.2 * persistence(track);
+    let ratio = rival_travel_px / rep.travel_px;
+    if ratio >= config.ambiguity_ratio {
+        confidence *= 1.0 - 0.5 * ratio.min(1.0);
     }
 
     Some(SeedProposal {
-        frame_index: first.frame_index,
-        position: point_of(&first, best.sleeve),
-        plate_diameter_px,
+        frame_index: track[0].frame_index,
+        position: point_of(&track[0], sleeve),
+        plate_diameter_px: rep.diameter_px,
         lift,
         confidence: confidence.clamp(0.0, 1.0),
     })
@@ -1228,6 +1319,11 @@ mod tests {
         let joined = merged.iter().find(|t| t.len() == 8).expect("one join");
         assert!((joined[5].diameter_px - D).abs() < 1e-9, "wrong successor");
         assert_eq!(merged.len(), 2);
+    }
+
+    /// Linking and then merging, as `propose_seed` does.
+    fn link_tracks(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
+        merge_tracks(link_samples(detections, config), config)
     }
 
     #[test]

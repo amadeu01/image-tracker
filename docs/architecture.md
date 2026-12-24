@@ -476,13 +476,16 @@ graph LR
   a plate-size consistency check; short occlusions are bridged by a separate
   **merge** step with its own, looser **merge-only gates** (speed 0.2, size
   0.15, best successor first). Tracks with low **persistence** (detections /
-  samples spanned) are dropped before ranking. Static tracks (floor plates,
-  rack hardware) are rejected by a robust vertical range, and the survivors
-  are **ranked on a shared scale** (pixel range divided by the frame-level
-  plate diameter, not each track's own diameter) so a small circle that moves
-  a lot, such as a head, cannot outrank the plate. Confidence comes from
-  track length, persistence, travel and ambiguity, never from score
-  differences. The proposal sits at the first stable run of the winning track.
+  samples spanned) are dropped. What is left is judged by its **strokes**
+  (`stroke.rs`): movements straight up or down that were seen from sample to
+  sample. A bar that rests for most of the clip has one; a floor plate, rack
+  hardware and a track that jumps from one object to the next have none, since
+  a stroke may not be mostly one step. Strokes are measured before the merge.
+  The bar makes the longest strokes in pixels, among circles of a plate's size,
+  and the **first stroke at least 3/4 as long as the longest** is taken as the
+  first rep. The proposal sits where that circle is first seen stably before
+  the stroke without a jump. Confidence comes from track length, persistence,
+  travel and rivals moving in another place, never from score differences.
 - **`lift`** - `LiftType` (`Squat`, `Deadlift`, `Bench`, `Unknown`),
   `TrackPoint`, `LiftClassification { lift, reason }` and
   `classify_lift(&[TrackPoint], &LiftClassifierConfig)`. Distances are in

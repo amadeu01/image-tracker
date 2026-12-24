@@ -26,6 +26,7 @@ pub mod rep_metrics;
 pub mod seed_proposal;
 pub mod session;
 pub mod smoothing;
+mod stroke;
 pub mod suggest;
 pub mod tracker;
 pub mod tuning;

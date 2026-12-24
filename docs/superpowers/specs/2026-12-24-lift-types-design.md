@@ -68,6 +68,10 @@ edge while the lifter stands.
   edge at the highest points of the path, a path that goes down and comes back is a
   squat. This is checked before the deadlift rule, because a squat first seen at the
   bottom looks like a deadlift.
+- **Finding the bar**: only movement that was seen on the way counts: straight up or
+  down, no step more than half of it. The first such movement about as long as the
+  longest one is the first rep, and the seed goes where the same plate is first seen
+  before it. How long the bar rests does not matter.
 - **Changing the lift after tracking** counts the reps again and marks the files and
   the overlay video as out of date, like a changed calibration. It is not possible
   while a job runs.
