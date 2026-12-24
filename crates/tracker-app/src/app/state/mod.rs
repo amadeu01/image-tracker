@@ -352,6 +352,8 @@ pub struct AppState {
     /// results table/"Apply winner" button stay visible until a new
     /// benchmark is started or the session resets.
     benchmark_rows: Option<Vec<crate::compare::BenchmarkRow>>,
+    /// What the last strategy test was started with.
+    benchmark_tested: Option<benchmark::Tested>,
     /// Every file the auto-export job has written this session (task 12.6),
     /// in write order. Fed by `poll_export`'s `ExportMessage::Written`
     /// (the paths already flowed there, just as transient events before —
@@ -423,6 +425,7 @@ impl AppState {
             start_time: Instant::now(),
             settings: TrackingSettings::default(),
             benchmark_rows: None,
+            benchmark_tested: None,
             exported_files: Vec::new(),
             export_errors: Vec::new(),
             display_mode: DisplayMode::Results,

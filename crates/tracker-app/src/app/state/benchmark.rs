@@ -2,14 +2,50 @@
 //! the event log and "Apply winner", and the same rule the `compare`
 //! subcommand uses (`compare::recommend_viable`).
 
-use super::{AppState, EventLevel};
+use super::{AppState, EventLevel, Seed};
 use crate::compare::{recommend_viable, BenchmarkRow, FilterKind};
 
+/// What a strategy test was run on: the Seed and every setting its trackers
+/// read. A result is only offered while these still hold, so moving the Seed
+/// or retuning, during the test or after it, throws the result away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tested {
+    seed: Option<Seed>,
+    patch_radius: u32,
+    search_radius: Option<u32>,
+    min_score: f64,
+    update_threshold: f64,
+}
+
 impl AppState {
+    pub(super) fn tested_now(&self) -> Tested {
+        Tested {
+            seed: self.seed,
+            patch_radius: self.settings.patch_radius,
+            search_radius: self.settings.search_radius,
+            min_score: self.settings.min_score,
+            update_threshold: self.settings.update_threshold,
+        }
+    }
+
+    /// Whether the last strategy test no longer describes the Seed and
+    /// settings on screen.
+    pub fn benchmark_is_stale(&self) -> bool {
+        self.benchmark_tested
+            .is_some_and(|tested| tested != self.tested_now())
+    }
+
+    /// Rows of the finished strategy test, `None` once it is stale.
+    pub fn benchmark_rows(&self) -> Option<&Vec<BenchmarkRow>> {
+        self.benchmark_rows
+            .as_ref()
+            .filter(|_| !self.benchmark_is_stale())
+    }
+
     /// Index into `benchmark_rows` of the strategy to recommend, `None` when
     /// no test has finished or no strategy is viable.
     pub fn benchmark_winner(&self) -> Option<usize> {
-        recommend_viable(self.benchmark_rows.as_deref()?)
+        recommend_viable(self.benchmark_rows()?)
     }
 
     /// Applies the benchmarked winner's filter chain + tracker kind to
@@ -47,7 +83,7 @@ impl AppState {
     }
 
     fn benchmark_row(&self, index: usize) -> Option<&BenchmarkRow> {
-        self.benchmark_rows.as_ref()?.get(index)
+        self.benchmark_rows()?.get(index)
     }
 }
 
@@ -65,7 +101,7 @@ mod tests {
     use eframe::egui;
 
     use super::super::test_support::{paint, state_in_review, state_with_active_run};
-    use super::super::{AppState, Job};
+    use super::super::{AppState, Job, Mode};
     use crate::compare::{
         BenchmarkHandle, BenchmarkMessage, BenchmarkRow, FilterKind, Strategy, StrategyMetrics,
     };
@@ -139,6 +175,91 @@ mod tests {
             .into_iter()
             .map(|(text, _)| text)
             .collect()
+    }
+
+    /// Runs a strategy test through to its rows, `meanwhile` happening while
+    /// it is in flight.
+    fn finish_a_test(state: &mut AppState, meanwhile: impl FnOnce(&mut AppState)) {
+        state.start_strategy_benchmark();
+        let (tx, rx) = std::sync::mpsc::channel();
+        state.job = Job::Benchmarking {
+            handle: BenchmarkHandle::from_receiver(rx),
+            progress: None,
+        };
+        meanwhile(state);
+        tx.send(BenchmarkMessage::Done(ruled_out_color_ahead()))
+            .expect("send");
+        state.poll_benchmark();
+    }
+
+    fn move_the_seed(state: &mut AppState) {
+        state.set_mode(Mode::PlacingSeed);
+        state.place_seed(tracker_core::Point::new(3.0, 2.0));
+    }
+
+    fn assert_nothing_to_apply(state: &mut AppState) {
+        let before = state.settings().clone();
+        state.apply_benchmark_winner();
+        assert_eq!(state.settings(), &before);
+        assert!(state.benchmark_rows().is_none(), "old rows still shown");
+        let texts = painted(state);
+        assert!(!texts.iter().any(|t| t == "Apply winner"), "{texts:?}");
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("Run Test strategies again")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn moving_the_seed_after_a_test_drops_its_result() {
+        let mut state = state_in_review();
+        finish_a_test(&mut state, |_| {});
+        assert!(state.benchmark_rows().is_some());
+
+        move_the_seed(&mut state);
+
+        assert_nothing_to_apply(&mut state);
+    }
+
+    #[test]
+    fn moving_the_seed_during_a_test_drops_its_result() {
+        let mut state = state_in_review();
+
+        finish_a_test(&mut state, move_the_seed);
+
+        assert_nothing_to_apply(&mut state);
+        let log: Vec<&str> = state.events.iter().map(|e| e.message.as_str()).collect();
+        assert!(!log.iter().any(|m| m.contains("winner:")), "{log:?}");
+    }
+
+    #[test]
+    fn changing_what_was_tested_drops_the_result() {
+        let changes: [fn(&mut AppState); 4] = [
+            |s| s.settings_mut().patch_radius += 1,
+            |s| s.settings_mut().search_radius = Some(60),
+            |s| s.settings_mut().min_score += 0.1,
+            |s| s.settings_mut().update_threshold += 0.1,
+        ];
+        for change in changes {
+            let mut state = state_in_review();
+            finish_a_test(&mut state, |_| {});
+
+            change(&mut state);
+
+            assert_nothing_to_apply(&mut state);
+        }
+    }
+
+    #[test]
+    fn applying_the_winner_keeps_the_result() {
+        let mut state = state_in_review();
+        finish_a_test(&mut state, |_| {});
+
+        state.apply_benchmark_winner();
+
+        assert!(state.benchmark_rows().is_some());
     }
 
     #[test]

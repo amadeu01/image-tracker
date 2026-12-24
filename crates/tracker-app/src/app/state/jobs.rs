@@ -65,11 +65,6 @@ impl AppState {
         &mut self.settings
     }
 
-    /// Rows of the finished benchmark, if one has completed.
-    pub fn benchmark_rows(&self) -> Option<&Vec<crate::compare::BenchmarkRow>> {
-        self.benchmark_rows.as_ref()
-    }
-
     /// Files the auto-export job has written this session.
     pub fn exported_files(&self) -> &[std::path::PathBuf] {
         &self.exported_files
@@ -410,6 +405,7 @@ impl AppState {
             progress: Some((0, strategy_count)),
         };
         self.benchmark_rows = None;
+        self.benchmark_tested = Some(self.tested_now());
     }
 
     /// Drains any pending messages from the active benchmark worker.
@@ -452,8 +448,15 @@ impl AppState {
                         winner = winner_label.as_deref(),
                         "strategy benchmark done"
                     );
-                    self.push_event(EventLevel::Info, message);
                     self.benchmark_rows = Some(rows);
+                    let message = if self.benchmark_is_stale() {
+                        "strategy benchmark discarded: the seed or settings changed while \
+                         it ran"
+                            .to_string()
+                    } else {
+                        message
+                    };
+                    self.push_event(EventLevel::Info, message);
                     self.job = Job::Idle;
                 }
                 BenchmarkMessage::Error(e) => {

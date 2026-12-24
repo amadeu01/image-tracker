@@ -375,6 +375,9 @@ pub(super) fn strategy_benchmark_section(ui: &mut egui::Ui, state: &mut AppState
     });
 
     let Some(rows) = state.benchmark_rows().cloned() else {
+        if state.benchmark_is_stale() {
+            ui.weak("The seed or settings changed. Run Test strategies again.");
+        }
         return;
     };
     let winner = state.benchmark_winner();
