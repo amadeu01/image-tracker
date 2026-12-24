@@ -488,9 +488,13 @@ graph LR
   a stroke may not be mostly one step. Strokes are measured before the merge.
   The bar makes the longest strokes in pixels, among circles of a plate's size,
   and the **first stroke at least 3/4 as long as the longest** is taken as the
-  first rep. The proposal sits where that circle is first seen stably before
-  the stroke without a jump. Confidence comes from track length, persistence,
-  travel and rivals moving in another place, never from score differences.
+  first rep; a stroke counts for less the fewer samples its circle was found
+  in. From there the plate is followed back through the circles to the first
+  movement of rep size, and the proposal sits where the plate came to **rest**
+  before it: on the floor, or after the walk out of the rack. Without such a
+  rest it sits where the plate is first seen. Confidence comes from track
+  length, persistence, travel and rivals moving in another place, never from
+  score differences.
 - **`lift`** - `LiftType` (`Squat`, `Deadlift`, `Bench`, `Unknown`),
   `TrackPoint`, `LiftClassification { lift, reason }` and
   `classify_lift(&[TrackPoint], &LiftClassifierConfig)`. Distances are in
@@ -499,6 +503,10 @@ graph LR
   **never returned from a bar track alone** (a bench bar path looks like a
   short squat), so a bench clip is `Unknown` until bench footage exists to
   tune a rule on.
+- **`path_lift`** - `lift_from_path(path, plate_diameter_px, &config)`, asked
+  after tracking: a bar that rests and is pulled up is a deadlift, otherwise
+  the median way up of the reps, in plates, says squat or asks. It replaces
+  the answer from before tracking; `None` (no plate size, no rep) keeps it.
 - **`rep`** - `PhaseOrder { EccentricFirst, ConcentricFirst }` and
   `segment_reps_for_lift(lift, velocity, config)`. A deadlift is
   concentric-first: a rep is one pull, optional lockout, and its lowering, and

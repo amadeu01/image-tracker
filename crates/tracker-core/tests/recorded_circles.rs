@@ -2,9 +2,9 @@
 //!
 //! The recordings are numbers only, one line per frame: `frame: x y r sx sy,
 //! ...`, in whole pixels: centre and radius of a circle and, when it has one,
-//! the sleeve end in it. Every fourth frame, as the pre-pass samples them; the
-//! deadlift after a long rest has every frame, so that it can be sampled in
-//! four ways. Where the bar really is was read off the pictures by eye.
+//! the sleeve end in it. Every frame is there, so that each clip can be sampled
+//! in the four ways the pre-pass could, which looks at every fourth one. Where
+//! the bar really is was read off the pictures by eye.
 
 use tracker_core::{
     propose_seed, FrameDetections, LiftType, PlateCandidate, Point, SeedProposal,
@@ -303,5 +303,54 @@ fn a_squat_is_found_on_the_bar_in_its_first_well_seen_rep() {
         assert!(recording.is_on_the_bar(&p), "{name}: {p:?}");
         assert!(p.frame_index < before, "{name}: {p:?}");
         assert_ne!(p.lift.lift, LiftType::Deadlift, "{name}: {p:?}");
+    }
+}
+
+const ALL: [(&str, Recording); 8] = [
+    ("two reps", SQUAT_TWO_REPS),
+    ("low camera", SQUAT_TWO_REPS_LOW_CAMERA),
+    ("long rest", ONE_PULL_AFTER_A_LONG_REST),
+    ("one pull", ONE_PULL),
+    ("v1", V1),
+    ("v2", V2),
+    ("v3", V3),
+    ("v4", V4),
+];
+
+/// Which of the pictures are looked at is chance, so it must not decide.
+#[test]
+fn the_bar_is_found_whichever_frames_are_sampled() {
+    for (name, recording) in ALL {
+        for first in 0..4 {
+            let p = recording
+                .propose(first)
+                .unwrap_or_else(|| panic!("{name}: nothing found, sampled from {first}"));
+            assert!(
+                recording.is_on_the_bar(&p),
+                "{name}, sampled from {first}: {p:?}"
+            );
+        }
+    }
+}
+
+/// Where the plate is whole before the first rep, tracking starts at the rest
+/// before it: on the floor, or after the walk out of the rack.
+#[test]
+fn the_seed_waits_at_the_rest_before_the_first_rep_whichever_frames_are_sampled() {
+    for (name, recording, rest) in [
+        ("long rest", ONE_PULL_AFTER_A_LONG_REST, 0..560),
+        ("one pull", ONE_PULL, 0..300),
+        ("v3", V3, 240..575),
+        ("v4", V4, 185..587),
+    ] {
+        for first in 0..4 {
+            let p = recording
+                .propose(first)
+                .unwrap_or_else(|| panic!("{name}: nothing found, sampled from {first}"));
+            assert!(
+                rest.contains(&p.frame_index),
+                "{name}, sampled from {first}: {p:?}"
+            );
+        }
     }
 }

@@ -170,7 +170,7 @@ pub(crate) fn squat_or_bench(depth: f64) -> LiftClassification {
 }
 
 /// Stillness that shows the bar was resting when first seen.
-const REST_SECONDS: f64 = 1.0;
+pub(crate) const REST_SECONDS: f64 = 1.0;
 
 /// Whether the track starts with the bar resting for `REST_SECONDS`: every
 /// point up to the first one that far in within `tolerance` pixels of the

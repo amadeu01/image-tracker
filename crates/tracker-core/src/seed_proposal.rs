@@ -22,7 +22,9 @@
 //! travel and ambiguity, never from score differences.
 
 use crate::geometry::Point;
-use crate::lift::{classify_lift, LiftClassification, LiftClassifierConfig, TrackPoint};
+use crate::lift::{
+    classify_lift, LiftClassification, LiftClassifierConfig, TrackPoint, REST_SECONDS,
+};
 use crate::plate_finder::PlateCandidate;
 use crate::stroke::strokes;
 
@@ -36,7 +38,7 @@ pub struct FrameDetections {
 /// A proposed seed for the tracker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeedProposal {
-    /// Frame of the chosen track's first stable detection.
+    /// Where the bar rests before its first rep, or where it is first seen.
     pub frame_index: u64,
     /// Bar Point there (sleeve end when the track has one, else plate centre).
     pub position: Point,
@@ -420,6 +422,16 @@ fn clean_samples(detections: &[FrameDetections]) -> Vec<(u64, Vec<&PlateCandidat
     out
 }
 
+fn linked(sample: usize, frame_index: u64, c: &PlateCandidate) -> Linked {
+    Linked {
+        sample,
+        frame_index,
+        center: c.center,
+        sleeve: c.sleeve_end.filter(|p| finite_point(*p)),
+        diameter_px: c.radius_px * 2.0,
+    }
+}
+
 /// Tracks of circles followed from sample to sample, occlusions not bridged.
 fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> Vec<Track> {
     let samples = clean_samples(detections);
@@ -451,13 +463,7 @@ fn link_samples(detections: &[FrameDetections], config: &SeedProposalConfig) -> 
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut track_taken = vec![false; tracks.len()];
         let mut cand_taken = vec![false; cands.len()];
-        let make = |c: &PlateCandidate| Linked {
-            sample: s,
-            frame_index: *frame_index,
-            center: c.center,
-            sleeve: c.sleeve_end.filter(|p| finite_point(*p)),
-            diameter_px: c.radius_px * 2.0,
-        };
+        let make = |c: &PlateCandidate| linked(s, *frame_index, c);
         for (_, ti, ci) in pairs {
             if track_taken[ti] || cand_taken[ci] {
                 continue;
@@ -592,6 +598,16 @@ struct Movement {
     to: Linked,
     travel_px: f64,
     diameter_px: f64,
+    /// Share of the samples of its track in which the circle was found.
+    seen: f64,
+}
+
+impl Movement {
+    /// Its length, counted only as far as the circle was really seen: a long
+    /// way pieced together from sparse circles weighs less than a well-seen one.
+    fn weight(&self) -> f64 {
+        self.travel_px * self.seen
+    }
 }
 
 /// The strokes of every track that is dense, steady and large enough to be
@@ -606,7 +622,8 @@ fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
     for track in tracks {
         // Sporadic false circles chained across gaps are sparse; a real plate
         // is present most of the time.
-        if persistence(track) < config.min_track_persistence {
+        let seen = persistence(track);
+        if seen < config.min_track_persistence {
             continue;
         }
         let Some(start) = first_stable(track, config) else {
@@ -629,6 +646,7 @@ fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
                     to: track[s.end],
                     travel_px: s.travel,
                     diameter_px,
+                    seen,
                 }),
         );
     }
@@ -636,12 +654,12 @@ fn movements(tracks: &[Track], config: &SeedProposalConfig) -> Vec<Movement> {
     found
 }
 
-/// The first movement about as long as the longest one.
+/// The first movement about as long as the longest one, by weight.
 fn first_rep<'a>(movements: &'a [Movement], config: &SeedProposalConfig) -> Option<&'a Movement> {
-    let longest = movements.iter().map(|m| m.travel_px).fold(0.0, f64::max);
+    let longest = movements.iter().map(Movement::weight).fold(0.0, f64::max);
     movements
         .iter()
-        .filter(|m| m.travel_px >= config.comparable_stroke_fraction * longest)
+        .filter(|m| m.weight() >= config.comparable_stroke_fraction * longest)
         .min_by(|a, b| {
             (a.from.frame_index.cmp(&b.from.frame_index)).then(b.travel_px.total_cmp(&a.travel_px))
         })
@@ -683,7 +701,102 @@ fn from_first_sight<'a>(
     &seen[stable.min(without_a_jump)..]
 }
 
-/// Propose the seed for tracking: the first stable point of the moving plate.
+/// The plate at `from`, followed back in time through the circles: the nearest
+/// one of its size, as long as it does not jump. The links do not serve here,
+/// as two of them may share one plate and each miss a part of its way.
+fn followed_back(
+    samples: &[(u64, Vec<&PlateCandidate>)],
+    from: &Linked,
+    config: &SeedProposalConfig,
+) -> Track {
+    let mut back = vec![*from];
+    for (sample, (frame_index, candidates)) in samples[..from.sample].iter().enumerate().rev() {
+        let next = back[back.len() - 1];
+        if next.sample - sample > config.merge_gap_samples {
+            break;
+        }
+        let elapsed = (next.frame_index - frame_index) as f64;
+        let reach = (config.link_gate_plates_per_frame * elapsed).min(config.max_jump_plates);
+        let nearest = candidates
+            .iter()
+            .filter(|c| {
+                size_consistent(
+                    c.radius_px * 2.0,
+                    from.diameter_px,
+                    config.merge_size_tolerance,
+                )
+            })
+            .map(|c| (dist_plates(c.center, next.center, from.diameter_px), c))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((distance, c)) = nearest {
+            if distance <= reach {
+                back.push(linked(sample, *frame_index, c));
+            }
+        }
+    }
+    back.reverse();
+    back
+}
+
+/// Where on `track` to start following the plate: where it came to rest for
+/// the last time before `movement`, so that the tracker does not have to
+/// follow it out of the rack. Without such a rest, where it is first seen.
+fn start_of_rest<'a>(
+    track: &'a [Linked],
+    movement: &Movement,
+    config: &SeedProposalConfig,
+) -> &'a Linked {
+    let still = config.lift_classifier.deadlift_start_low_tolerance_plates() * movement.diameter_px;
+    let at_height = |p: &&Linked| (p.center.y - movement.from.center.y).abs() <= still;
+    let from = track.partition_point(|p| p.sample < movement.from.sample);
+    let leaves = from + track[from..].iter().take_while(at_height).count();
+    let Some(last) = track[..leaves].last() else {
+        return &track[0];
+    };
+    let rest = track[..leaves]
+        .iter()
+        .rev()
+        .take_while(|p| at_height(p) && (p.center.x - last.center.x).abs() <= still)
+        .count();
+    let first = &track[leaves - rest];
+    let seconds = (last.frame_index - first.frame_index) as f64 / config.frames_per_second;
+    if seconds >= REST_SECONDS {
+        first
+    } else {
+        &track[0]
+    }
+}
+
+/// Where to start following the bar that made `rep`: at the rest before the
+/// first rep it can be followed back to. That may be an earlier rep than the
+/// one it was found by.
+fn start_of_set(
+    samples: &[(u64, Vec<&PlateCandidate>)],
+    track: &[Linked],
+    rep: &Movement,
+    config: &SeedProposalConfig,
+) -> Linked {
+    let mut way = followed_back(samples, &rep.from, config);
+    let stable = first_stable(&way, config).unwrap_or(0).min(way.len() - 1);
+    way.drain(..stable);
+    if way[0].sample > track[0].sample {
+        way = track.to_vec();
+    } else {
+        way.extend(track.iter().filter(|p| p.sample > rep.from.sample));
+    }
+    way.truncate(way.partition_point(|p| p.sample <= rep.to.sample));
+    let ways = [way];
+    let reps = movements(&ways, config);
+    // Of rep size: far enough for a lift to be named by it.
+    let first = reps
+        .iter()
+        .filter(|m| m.travel_px >= config.lift_classifier.squat_min_depth_plates() * m.diameter_px)
+        .min_by_key(|m| m.from.sample);
+    *start_of_rest(&ways[0], first.unwrap_or(rep), config)
+}
+
+/// Propose the seed for tracking: where the moving plate rests before its
+/// first rep. The lift is read from the whole track, from its first sight.
 ///
 /// Returns `None` when no track was seen moving far enough, so a static floor
 /// plate or rack hardware is never proposed.
@@ -693,15 +806,15 @@ pub fn propose_seed(
 ) -> Option<SeedProposal> {
     let config = &config.at_frame_rate();
     let tracks = link_samples(detections, config);
-    let movements = movements(&tracks, config);
-    let rep = first_rep(&movements, config)?;
-    let rival_travel_px = movements
+    let found = movements(&tracks, config);
+    let rep = first_rep(&found, config)?;
+    let rival_travel_px = found
         .iter()
         .filter(|m| !same_place(m, rep))
         .map(|m| m.travel_px)
         .fold(0.0, f64::max);
     // Travel scale: the largest moving diameter.
-    let scale = movements.iter().map(|m| m.diameter_px).fold(0.0, f64::max);
+    let scale = found.iter().map(|m| m.diameter_px).fold(0.0, f64::max);
 
     // Occlusions are bridged only now: strokes must not contain a bridge.
     let bridged = merge_tracks(tracks, config);
@@ -727,9 +840,10 @@ pub fn propose_seed(
         confidence *= 1.0 - 0.5 * ratio.min(1.0);
     }
 
+    let seed = start_of_set(&clean_samples(detections), track, rep, config);
     Some(SeedProposal {
-        frame_index: track[0].frame_index,
-        position: point_of(&track[0], sleeve),
+        frame_index: seed.frame_index,
+        position: point_of(&seed, sleeve),
         plate_diameter_px: rep.diameter_px,
         lift,
         confidence: confidence.clamp(0.0, 1.0),

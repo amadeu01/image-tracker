@@ -84,8 +84,12 @@ edge while the lifter stands.
   bottom is not. All durations are in seconds, whatever the frame rate.
 - **Finding the bar**: only movement that was seen on the way counts: straight up or
   down, no step more than half of it. The first such movement about as long as the
-  longest one is the first rep, and the seed goes where the same plate is first seen
-  before it. How long the bar rests does not matter.
+  longest one is the first rep, and the seed goes where the bar came to rest before it:
+  on the floor, or after the walk out of the rack. If it was not seen resting, the seed
+  goes where the plate is first seen. A start by the app at 2 s or later always says
+  "Counting starts at 0:11.7. Earlier reps are not included."
+- **After tracking, the reps name the lift**: the usual rep of the whole path decides, so
+  that walking out, putting the bar back and picking up the phone do not.
 - **Changing the lift after tracking** counts the reps again and marks the files and
   the overlay video as out of date, like a changed calibration. It is not possible
   while a job runs.
