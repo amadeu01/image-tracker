@@ -475,7 +475,6 @@ wrote out/compare.json</code></pre></div>
   suspect while absent 0  (bar absent, low-confidence position)
   coasted while absent 0
   correctly absent     0</code></pre></div>
-<p>For the clips that come with the repository, <code>--manifest groundtruth/clips.json --clip v5</code> (both flags together) also checks the lift in <code>.run.json</code> and the number of reps. <code>UNKNOWN</code> there means it cannot be judged, not that it is wrong.</p>
 <p>Only the labelled frames are scored: 10 here, not all 3453. On the other example (<code>squat-2.mp4</code>), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
 <p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>. Leave <code>x_px,y_px</code> empty for the last two.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
