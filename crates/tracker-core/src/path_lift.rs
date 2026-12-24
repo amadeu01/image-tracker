@@ -167,6 +167,15 @@ mod tests {
     }
 
     #[test]
+    fn the_reason_tells_that_the_top_edge_cuts_the_plate_off() {
+        let mut moves = vec![(2.0, 30.0)];
+        moves.extend([(1.5, 230.0), (1.5, 30.0), (1.0, 30.0)].repeat(3));
+        let named = answer(&path(30.0, &moves)).expect("a lift");
+        assert_eq!(named.lift, LiftType::Squat);
+        assert!(named.reason.contains("top edge"), "{}", named.reason);
+    }
+
+    #[test]
     fn a_squat_first_seen_early_on_its_way_down_is_a_squat() {
         let mut moves = vec![(1.0, 390.0), (1.5, 200.0), (1.0, 200.0)];
         moves.extend(reps(190.0, 2));
@@ -187,8 +196,12 @@ mod tests {
     fn a_bar_pulled_from_a_rest_is_a_deadlift_whatever_follows() {
         let one = [(3.0, 700.0), (1.0, 500.0), (1.0, 500.0), (1.0, 700.0)];
         assert_eq!(lift(&path(700.0, &one)), Some(LiftType::Deadlift));
-        let more = [&one[..], &one[..], &[(0.5, 60.0), (0.5, 900.0)]].concat();
+        // The phone is picked up: the picture moves past the top edge.
+        let more = [&one[..], &one[..], &[(0.5, 20.0), (0.5, 900.0)]].concat();
         assert_eq!(lift(&path(700.0, &more)), Some(LiftType::Deadlift));
+        // The lockout is near the top edge, but the whole plate shows.
+        let high = [(3.0, 500.0), (1.0, 70.0), (1.0, 70.0), (1.0, 500.0)];
+        assert_eq!(lift(&path(500.0, &high)), Some(LiftType::Deadlift));
     }
 
     /// Without a rest at the start it cannot be told from a squat first seen

@@ -711,4 +711,144 @@ mod tests {
     fn a_pull_of_over_three_plates_alone_is_kept() {
         assert_heights(hops(&[550.0], Some(170.0)), &[550.0]);
     }
+
+    /// (start, lockout, end) seconds of each rep.
+    fn phases(start_y: f64, knots: &[(f64, f64)]) -> Vec<[f64; 3]> {
+        let v = path(start_y, knots);
+        segment(&v, RepSegmentationConfig::default_config())
+            .iter()
+            .map(|r| [r.start_frame_index(), r.turn_index(), r.end_index()])
+            .map(|at| at.map(|i| v[i].t_seconds))
+            .collect()
+    }
+
+    fn assert_phases(what: &str, got: &[[f64; 3]], want: &[[f64; 3]]) {
+        assert_eq!(got.len(), want.len(), "{what}: {got:?}");
+        for (got, want) in got.iter().flatten().zip(want.iter().flatten()) {
+            assert!((got - want).abs() <= 0.12, "{what}: {got} s, want {want} s");
+        }
+    }
+
+    /// Movements from a second of rest at 500, each with the one rep it is.
+    fn single_reps() -> Vec<(&'static str, Vec<(f64, f64)>, [f64; 3])> {
+        let rest = (1.0, 500.0);
+        let down = [(0.5, 200.0), (1.5, 500.0), rest];
+        vec![
+            (
+                "the slack comes out long before",
+                [&[rest, (0.5, 475.0), (3.0, 475.0), (1.5, 200.0)], &down[..]].concat(),
+                [4.5, 6.25, 7.85],
+            ),
+            (
+                "a long pause well above the floor",
+                [&[rest, (0.6, 380.0), (3.0, 380.0), (0.9, 200.0)], &down[..]].concat(),
+                [1.0, 5.75, 7.35],
+            ),
+            (
+                "a hitch",
+                [&[rest, (1.0, 320.0), (0.5, 390.0), (1.0, 200.0)], &down[..]].concat(),
+                [1.0, 3.75, 5.35],
+            ),
+            (
+                "stuck just below the lockout",
+                [&[rest, (1.0, 220.0), (0.6, 220.0), (0.3, 200.0)], &down[..]].concat(),
+                [1.0, 3.15, 4.75],
+            ),
+            (
+                "the bar dips at the lockout",
+                [
+                    &[rest, (1.0, 200.0), (0.3, 200.0), (0.4, 260.0), (0.4, 196.0)],
+                    &down[..],
+                ]
+                .concat(),
+                [1.0, 2.15, 4.95],
+            ),
+            (
+                "a stop shortly above the floor",
+                vec![
+                    rest,
+                    (1.0, 200.0),
+                    (0.5, 200.0),
+                    (1.0, 420.0),
+                    (0.5, 420.0),
+                    (0.5, 500.0),
+                    rest,
+                ],
+                [1.0, 2.25, 4.31],
+            ),
+            (
+                "the tracked point jumps up a little on the way down",
+                vec![
+                    rest,
+                    (1.0, 200.0),
+                    (0.5, 200.0),
+                    (1.0, 400.0),
+                    (0.3, 385.0),
+                    (0.5, 500.0),
+                    rest,
+                ],
+                [1.0, 2.25, 4.17],
+            ),
+            (
+                "the bar settles higher and the picture creeps on",
+                vec![
+                    rest,
+                    (1.0, 200.0),
+                    (0.5, 200.0),
+                    (1.0, 430.0),
+                    (4.0, 465.0),
+                    (1.0, 465.0),
+                ],
+                [1.0, 2.25, 3.45],
+            ),
+            (
+                "the bar settles higher and the phone is moved fast",
+                vec![
+                    rest,
+                    (1.0, 200.0),
+                    (0.5, 200.0),
+                    (1.5, 440.0),
+                    (3.0, 440.0),
+                    (0.5, 700.0),
+                    rest,
+                ],
+                [1.0, 2.25, 3.93],
+            ),
+            (
+                "the bar settles higher and bounces",
+                vec![
+                    rest,
+                    (1.0, 200.0),
+                    (0.5, 200.0),
+                    (0.6, 440.0),
+                    (0.25, 370.0),
+                    (0.25, 440.0),
+                    rest,
+                ],
+                [1.0, 2.25, 3.07],
+            ),
+        ]
+    }
+
+    #[test]
+    fn one_pull_is_one_rep_with_its_start_its_lockout_and_its_end() {
+        for (what, knots, rep) in single_reps() {
+            assert_phases(what, &phases(500.0, &knots), &[rep]);
+        }
+    }
+
+    #[test]
+    fn a_bar_put_down_before_the_set_changes_no_rep() {
+        for (what, knots, rep) in single_reps() {
+            // Carried in 300 px above the floor and put down in a second.
+            let knots = [&[(1.0, 500.0)], &knots[..]].concat();
+            assert_phases(what, &phases(200.0, &knots), &[rep.map(|t| t + 1.0)]);
+        }
+    }
+
+    #[test]
+    fn a_later_pull_most_of_the_way_up_at_the_last_sample_is_not_counted_yet() {
+        let r = pulled(&[(1.5, 500.0), (1.0, 500.0), (0.7, 290.0)]);
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
 }

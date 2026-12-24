@@ -507,4 +507,48 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn two_deadlifts_cut_off_at_the_lockout_stay_one_when_the_tracked_point_trembles() {
+        let mut path = moves(40, &[500.0, 505.0, 20.0, 500.0, 20.0, 500.0]);
+        for p in path.iter_mut().step_by(2) {
+            p.position.y += 3.0;
+        }
+        assert_eq!(classify_lift(&path, &cfg()).lift, LiftType::Deadlift);
+    }
+
+    #[test]
+    fn a_bar_raised_by_less_than_a_plate_is_not_named() {
+        for height in [60.0, 90.0] {
+            let path = moves(40, &[500.0, 500.0 - height, 500.0]);
+            let c = classify_lift(&path, &cfg());
+            assert_eq!((c.lift, c.hint), (LiftType::Unknown, None), "{}", c.reason);
+        }
+    }
+
+    /// Only a plate cut off by the top edge says that such a path is a squat.
+    #[test]
+    fn pulls_first_seen_without_a_rest_are_no_squat_while_the_whole_plate_shows() {
+        let path = moves(0, &[500.0, 100.0, 500.0, 100.0, 500.0]);
+        assert_eq!(classify_lift(&path, &cfg()).lift, LiftType::Unknown);
+    }
+
+    #[test]
+    fn one_way_up_to_the_top_edge_or_down_from_it_is_no_squat() {
+        for way in [[400.0, 20.0], [20.0, 400.0]] {
+            let c = classify_lift(&moves(0, &way), &cfg());
+            assert_eq!(c.lift, LiftType::Unknown, "{way:?}: {}", c.reason);
+        }
+    }
+
+    #[test]
+    fn a_few_circles_of_a_wrong_size_do_not_name_the_lift() {
+        // 0.8 plates down and up; measured by the small circles it is 1.6.
+        let mut path = moves(40, &[300.0, 380.0, 300.0]);
+        for p in path.iter_mut().step_by(5) {
+            p.plate_diameter_px = 50.0;
+        }
+        let c = classify_lift(&path, &cfg());
+        assert_eq!(c.hint, Some(LiftHint::SquatOrBench), "{}", c.reason);
+    }
 }
