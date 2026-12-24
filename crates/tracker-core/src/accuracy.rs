@@ -127,7 +127,7 @@ impl AccuracyReport {
     /// sample counts as a miss. `None` when there are no visible labels.
     pub fn coverage_adjusted_within(&self) -> Option<f64> {
         let total = self.visible_labels();
-        (total > 0).then(|| self.within_count as f64 / total as f64)
+        (total > 0).then_some(self.within_count as f64 / total as f64)
     }
 
     /// Whether the coverage-adjusted fraction reaches [`PASS_FRACTION`];
