@@ -179,7 +179,7 @@ impl ColorModel {
 
 /// Median of a slice of values in `[0, 1]` (sorts a copy of `values`).
 fn median(values: &mut [f64]) -> f64 {
-    values.sort_by(|a, b| a.partial_cmp(b).expect("values must not be NaN"));
+    values.sort_by(f64::total_cmp);
     let n = values.len();
     if n == 0 {
         return 0.0;

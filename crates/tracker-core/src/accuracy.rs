@@ -192,15 +192,14 @@ pub fn grade_with_confidence(
         (None, None, None, None)
     } else {
         let mut sorted = errors.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).expect("errors are finite"));
+        sorted.sort_by(f64::total_cmp);
         let mean = errors.iter().sum::<f64>() / errors.len() as f64;
         // Nearest-rank p95: smallest value at or above the 95th percentile.
         let rank = ((0.95 * sorted.len() as f64).ceil() as usize).max(1) - 1;
         let p95 = sorted[rank];
-        let max = *sorted.last().expect("non-empty");
         let within =
             errors.iter().filter(|e| **e <= tolerance_px).count() as f64 / errors.len() as f64;
-        (Some(mean), Some(p95), Some(max), Some(within))
+        (Some(mean), Some(p95), sorted.last().copied(), Some(within))
     };
 
     AccuracyReport {
