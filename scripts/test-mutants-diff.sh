@@ -10,7 +10,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/mutants-diff.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/bin" "$WORK/repo/scripts" "$WORK/repo/.cargo" "$WORK/repo/crates/tracker-core/src"
-cp "$SCRIPT" "$WORK/repo/scripts/"
+cp "$SCRIPT" "$(dirname "$SCRIPT")/mutants-summary.sh" "$WORK/repo/scripts/"
 cd "$WORK/repo"
 git_() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 
@@ -101,6 +101,24 @@ printf 'fn a() {}\n#[cfg(test)]\nmod tests {}\n' >"$f"
 case_ "a change of tests" 2 2 "$(m 9 b)" "$(m 3 a)"
 if grep -q whole "$STUB/runs"; then
   echo "  FAIL: the whole file was mutated twice"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# The summary says when a run was cut short, so that a short list is not read as
+# a clean one. CI limits the app's run to 15 minutes.
+says_unfinished() {
+  # No pipe: `grep -q` closing it early would fail the pipeline.
+  [[ "$(scripts/mutants-summary.sh target/mutants-core)" == *"did not finish"* ]]
+}
+case_ "a finished run" 2 2 "$(m 9 b)" ""
+if says_unfinished; then
+  echo "  FAIL: a finished run is called unfinished"
+  FAILURES=$((FAILURES + 1))
+fi
+rm target/mutants-core/finished 2>/dev/null || true
+case_ "a broken run" 4 4 "" ""
+if ! says_unfinished; then
+  echo "  FAIL: a run that did not finish is not named so"
   FAILURES=$((FAILURES + 1))
 fi
 

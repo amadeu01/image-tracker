@@ -186,12 +186,12 @@ jobs:
           tool: cargo-mutants@27.1.0
 
       # What the base already misses, worked out once per base commit.
-      - name: Cache the results of the base
+      - name: Restore the results of the base
         if: steps.changes.outputs.rust == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: target/mutants-base
-          key: mutants-base-${{ github.event.pull_request.base.sha }}-${{ github.run_id }}
+          key: mutants-base-${{ github.event.pull_request.base.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mutants-base-${{ github.event.pull_request.base.sha }}-
 
       - name: Mutate the changed lines
@@ -201,6 +201,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MUTANTS_JOBS: 3
         run: ./scripts/mutants-diff.sh core "$BASE_SHA"
+
+      # Also when the check failed: otherwise every push of a failing pull
+      # request would mutate the base again.
+      - name: Save the results of the base
+        if: always() && steps.changes.outputs.rust == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/mutants-base
+          key: mutants-base-${{ github.event.pull_request.base.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Show the missed mutants
         if: always() && steps.changes.outputs.rust == 'true'
@@ -212,7 +221,7 @@ jobs:
     name: mutants — changed lines of tracker-app (report only)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -249,9 +258,11 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
 
+      # A report must not hold a pull request up for long. The summary says when
+      # the time ran out.
       - name: Mutate the changed lines
         if: steps.changes.outputs.rust == 'true'
-        timeout-minutes: 30
+        timeout-minutes: 15
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

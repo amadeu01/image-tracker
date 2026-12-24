@@ -8,6 +8,10 @@ set -euo pipefail
 dir="${1:?usage: scripts/mutants-summary.sh <output folder>}/mutants.out"
 echo "## Mutation testing"
 echo
+if [ ! -f "$1/finished" ]; then
+  echo "**The run did not finish** (the time limit, or it failed). What follows is incomplete."
+  echo
+fi
 if [ ! -f "$dir/missed.txt" ]; then
   echo "No mutants were tested."
   exit 0

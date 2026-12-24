@@ -29,6 +29,8 @@
 # `app` gives cargo-mutants' own exit code and is only reported by CI, because
 # its tests depend on ffmpeg and on time.
 #
+# The output folder gets a file `finished` when the run came to its end.
+#
 # MUTANTS_JOBS (default 2) is the number of mutants tested at once.
 set -euo pipefail
 
@@ -46,6 +48,16 @@ case "${1:-}" in
 esac
 BASE="$(git merge-base "${2:-origin/main}" HEAD)"
 CRATE="crates/$PACKAGE"
+OUT="$PWD/target/mutants-$1"
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+# The end of a run that came to a result. Not a trap: that would also mark a run
+# that was killed.
+finish() {
+  : >"$OUT/finished"
+  exit "$1"
+}
 
 # Changed and new Rust files of the crate that still exist.
 # `&&`: a failure of the first command inside `$(...)` would otherwise be lost.
@@ -58,7 +70,7 @@ changed="$(
 )"
 if [ -z "$changed" ]; then
   echo "No Rust file of $PACKAGE changed: nothing to mutate."
-  exit 0
+  finish 0
 fi
 
 found="$(cargo mutants --version 2>/dev/null || true)"
@@ -68,9 +80,6 @@ if [ "$found" != "cargo-mutants $VERSION" ]; then
   exit 69
 fi
 
-OUT="$PWD/target/mutants-$1"
-rm -rf "$OUT"
-mkdir -p "$OUT"
 DIFF="$OUT/changes.diff"
 
 # From the first `#[cfg(test)]` or `mod tests` to the end.
@@ -131,11 +140,11 @@ fi
 
 MISSED="$OUT/mutants.out/missed.txt"
 if [ "$1" = app ]; then
-  exit "$status"
+  finish "$status"
 fi
 if [ ! -s "$MISSED" ]; then
   echo "No mutant was missed."
-  exit 0
+  finish 0
 fi
 
 files="$(cut -d: -f1 "$MISSED" | sort -u)"
@@ -221,5 +230,6 @@ if [ "$new" -ne 0 ]; then
   echo "Misses are matched by file and function name, so a renamed function or a"
   echo "moved file makes old ones look new. If that is the reason, say so in the"
   echo "pull request, with the names before and after: the owner decides."
-  exit 2
+  finish 2
 fi
+finish 0
