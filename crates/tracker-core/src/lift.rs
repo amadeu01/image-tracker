@@ -315,6 +315,7 @@ mod tests {
     fn two_pulls_cut_off_at_the_lockout_are_a_deadlift() {
         let path = moves(40, &[500.0, 20.0, 500.0, 20.0, 500.0]);
         assert_eq!(classify_lift(&path).lift, LiftType::Deadlift);
+        assert_eq!(cut_off_squat(&path, 100.0), None);
     }
 
     #[test]
@@ -426,6 +427,18 @@ mod tests {
         for way in [[400.0, 20.0], [20.0, 400.0]] {
             let c = classify_lift(&moves(0, &way));
             assert_eq!(c.lift, LiftType::Unknown, "{way:?}: {}", c.reason);
+        }
+    }
+
+    /// The path starts at the seed, which can be anywhere in the clip.
+    #[test]
+    fn the_rest_is_measured_from_the_first_sight_of_the_bar() {
+        for (rest, lift) in [(20, LiftType::Unknown), (40, LiftType::Deadlift)] {
+            let mut path = moves(rest, &[500.0, 200.0, 500.0]);
+            for p in &mut path {
+                p.t_seconds += 38.0;
+            }
+            assert_eq!(classify_lift(&path).lift, lift, "after {rest} frames");
         }
     }
 

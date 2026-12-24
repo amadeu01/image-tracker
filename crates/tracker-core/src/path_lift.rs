@@ -213,6 +213,9 @@ mod tests {
     fn a_rise_until_the_top_edge_hides_the_plate_says_nothing() {
         let from_the_bottom = [(1.5, 300.0), (1.5, 20.0), (1.0, 20.0)];
         assert_eq!(lift(&path(300.0, &from_the_bottom)), None);
+        // The tracked point trembles on the way up.
+        let tremble = [(1.5, 300.0), (0.7, 160.0), (0.2, 170.0), (0.8, 20.0)];
+        assert_eq!(lift(&path(300.0, &tremble)), None);
         // Seen on a recorded squat: a little further down before the way up.
         let deeper = [(1.5, 300.0), (0.5, 340.0), (1.5, 20.0), (1.0, 20.0)];
         assert_eq!(lift(&path(300.0, &deeper)), None);
