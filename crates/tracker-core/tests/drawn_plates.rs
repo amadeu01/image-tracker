@@ -23,6 +23,7 @@ struct Picture {
     px: Vec<Color>,
 }
 
+#[cfg(test)]
 impl Picture {
     fn new(w: f64) -> Self {
         let (w, h) = (w as usize, (w * 16.0 / 9.0) as usize);
