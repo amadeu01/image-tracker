@@ -1483,6 +1483,19 @@ kbd {
   position: relative;
 }
 
+.card-picture {
+  max-width: 480px;
+  margin: 20px 0;
+}
+
+.card-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.card-picture figcaption,
 .annotated figcaption {
   margin-top: 8px;
   color: var(--text-secondary);
