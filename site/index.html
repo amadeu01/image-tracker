@@ -98,7 +98,7 @@
         <div class="section-header">
           <div class="section-kicker">The app</div>
           <h2>What the app looks like</h2>
-          <p>These screens are from version 0.8.0. Faces and parts of the gym are pixelated for privacy. Click a picture to open that step in the guide, with a video.</p>
+          <p>One card beside the video says what to do next, and what to do when something goes wrong. These pictures show this newest window. It is not in a download yet: the 0.8.0 download does the same work in an older window. Faces and parts of the gym are pixelated for privacy. Click a picture to open that step in the guide, with a video.</p>
         </div>
 
         <div class="callout-box" id="new">
@@ -114,22 +114,22 @@
 
         <div class="shot-grid">
           <a class="shot-card" href="guide.html#find-bar">
-            <img src="assets/video/guide-find.jpg" width="1280" height="820" loading="lazy" alt="The app window with a yellow ring on the plate and the buttons Confirm and Not the bar">
+            <img src="assets/video/guide-find.jpg" width="1280" height="820" loading="lazy" alt="The app window with a yellow ring on the plate. The card asks: Is this your bar?">
             <h3>Find the bar</h3>
-            <p>The app looks for the plate, puts a ring on it and suggests squat or deadlift. Check it and confirm, or click the bar yourself.</p>
+            <p>The app looks for the plate, puts a ring on it and suggests squat or deadlift. Say yes if it is right, or click the bar yourself.</p>
           </a>
           <a class="shot-card" href="guide.html#calibrate">
-            <img src="assets/video/guide-calibrate.jpg" width="1280" height="820" loading="lazy" alt="The app window while the edges of a plate are clicked, with a magnifier at the pointer">
-            <h3>Calibrate</h3>
+            <img src="assets/video/guide-calibrate.jpg" width="1280" height="820" loading="lazy" alt="The app window while the edges of a plate are clicked, with a magnifier at the pointer. The card asks for the bottom edge">
+            <h3>Set the scale</h3>
             <p>Two clicks on the edges of a plate, and its size, turn pixels into metres.</p>
           </a>
           <a class="shot-card" href="guide.html#track">
-            <img src="assets/video/guide-track.jpg" width="1280" height="820" loading="lazy" alt="The app window during tracking, with the rep count, the phase and the current speed">
+            <img src="assets/video/guide-track.jpg" width="1280" height="820" loading="lazy" alt="The app window during tracking. The card says: 4 reps so far">
             <h3>Track</h3>
-            <p>The Live panel counts reps and shows the speed while the app follows the bar. This run was not calibrated, so the speed is in px/s.</p>
+            <p>The app counts reps and shows the speed while it follows the bar.</p>
           </a>
           <a class="shot-card" href="guide.html#results-screen">
-            <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The app window after tracking, with the bar path over the video, the rep table and the velocity chart">
+            <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The app window after tracking, with the bar path over the video and the rep table. The card says: 8 reps in 31.0 s">
             <h3>Read the results</h3>
             <p>Reps, set time, velocity loss, a table and a chart. The files are saved next to your video.</p>
           </a>
@@ -377,7 +377,7 @@
           <article class="feature-card">
             <div class="feature-icon">AI</div>
             <h3>Finds the Bar, Names the Lift</h3>
-            <p>The app looks for a moving plate, proposes the bar and names a squat or a deadlift. You confirm it, or place the Seed yourself. It can be wrong. Bench press is chosen by hand and is not tested on real video yet. <a href="guide.html#lifts">How it works</a>.</p>
+            <p>The app looks for a moving plate, proposes the bar and names a squat or a deadlift. You say yes, or click the bar yourself. It can be wrong. Bench press is chosen by hand and is not tested on real video yet. <a href="guide.html#lifts">How it works</a>.</p>
           </article>
         </div>
       </div>
@@ -400,8 +400,8 @@
           </div>
           <div class="step-card">
             <div class="step-num"><span>STEP 02</span><span class="step-key">S + Scroll</span></div>
-            <h3>Confirm or Place Seed</h3>
-            <p>Confirm the bar the app proposes, or click the <strong>Bar Point</strong> (where the sleeve exits the plate face). Scroll to resize the visible <code>(2r+1)²</code> template patch preview directly over the frame.</p>
+            <h3>Say Yes or Click the Bar</h3>
+            <p>Say yes to the bar the app proposes, or click the <strong>Bar Point</strong> (where the sleeve exits the plate face). Scroll to resize the visible <code>(2r+1)²</code> template patch preview directly over the frame.</p>
           </div>
           <div class="step-card">
             <div class="step-num"><span>STEP 03</span><span class="step-key">C</span></div>
@@ -411,7 +411,7 @@
           <div class="step-card">
             <div class="step-num"><span>STEP 04</span><span class="step-key">Track</span></div>
             <h3>Track Off-Thread</h3>
-            <p>A dedicated worker streams frames from <code>ffmpeg</code> while the 60&nbsp;fps UI stays responsive. Pause, re-seed on occlusion, or finish early anytime.</p>
+            <p>A dedicated worker streams frames from <code>ffmpeg</code> while the 60&nbsp;fps UI stays responsive. Pause, click the bar again after it was lost, or finish early anytime.</p>
           </div>
           <div class="step-card">
             <div class="step-num"><span>STEP 05</span><span class="step-key">Export</span></div>

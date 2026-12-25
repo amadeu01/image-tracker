@@ -25,7 +25,7 @@ Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 o
 No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
 <p align="center">
-  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and the velocity chart" width="880"/></a>
+  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and a card that says 8 reps in 31.0 s" width="880"/></a>
 </p>
 
 **[Download the latest release](https://github.com/amadeu01/image-tracker/releases/latest)** (macOS on Apple Silicon, Linux x86_64) · **[App manual with videos](https://amadeu01.github.io/image-tracker/guide.html#first-video)** · **[Command line manual](https://amadeu01.github.io/image-tracker/guide.html#cli)** · **[Troubleshooting](https://amadeu01.github.io/image-tracker/guide.html#troubleshooting)**
@@ -37,11 +37,17 @@ No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 - **Live panel.** Reps and speed appear while the app follows the bar.
 - **Better results.** Velocity loss, a chart and a clip of each rep.
 
-| Find the bar | Calibrate | Track |
-| --- | --- | --- |
-| [![The app with a ring on the plate and the buttons Confirm and Not the bar](site/assets/video/guide-find.jpg)](https://amadeu01.github.io/image-tracker/guide.html#find-bar) | [![Clicking the edges of a plate](site/assets/video/guide-calibrate.jpg)](https://amadeu01.github.io/image-tracker/guide.html#calibrate) | [![The Live panel with the rep count and the speed](site/assets/video/guide-track.jpg)](https://amadeu01.github.io/image-tracker/guide.html#track) |
+Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video.
 
-Faces and parts of the gym are pixelated for privacy. Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video.
+## The window
+
+One card beside the video says what to do next, and what to do when something goes wrong. The pictures here show this newest window. It is not in a release yet: 0.8.0 does the same work in an older window. To have the new one now, [build it yourself](RUNNING.md).
+
+| Find the bar | Set the scale | Track |
+| --- | --- | --- |
+| [![The app with a ring on the plate and a card that asks: Is this your bar?](site/assets/video/guide-find.jpg)](https://amadeu01.github.io/image-tracker/guide.html#find-bar) | [![Clicking the edges of a plate, with a card that asks for the bottom edge](site/assets/video/guide-calibrate.jpg)](https://amadeu01.github.io/image-tracker/guide.html#calibrate) | [![Tracking, with a card that says 4 reps so far](site/assets/video/guide-track.jpg)](https://amadeu01.github.io/image-tracker/guide.html#track) |
+
+Faces and parts of the gym are pixelated for privacy.
 
 ## Why
 
