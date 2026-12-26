@@ -1135,6 +1135,21 @@ mod tests {
         assert_eq!(session.samples().last().unwrap().frame_index, 11);
     }
 
+    /// Two misses are not a pause yet with a coast limit of 2, so the last gap in
+    /// the list is not the one the click ends.
+    #[test]
+    fn a_click_before_the_pause_leaves_the_gap_before_it_alone() {
+        let miss = StepOutcome::Miss;
+        let mut session = searching_on(&[seen_at(6.0), miss, miss]);
+        let before = [Gap { start: 1, end: 3 }];
+        assert_eq!(session.state(), SessionState::Tracking);
+        assert_eq!(session.gaps(), &before);
+
+        session.reseed(&blank_frame(W, H), 7, Point::new(20.0, 5.0));
+        assert_eq!(session.gaps(), &before);
+        assert_eq!(session.samples().last().unwrap().frame_index, 7);
+    }
+
     /// The Gap is still open, so a match still has to be a good one near the last
     /// place, however long it takes.
     #[test]
