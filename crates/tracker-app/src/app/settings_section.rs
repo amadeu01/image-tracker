@@ -511,7 +511,41 @@ fn advanced_tuning_row_f64(
 
 #[cfg(test)]
 mod tests {
+    use super::super::state::test_support::{meta, paint};
     use super::education::*;
+    use super::*;
+
+    /// The card about a lost bar sends people here, to a box with this name.
+    #[test]
+    fn the_box_that_the_card_names_is_in_the_tracking_settings() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let mut state = AppState::new("x.mp4".into(), meta(Some(30)));
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| tracking_settings_section(ui, &mut state));
+        };
+        let find = |painted: &[(String, egui::Pos2)], text: &str| {
+            painted.iter().find(|(t, _)| t == text).map(|(_, at)| *at)
+        };
+        let closed = paint(&ctx, &mut draw, vec![]);
+        assert_eq!(find(&closed, AUTO_RESUME_LABEL), None);
+        let header = find(&closed, "Tracking settings").expect("the section");
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            paint(
+                &ctx,
+                &mut draw,
+                vec![egui::Event::PointerMoved(header), click],
+            );
+        }
+        let open = paint(&ctx, &mut draw, vec![]);
+        assert!(find(&open, AUTO_RESUME_LABEL).is_some(), "{open:?}");
+    }
 
     /// Every education const, so coverage checks can't silently rot when
     /// copy is added or renamed.

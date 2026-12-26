@@ -239,6 +239,12 @@ impl TrackingRunState {
         }
     }
 
+    /// Whether the run ended because the tracker no longer trusted what it saw
+    /// (`SessionState::Lost`). It does not look for the bar any more then.
+    pub fn gave_up(&self) -> bool {
+        self.session_state == Some(SessionState::Lost)
+    }
+
     /// True while the session is coasting over an open gap (last sample was
     /// `Interpolated`) or paused awaiting a reseed (10.2): the honest state
     /// is "object lost, searching" rather than confidently tracking, so the
@@ -555,6 +561,29 @@ pub struct TrackingJob {
 mod tests {
     use super::*;
     use tracker_core::Timebase;
+
+    #[test]
+    fn only_a_run_that_no_longer_trusts_what_it_sees_gave_up() {
+        let mut run = TrackingRunState::started();
+        assert!(!run.gave_up());
+        for (state, gave_up) in [
+            (SessionState::Tracking, false),
+            (SessionState::NeedsReseed, false),
+            (SessionState::Lost, true),
+        ] {
+            run.apply(TrackingMessage::Progress {
+                video_frame_index: 1,
+                position: Point::new(1.0, 1.0),
+                source: SampleSource::Tracked,
+                state,
+            });
+            assert_eq!(run.gave_up(), gave_up, "{state:?}");
+        }
+        // The path it leaves behind does not change that.
+        let timebase = Timebase::new(30, 1).unwrap();
+        run.apply(TrackingMessage::Done(BarPath::new(&[], &[], timebase, 0)));
+        assert!(run.gave_up());
+    }
 
     #[test]
     fn dropping_the_handle_cancels_its_thread() {

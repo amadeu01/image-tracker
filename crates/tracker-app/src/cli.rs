@@ -395,7 +395,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     // distinctly from a normal reseed-recovery completion: this is the
     // honest "the run gave up, here's what it saw before that" case the
     // audit asked for (F4/F5), not "tracked cleanly to the end".
-    if run_state.session_state == Some(tracker_core::SessionState::Lost) {
+    if run_state.gave_up() {
         eprintln!(
             "warning: tracking lost the object at frame {} (sustained low identity confidence) \
              and stopped rather than auto-resuming from an untrustworthy position; \
@@ -548,8 +548,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         overlay_path.display(),
     );
 
-    let gave_up = run_state.session_state == Some(tracker_core::SessionState::Lost);
-    for warning in run_warnings(&seed, &bar_path, metrics.len(), gave_up) {
+    for warning in run_warnings(&seed, &bar_path, metrics.len(), run_state.gave_up()) {
         println!("{warning}");
     }
 
