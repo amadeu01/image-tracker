@@ -1,23 +1,24 @@
 //! Side panel (task 7.2): the right-hand space next to the video, previously
-//! empty. Three sections:
+//! empty. The card that says what to do comes first (`guidance/card.rs`).
+//! Folded under "Technical details" at the end:
 //!
-//! - **Guide**: the numbered workflow, current step highlighted.
 //! - **Status**: grouped video/seed/calibration/tracking key-value rows —
 //!   the detail that used to be crammed into the single bottom status line.
 //! - **Events**: the last few `AppEvent`s from `AppState`'s ring buffer,
 //!   mirroring the `tracing` breadcrumbs already written to the log file.
 //!
 //! Rendering is thin by design: every value shown here is read straight off
-//! `AppState`/`TrackingRunState`; the interesting logic (`current_step`,
-//! the event ring buffer) lives in `state.rs` and is unit-tested there.
+//! `AppState`/`TrackingRunState`; the interesting logic (the event ring
+//! buffer) lives in `state.rs` and is unit-tested there.
 
 use eframe::egui;
 
-use super::icons;
+use super::guidance::{self, Guidance, GuidanceAction};
 use super::live_panel;
 use super::palette::{self, LossSeverity, StatusKind};
 use super::results::{self, headline_card, rep_table, velocity_chart};
-use super::state::{AppState, DisplayMode, EventLevel};
+use super::state::{AppState, DisplayMode, EventLevel, ResultsQuality, SessionResults};
+use super::TrackerApp;
 
 /// Widened 320 → 460 in task 13.7 to match the design mock's fixed 460px
 /// right column (13.3 had already widened 260 → 320 for the rep table);
@@ -33,7 +34,7 @@ pub use results::education;
 
 /// Card chrome for one side-panel section (task 13.7, the design's
 /// `#1f1f24` / `#2c2c31` / radius-6 / 14px-padding cards): every section
-/// (guide, status, settings, results, events) renders inside one of these
+/// (lift, results, settings, details) renders inside one of these
 /// on the darker `side_bg` panel, instead of 12.x's bare
 /// separator-delimited stack.
 pub(super) fn section_card<R>(
@@ -80,48 +81,10 @@ pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-const STEPS: [(u8, &str); 5] = [
-    (1, "Scrub to bar visible"),
-    (2, "Place seed [S]"),
-    (3, "Calibrate [C] (optional, needed for m/s)"),
-    (4, "Track"),
-    (5, "Review / Export"),
-];
-
-/// 2-line how-to for each guide step (task 10.7's "expandable guide"),
-/// shown inside a `CollapsingHeader` under each numbered step. Written to
-/// answer the specific questions the 2026-07-15 user session raised (see
-/// PLAN.md 10.7's row): why calibrate at all, what pausing/stopping does,
-/// where exported files land.
-const STEP_HOWTO: [(u8, &str); 5] = [
-    (
-        1,
-        "Drag the scrub bar (or use the Left/Right arrow keys, with Shift for ±10 frames) until \
-         the barbell is clearly visible in the frame.",
-    ),
-    (
-        2,
-        "Click \"Place Seed\" [S], then click the barbell in the video — \
-         ideally the plate hub/marker. The tracker follows from there.",
-    ),
-    (
-        3,
-        "Click \"Calibrate\" [C], then click one edge of a plate and the \
-         opposite edge; without this, results are in pixels/s, not m/s.",
-    ),
-    (
-        4,
-        "Click \"Track\" to run to the end of the video. Pause/Resume/Finish \
-         are available mid-run; Finish keeps whatever was tracked so far.",
-    ),
-    (
-        5,
-        "Reps, depth, and velocity appear below once tracking finishes. \
-         Overlay video + CSV/JSON exports are written next to your video.",
-    ),
-];
-
-pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
+/// Draws the panel with `card` at its top and returns what was asked for with
+/// that.
+pub fn show(ctx: &egui::Context, app: &mut TrackerApp, card: &Guidance) -> Vec<GuidanceAction> {
+    let mut asked = Vec::new();
     let chrome = palette::chrome_palette(ctx.style().visuals.dark_mode);
     // Cap the width so no overflowing widget can make the panel swallow the
     // video canvas (egui's resizable SidePanel adopts its content width) and
@@ -141,148 +104,53 @@ pub fn show(ctx: &egui::Context, state: Option<&mut AppState>) {
                 .inner_margin(egui::Margin::same(14.0)),
         )
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let Some(state) = state else {
-                    section_card(ui, empty_guide_section);
+            let mut scroll = egui::ScrollArea::vertical();
+            if app.has_a_new_problem(card) {
+                // Wherever the person has scrolled to, they get to see it.
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
+                asked = guidance::card::show(ui, card, &|action| app.why_it_waits(action));
+                let Some(state) = app.state.as_mut() else {
                     return;
                 };
+                ui.add_space(12.0);
                 super::lift_control::card(ui, state);
                 ui.add_space(12.0);
                 match state.display_mode() {
-                    DisplayMode::Live => {
-                        live_panel::show_side_panel(ui, state);
-                        ui.add_space(12.0);
-                        collapsible_card(ui, "status_live", "Status", false, |ui| {
-                            status_section_body(ui, state);
-                        });
-                        ui.add_space(12.0);
-                        collapsible_card(ui, "events_live", "Events", false, |ui| {
-                            events_section_body(ui, state);
-                        });
-                    }
-                    DisplayMode::Results if state.results().is_some() => {
-                        // Results-first hierarchy (U2.1): headline cards, rep
-                        // table, and velocity chart appear immediately above
-                        // the fold; setup/diagnostic cards sit collapsed below.
-                        section_card(ui, |ui| results_section(ui, state));
-                        ui.add_space(12.0);
-                        section_card(ui, |ui| {
-                            super::settings_section::tracking_settings_section(ui, state)
-                        });
-                        ui.add_space(12.0);
-                        collapsible_card(ui, "status_review", "Status", false, |ui| {
-                            status_section_body(ui, state);
-                        });
-                        ui.add_space(12.0);
-                        collapsible_card(ui, "guide_review", "Guide", false, |ui| {
-                            guide_section_body(ui, state);
-                        });
-                        ui.add_space(12.0);
-                        collapsible_card(ui, "events_review", "Events", false, |ui| {
-                            events_section_body(ui, state);
-                        });
-                    }
+                    DisplayMode::Live => live_panel::show_side_panel(ui, state),
                     DisplayMode::Results => {
-                        section_card(ui, |ui| guide_section(ui, state));
-                        ui.add_space(12.0);
-                        section_card(ui, |ui| status_section(ui, state));
-                        ui.add_space(12.0);
+                        if state.results().is_some() {
+                            section_card(ui, |ui| results_section(ui, state));
+                            ui.add_space(12.0);
+                        }
                         section_card(ui, |ui| {
                             super::settings_section::tracking_settings_section(ui, state)
                         });
-                        ui.add_space(12.0);
-                        section_card(ui, |ui| events_section(ui, state));
                     }
                 }
+                ui.add_space(12.0);
+                technical_details(ui, state);
             });
         });
+    asked
 }
 
-fn collapsible_card(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    title: &str,
-    default_open: bool,
-    body: impl FnOnce(&mut egui::Ui),
-) {
+/// What someone looking into a problem wants to know, folded.
+fn technical_details(ui: &mut egui::Ui, state: &AppState) {
     section_card(ui, |ui| {
         let color = palette::status_color(ui.visuals().dark_mode, StatusKind::Neutral);
-        let spaced = title
-            .to_uppercase()
-            .chars()
-            .map(|c| c.to_string())
-            .collect::<Vec<_>>()
-            .join("\u{2009}");
-        egui::CollapsingHeader::new(egui::RichText::new(spaced).size(11.0).color(color).strong())
-            .id_salt(id_salt)
-            .default_open(default_open)
+        egui::CollapsingHeader::new(egui::RichText::new("Technical details").color(color))
+            .id_salt("technical_details")
             .show(ui, |ui| {
                 ui.add_space(4.0);
-                body(ui);
+                section_label(ui, "Status");
+                status_section_body(ui, state);
+                ui.add_space(12.0);
+                section_label(ui, "Events");
+                events_section_body(ui, state);
             });
     });
-}
-
-/// Guide shown before any video is loaded (10.5): step 0, distinct from the
-/// numbered `STEPS` (which all assume a video is already open).
-fn empty_guide_section(ui: &mut egui::Ui) {
-    section_label(ui, "Guide");
-    ui.colored_label(
-        palette::status_color(ui.visuals().dark_mode, StatusKind::Info),
-        format!("▶ 0. Open a video [{}]", icons::OPEN_SHORTCUT_LABEL),
-    );
-    for (id, label) in STEPS {
-        guide_step_row(ui, id, label, false, false);
-    }
-}
-
-fn guide_section(ui: &mut egui::Ui, state: &AppState) {
-    section_label(ui, "Guide");
-    guide_section_body(ui, state);
-}
-
-fn guide_section_body(ui: &mut egui::Ui, state: &AppState) {
-    let current = state.current_step().ordinal();
-    for (id, label) in STEPS {
-        let done = id < current;
-        let is_current = id == current;
-        guide_step_row(ui, id, label, done, is_current);
-    }
-}
-
-/// One expandable guide step (task 10.7): the numbered/colored summary line
-/// (unchanged from before 10.7) as a `CollapsingHeader`, with the
-/// corresponding `STEP_HOWTO` entry shown when expanded. Collapsed by
-/// default — the guide stays scannable at a glance; the how-to is there for
-/// whoever wants it, not forced on everyone.
-fn guide_step_row(ui: &mut egui::Ui, id: u8, label: &str, done: bool, is_current: bool) {
-    let text = format!("{id}. {label}");
-    let dark_mode = ui.visuals().dark_mode;
-    let header_text = if is_current {
-        egui::RichText::new(format!("▶ {text}"))
-            .color(palette::status_color(dark_mode, StatusKind::Info))
-    } else if done {
-        egui::RichText::new(format!("✔ {text}"))
-            .color(palette::status_color(dark_mode, StatusKind::Neutral))
-    } else {
-        egui::RichText::new(format!("   {text}"))
-    };
-    egui::CollapsingHeader::new(header_text)
-        .id_salt(("guide_step", id))
-        .default_open(false)
-        .show(ui, |ui| {
-            let howto = STEP_HOWTO
-                .iter()
-                .find(|(step_id, _)| *step_id == id)
-                .map(|(_, text)| *text)
-                .unwrap_or("");
-            ui.weak(howto);
-        });
-}
-
-fn status_section(ui: &mut egui::Ui, state: &AppState) {
-    section_label(ui, "Status");
-    status_section_body(ui, state);
 }
 
 #[expect(
@@ -409,159 +277,19 @@ fn status_section_body(ui: &mut egui::Ui, state: &AppState) {
 
 /// Results section (task 10.3, headline cards + stop-set banner + loss
 /// column added 13.5), shown only once a run has finished
-/// (`state.results().is_some()`, the Review step). Three headline cards
-/// (REPS / SET TIME / VEL. LOSS, per the design), a "Stop set recommended"
-/// banner once any rep's loss crosses `state.settings().stop_threshold_pct`,
-/// an uncalibrated-units chip, a per-rep depth/peak/mean/loss table, a
-/// quality line (gaps/interpolated%/reseeds), and — when `velocity_series`
-/// failed (10.9's GUI seam) — a warning in place of the table rather than a
-/// silent empty one.
-#[expect(
-    clippy::too_many_lines,
-    reason = "longer than the limit when the rule arrived; split in a later change"
-)]
+/// (`state.results().is_some()`, the Review step): the headline cards, a
+/// "Stop set recommended" banner, a per-rep depth/peak/mean/loss table and
+/// chart, and a quality line (gaps/interpolated%/reseeds). What is wrong with
+/// the results is said by the card at the top of the panel.
 fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.results().is_none() {
-        return;
-    }
-    section_label(ui, "Results");
-    // At the top, where a change of lift or calibration is seen at once.
-    super::stale_files::show(ui, state);
-    if let Some(note) = state.counting_start_note() {
-        ui.label(egui::RichText::new(note).small());
-    }
-    let warn = palette::status_color(ui.visuals().dark_mode, StatusKind::Warn);
-    let notes = [state.lost_bar_note(), state.no_reps_note()];
-    for note in notes.into_iter().flatten() {
-        ui.colored_label(warn, note);
-    }
     let Some(results) = state.results() else {
         return;
     };
-    let velocity_ok = results.velocity.is_ok();
-    let mut start_calibrating = false;
-
-    match &results.velocity {
-        Err(e) => {
-            ui.colored_label(
-                palette::status_color(ui.visuals().dark_mode, StatusKind::Warn),
-                format!("velocity unavailable: {e}"),
-            );
-        }
-        Ok(_) => {
-            let dark_mode = ui.visuals().dark_mode;
-            let threshold = state.settings().stop_threshold_pct;
-            let uncalibrated = !matches!(
-                results.unit,
-                Some(tracker_core::VelocityUnit::MetersPerSecond)
-            );
-            let stop = results.stop_set_evaluation(threshold);
-            let max_loss = results
-                .loss_percent
-                .iter()
-                .flatten()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
-
-            // -- Headline cards: REPS / SET TIME / VEL. LOSS -------------
-            let set_time = results
-                .set_duration_seconds()
-                .map(|s| format!("{s:.1}s"))
-                .unwrap_or_else(|| "—".to_string());
-            let (loss_text, loss_color) = if max_loss.is_finite() {
-                let severity = palette::loss_severity(max_loss, threshold);
-                (
-                    palette::format_velocity_loss(max_loss),
-                    Some(palette::loss_severity_color(dark_mode, severity)),
-                )
-            } else {
-                ("—".to_string(), None)
-            };
-            let reps_text = results.reps.len().to_string();
-            ui.columns(3, |cols| {
-                headline_card(&mut cols[0], "REPS", reps_text, None, education::TIP_REPS);
-                headline_card(
-                    &mut cols[1],
-                    "SET TIME",
-                    set_time,
-                    None,
-                    education::TIP_SET_TIME,
-                );
-                headline_card(
-                    &mut cols[2],
-                    "VEL. LOSS",
-                    loss_text,
-                    loss_color,
-                    education::TIP_VEL_LOSS,
-                );
-            });
-
-            // -- "Stop set recommended" banner ---------------------------
-            if let Some(stop) = stop {
-                ui.add_space(6.0);
-                let over_color = palette::loss_severity_color(dark_mode, LossSeverity::Over);
-                egui::Frame::none()
-                    .fill(over_color.linear_multiply(0.15))
-                    .stroke(egui::Stroke::new(1.0f32, over_color))
-                    .rounding(6.0)
-                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new("Stop set recommended")
-                                    .strong()
-                                    .color(over_color),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Velocity loss reached {:.1}% — over your {} \
-                                     threshold at rep {}.",
-                                    stop.loss,
-                                    palette::format_threshold(threshold),
-                                    stop.rep_index + 1
-                                ))
-                                .small(),
-                            );
-                        });
-                    });
-            }
-
-            // -- Uncalibrated chip (clickable Calibrate CTA, U2.1) --------
-            if uncalibrated {
-                ui.add_space(6.0);
-                let warn_color = palette::status_color(dark_mode, StatusKind::Warn);
-                egui::Frame::none()
-                    .fill(palette::warn_tint(dark_mode))
-                    .stroke(egui::Stroke::new(1.0f32, warn_color))
-                    .rounding(6.0)
-                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                egui::RichText::new("Calibration not set — values shown in px/s.")
-                                    .small()
-                                    .color(warn_color),
-                            );
-                            if ui
-                                .link(egui::RichText::new("Calibrate for m/s").small().strong())
-                                .on_hover_text("Click two known-distance points (e.g. plate edges)")
-                                .clicked()
-                            {
-                                start_calibrating = true;
-                            }
-                        });
-                    });
-            }
-        }
-    }
-
-    if start_calibrating {
-        state.toggle_calibrating();
-    }
-
-    if velocity_ok {
+    section_label(ui, "Results");
+    if results.velocity.is_ok() {
+        let threshold = state.settings().stop_threshold_pct;
+        headline_cards(ui, results, threshold);
+        stop_set_note(ui, results, threshold);
         ui.add_space(6.0);
         rep_table(ui, state);
         ui.add_space(6.0);
@@ -572,6 +300,86 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
     // Re-borrowed (`ResultsQuality` is `Copy`) rather than reusing the
     // `results` binding from above: `rep_table` needed `&mut state`.
     let q = state.results().map(|r| r.quality).unwrap_or_default();
+    quality_rows(ui, &q);
+    files_section(ui, state);
+}
+
+/// REPS / SET TIME / VEL. LOSS, per the design.
+fn headline_cards(ui: &mut egui::Ui, results: &SessionResults, threshold: f64) {
+    let dark_mode = ui.visuals().dark_mode;
+    let max_loss = results
+        .loss_percent
+        .iter()
+        .flatten()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
+    let set_time = results
+        .set_duration_seconds()
+        .map(|s| format!("{s:.1}s"))
+        .unwrap_or_else(|| "—".to_string());
+    let (loss_text, loss_color) = if max_loss.is_finite() {
+        let severity = palette::loss_severity(max_loss, threshold);
+        (
+            palette::format_velocity_loss(max_loss),
+            Some(palette::loss_severity_color(dark_mode, severity)),
+        )
+    } else {
+        ("—".to_string(), None)
+    };
+    let reps_text = results.reps.len().to_string();
+    ui.columns(3, |cols| {
+        headline_card(&mut cols[0], "REPS", reps_text, None, education::TIP_REPS);
+        headline_card(
+            &mut cols[1],
+            "SET TIME",
+            set_time,
+            None,
+            education::TIP_SET_TIME,
+        );
+        headline_card(
+            &mut cols[2],
+            "VEL. LOSS",
+            loss_text,
+            loss_color,
+            education::TIP_VEL_LOSS,
+        );
+    });
+}
+
+/// Said once any rep's loss reached the person's limit.
+fn stop_set_note(ui: &mut egui::Ui, results: &SessionResults, threshold: f64) {
+    let Some(stop) = results.stop_set_evaluation(threshold) else {
+        return;
+    };
+    ui.add_space(6.0);
+    let over_color = palette::loss_severity_color(ui.visuals().dark_mode, LossSeverity::Over);
+    egui::Frame::none()
+        .fill(over_color.linear_multiply(0.15))
+        .stroke(egui::Stroke::new(1.0f32, over_color))
+        .rounding(6.0)
+        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Stop set recommended")
+                        .strong()
+                        .color(over_color),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Velocity loss reached {:.1}% — over your {} threshold at rep {}.",
+                        stop.loss,
+                        palette::format_threshold(threshold),
+                        stop.rep_index + 1
+                    ))
+                    .small(),
+                );
+            });
+        });
+}
+
+fn quality_rows(ui: &mut egui::Ui, q: &ResultsQuality) {
     ui.label(egui::RichText::new("Quality").strong());
     kv_row(ui, "gaps", &q.gap_count.to_string());
     kv_row(ui, "reseeds", &q.reseed_count.to_string());
@@ -592,8 +400,6 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
             ),
         );
     });
-
-    files_section(ui, state);
 }
 
 /// "Files" list (task 12.6): every export written this session, kept
@@ -604,10 +410,7 @@ fn results_section(ui: &mut egui::Ui, state: &mut AppState) {
 /// "open folder" button; a folder-open failure surfaces as an event rather
 /// than panicking (`open_containing_folder`'s doc comment).
 fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.exported_files().is_empty()
-        && !state.is_exporting()
-        && state.export_errors().is_empty()
-    {
+    if state.exported_files().is_empty() && !state.is_exporting() {
         return;
     }
     let dark_mode = ui.visuals().dark_mode;
@@ -623,15 +426,6 @@ fn files_section(ui: &mut egui::Ui, state: &mut AppState) {
             ui.spinner();
             ui.colored_label(palette::status_color(dark_mode, StatusKind::Info), label);
         });
-    }
-    for err in state.export_errors() {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!("Export error: {err}"))
-                    .color(palette::status_color(dark_mode, StatusKind::Error)),
-            )
-            .wrap(),
-        );
     }
     for path in state.exported_files() {
         let name = path
@@ -692,7 +486,7 @@ fn path_to_file_uri(path: &std::path::Path) -> String {
 ///   --print-reply`, falling back to `xdg-open <dir>` whenever D-Bus or
 ///   `FileManager1` is unavailable or returns non-zero.
 /// - Windows: `explorer <dir>`.
-fn open_containing_folder(path: &std::path::Path) {
+pub(super) fn open_containing_folder(path: &std::path::Path) {
     let path = path.to_path_buf();
     std::thread::spawn(move || {
         let dir = path.parent().unwrap_or(&path).to_path_buf();
@@ -737,11 +531,6 @@ fn open_containing_folder(path: &std::path::Path) {
     });
 }
 
-fn events_section(ui: &mut egui::Ui, state: &AppState) {
-    section_label(ui, "Events");
-    events_section_body(ui, state);
-}
-
 fn events_section_body(ui: &mut egui::Ui, state: &AppState) {
     if state.events().is_empty() {
         ui.weak("(none yet)");
@@ -778,13 +567,6 @@ fn kv_row_colored(ui: &mut egui::Ui, key: &str, value: &str, color: egui::Color3
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_guide_names_the_buttons_as_the_toolbar_does() {
-        let howto = STEP_HOWTO.iter().map(|s| s.1).collect::<String>();
-        assert!(howto.contains("Pause/Resume/Finish"), "{howto}");
-        assert!(!howto.contains("Stop"), "{howto}");
-    }
 
     #[test]
     fn path_to_file_uri_percent_encodes_spaces_and_commas() {

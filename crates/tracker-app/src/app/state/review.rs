@@ -292,6 +292,12 @@ impl AppState {
         self.playback_error = Some(short);
     }
 
+    /// Plays the rep that could not be played once more.
+    pub fn play_rep_again(&mut self) {
+        self.rep_clip = None;
+        self.toggle_rep_clip(self.selected_rep.unwrap_or(0));
+    }
+
     /// Why the last rep clip could not be played.
     pub fn playback_error(&self) -> Option<&str> {
         self.playback_error.as_deref()
@@ -352,11 +358,13 @@ impl AppState {
     /// results with at least one rep, and no job still running — they all
     /// share `self.job`, so one at a time.
     pub fn can_export_rep_clips(&self) -> bool {
-        self.is_idle()
-            && self
-                .results
-                .as_ref()
-                .is_some_and(|r| !r.reps.is_empty() && r.velocity.is_ok())
+        self.is_idle() && self.has_reps_to_cut()
+    }
+
+    /// Whether the results on screen have reps for rep clips.
+    pub fn has_reps_to_cut(&self) -> bool {
+        let results = self.results.as_ref();
+        results.is_some_and(|r| !r.reps.is_empty() && r.velocity.is_ok())
     }
 
     /// Spawns the background per-rep clip export (`<stem>.repNN.mp4` via
@@ -394,7 +402,7 @@ impl AppState {
             bar_path: results.bar_path.clone(),
             reps: results.reps.clone(),
         });
-        self.export_errors.clear();
+        self.clip_errors.clear();
         self.clips_basis = Some(self.file_basis(lift));
         self.clips_of_earlier_run = false;
         tracing::info!(clips = clip_count, burn_overlay, "rep clip export started");
@@ -409,6 +417,7 @@ impl AppState {
         self.job = Job::Exporting {
             handle: export_job::spawn_rep_clip_export(export_job::RepClipJob {
                 video_path: self.video_path.clone(),
+                save_as: self.save_as(),
                 fps_num: self.metadata.fps_num,
                 fps_den: self.metadata.fps_den,
                 bounds,
@@ -429,7 +438,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
+        card, meta, one_rep_bar_path, rendered_text, sample, state_in_review, two_rep_bar_path,
     };
     use super::*;
     use crate::app::state::AppState;
@@ -752,22 +761,24 @@ mod tests {
     }
 
     #[test]
-    fn calibrating_in_review_shows_the_calibration_banner() {
+    fn calibrating_in_review_shows_the_calibration_card() {
         let mut state = uncalibrated_two_rep_review();
         state.toggle_calibrating();
         let texts = rendered_text(&mut state);
         assert!(
-            texts.iter().any(|t| t.contains("0 of 2 points placed")),
+            texts.iter().any(|t| t == "Click the top edge of the plate"),
             "{texts:?}"
         );
-        // Seed placement keeps the finished-run banner.
+        // Seed placement keeps the finished run, and says so.
         state.toggle_placing_seed();
-        assert!(state.banner_text().starts_with("Done"));
+        assert!(state.results().is_some());
+        let told = card(&mut state);
+        assert!(told.text.contains("Your results stay"), "{}", told.text);
     }
 
     #[test]
     fn files_say_when_they_predate_the_calibration() {
-        const NOTE: &str = "The calibration changed after these files were written.";
+        const NOTE: &str = "Your saved files are out of date";
         let mut state = uncalibrated_two_rep_review();
         // What the auto-export of this px/s run leaves behind.
         state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];

@@ -7,7 +7,8 @@ video 243,120
 waitfor seed: (243
 click Track
 waitfor Re-track
-waitfor Exports written next
+waitfile clip.overlay.mp4
+waitgone Saving your files
 click 0:12.7–
 wait 1
 shot 1-rep-selected

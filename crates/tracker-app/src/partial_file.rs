@@ -11,6 +11,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::save_error::SaveProblem;
+
 /// A file being written beside its destination. Dropping it without
 /// `commit` deletes it and leaves the destination as it was.
 pub(crate) struct PartialFile {
@@ -44,6 +46,18 @@ impl PartialFile {
     /// Where to write.
     pub(crate) fn path(&self) -> &Path {
         &self.temp
+    }
+
+    /// Why nothing more can be written here, asked of the file system itself:
+    /// for a writer, such as ffmpeg, that only says it in words. Ask before
+    /// dropping this file, which gives its room back.
+    pub(crate) fn write_problem(&self) -> SaveProblem {
+        const TRIAL_BYTES: usize = 1 << 20;
+        let trial = Self::new(&self.destination);
+        match std::fs::write(trial.path(), vec![0; TRIAL_BYTES]) {
+            Ok(()) => SaveProblem::Other,
+            Err(e) => SaveProblem::from(&e),
+        }
     }
 
     /// Gives the finished file the destination's name, replacing what was
@@ -87,5 +101,26 @@ mod tests {
         partial.commit().expect("commit");
 
         assert_eq!(std::fs::read(&destination).expect("read"), b"export");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_write_permission_is_named_as_the_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("locked-folder");
+        let partial = PartialFile::new(&dir.path().join("a.mp4"));
+        assert_eq!(partial.write_problem(), SaveProblem::Other);
+        let lock = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+
+        lock(0o555);
+        let problem = partial.write_problem();
+        lock(0o755);
+
+        assert_eq!(problem, SaveProblem::NoPermission);
+        let left = std::fs::read_dir(dir.path()).expect("read dir").count();
+        assert_eq!(left, 0, "the trial leaves nothing behind");
     }
 }

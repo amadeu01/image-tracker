@@ -23,7 +23,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::state::test_support::{deliver_proposal, meta};
-    use super::super::{banner, side_panel, toolbar, AppState, TrackerApp};
+    use super::super::{guidance, side_panel, toolbar, AppState, TrackerApp};
 
     /// The texts on the controls that Tab stops at, drawing the panels as
     /// the window does.
@@ -51,8 +51,9 @@ mod tests {
             };
             let out = ctx.run(input, |ctx| {
                 toolbar::show(ctx, app);
-                banner::show(ctx, app.state.as_mut());
-                side_panel::show(ctx, app.state.as_mut());
+                let card = guidance::guidance(app);
+                guidance::step_strip::show(ctx, app, &card);
+                side_panel::show(ctx, app, &card);
             });
             let focused = ctx.memory(|m| m.focused());
             let Some(rect) = focused.and_then(|id| ctx.read_response(id)).map(|r| r.rect) else {
@@ -73,7 +74,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_reaches_the_banner_and_the_lift_past_the_greyed_track_button() {
+    fn tab_reaches_the_card_and_the_lift_past_the_greyed_track_button() {
         let mut app = TrackerApp::empty();
         let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
         deliver_proposal(
@@ -94,7 +95,13 @@ mod tests {
 
         let reached = reached_with_tab(&mut app);
 
-        for wanted in ["Squat", "Bench press", "Deadlift", "Confirm", "Not the bar"] {
+        for wanted in [
+            "Squat",
+            "Bench press",
+            "Deadlift",
+            "Yes, that's my bar",
+            "Not the bar",
+        ] {
             assert!(reached.contains(wanted), "{wanted}: {reached:?}");
         }
     }

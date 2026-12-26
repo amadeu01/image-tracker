@@ -6,11 +6,11 @@
 //! stays through Re-track, a new Seed and "New session", and goes with the
 //! `AppState` when another video is opened.
 
-use super::{AppState, EventLevel, Job, Seed};
-use crate::counting_start::counting_start_note;
+use super::{AppState, EventLevel, Job, Mode, Seed};
+use crate::counting_start::counting_starts_late;
 use crate::lift_choice::{lift_label, plain_reason};
 use crate::run_info::{self, RunInfo};
-use crate::run_notes::{lost_bar_note, no_reps_note};
+use crate::run_notes::times_lost;
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -19,10 +19,10 @@ pub(super) struct AppAnswer {
     hint: Option<LiftHint>,
     reason: String,
     /// The lift the search named, whatever the person chose.
-    lift: LiftType,
-    plate_px: f64,
+    pub(super) lift: LiftType,
+    pub(super) plate_px: f64,
     /// The Seed as the search proposed it, before any correction by hand.
-    proposed: Seed,
+    pub(super) proposed: Seed,
 }
 
 impl AppAnswer {
@@ -43,7 +43,7 @@ impl AppAnswer {
 /// How the run on screen was started, for its `.run.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RunStart {
-    seed: Seed,
+    pub(super) seed: Seed,
     /// What the search said about the proposal.
     answer: Option<AppAnswer>,
     /// What the tracked path of this run said instead. It goes with the run:
@@ -109,6 +109,7 @@ impl AppState {
             return;
         }
         self.chosen_lift = Some(lift);
+        self.lift_kept_without_reps = false;
         self.acted_since_search = true;
         tracing::info!(?lift, "lift chosen");
         self.push_event(
@@ -160,32 +161,44 @@ impl AppState {
         Some(answer.plate_px)
     }
 
-    /// For results of a run from the Seed the search proposed: from when on
-    /// reps are counted, when that is not the start of the clip.
-    pub fn counting_start_note(&self) -> Option<String> {
+    /// For results of a run from the Seed the search proposed: the frame reps
+    /// are counted from, when some may have happened before it.
+    pub fn counted_from(&self) -> Option<u64> {
         self.results.as_ref()?;
         let start = self.run_start.as_ref()?;
         let automatic = start.answer.as_ref()?.proposed == start.seed;
-        automatic.then(|| self.counting_start_at(start.seed.frame_index))?
+        self.late_start(start.seed.frame_index)
+            .filter(|_| automatic)
     }
 
-    /// For results of a run from the Seed the search proposed: that the bar
-    /// was lost on the way.
-    pub fn lost_bar_note(&self) -> Option<String> {
-        let quality = &self.results.as_ref()?.quality;
-        let start = self.run_start.as_ref()?;
-        if start.answer.as_ref()?.proposed != start.seed {
-            return None;
-        }
-        let gave_up = self.tracking_run.session_state == Some(tracker_core::SessionState::Lost);
-        lost_bar_note(quality.gap_count, quality.reseed_count, gave_up)
+    /// `frame`, when counting reps from it may miss some.
+    pub(super) fn late_start(&self, frame: u64) -> Option<u64> {
+        counting_starts_late(frame, self.metadata.fps_num, self.metadata.fps_den).then_some(frame)
     }
 
-    /// Says that the chosen lift found no reps where the app sees another one.
-    pub fn no_reps_note(&self) -> Option<String> {
+    /// How often the bar was lost on the way to the results on screen.
+    pub fn times_lost(&self) -> u64 {
+        self.results.as_ref().map_or(0, |results| {
+            let quality = &results.quality;
+            times_lost(quality.gap_count, quality.reseed_count, self.ended_lost())
+        })
+    }
+
+    /// Whether the run on screen was finished while it waited for a click on
+    /// the lost bar. A run in the window never ends with `SessionState::Lost`,
+    /// which the sessions it uses do not look for.
+    pub fn ended_lost(&self) -> bool {
+        self.results.is_some()
+            && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
+    }
+
+    /// The other lift that the tracked path looks like, for a chosen lift that
+    /// found no reps. Only one that starts the other way round: that is what
+    /// can turn no reps into some.
+    pub fn path_looks_like(&self) -> Option<LiftClassification> {
         let results = self.results.as_ref()?;
         let chosen = self.chosen_lift?;
-        if !results.reps.is_empty() {
+        if !results.reps.is_empty() || self.lift_kept_without_reps {
             return None;
         }
         let answer = self.run_start.as_ref()?.answer.as_ref()?;
@@ -196,17 +209,31 @@ impl AppState {
         };
         let path = results.bar_path.points();
         let app = crate::prepass::lift_after_tracking(before, path, answer.plate_px);
-        no_reps_note(chosen, app.lift)
+        let pulled = |lift| lift == LiftType::Deadlift;
+        (app.lift != LiftType::Unknown && pulled(app.lift) != pulled(chosen)).then_some(app)
     }
 
-    pub(super) fn counting_start_at(&self, frame: u64) -> Option<String> {
-        counting_start_note(frame, self.metadata.fps_num, self.metadata.fps_den)
+    /// The person looked at the other lift and stays with theirs.
+    pub fn keep_lift(&mut self) {
+        self.lift_kept_without_reps = true;
     }
 
-    /// Whether Track was pressed on this video. The app proposes no bar after
-    /// that.
-    pub fn a_run_has_started(&self) -> bool {
-        self.run_start.is_some()
+    /// Goes back to the results, with the Seed they came from.
+    pub fn keep_results(&mut self) {
+        let Some(start) = self.run_start.clone() else {
+            return;
+        };
+        self.seed = Some(start.seed);
+        self.confirmed_lift = start.answer.as_ref().map_or(LiftType::Unknown, |a| a.lift);
+        self.app_answer = start.answer;
+        self.mode = Mode::ViewOnly;
+    }
+
+    /// Whether the Seed was placed after the run on screen, which another run
+    /// would start from.
+    pub fn seed_awaits_a_run(&self) -> bool {
+        let ran_from = self.run_start.as_ref().map(|s| s.seed);
+        self.results.is_some() && ran_from.is_some() && self.seed != ran_from
     }
 
     /// Remembers how the run that is starting was seeded.
@@ -248,8 +275,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use super::super::test_support::{deadlift_bar_path, dummy_tracking_handle, meta, TempVideo};
-    use super::super::Mode;
+    use super::super::test_support::{
+        card, deadlift_bar_path, dummy_tracking_handle, meta, rendered_text, TempVideo,
+    };
     use super::*;
     use crate::prepass_job::{PrepassHandle, PrepassMessage};
     use crate::run_info::ChosenBy;
@@ -309,7 +337,11 @@ mod tests {
 
     #[test]
     fn a_run_from_a_late_proposal_says_when_counting_starts() {
-        let note = "Counting starts at 0:03.0. Earlier reps are not included.";
+        let note = "Reps before 0:03.0 are missing";
+        let says = |state: &mut AppState| {
+            let mut also = card(state).also.into_iter().map(|c| c.title);
+            also.any(|title| title == note)
+        };
         let found = |frame_index| SeedProposal {
             frame_index,
             ..proposal(LiftType::Deadlift, None)
@@ -317,21 +349,22 @@ mod tests {
         let video = TempVideo::new("counting-start");
         let mut state = AppState::new(video.path.clone(), meta(Some(500)));
         search(&mut state, found(90));
-        assert!(state.banner_text().contains(note));
+        assert!(says(&mut state));
         state.choose_lift(LiftType::Deadlift);
-        assert!(state.banner_text().contains(note), "also once chosen");
+        assert!(says(&mut state), "also once chosen");
         state.confirm_proposal().unwrap();
-        assert_eq!(state.counting_start_note(), None, "no results yet");
+        assert_eq!(state.counted_from(), None, "no results yet");
         finish_run(&mut state);
-        assert_eq!(state.counting_start_note().as_deref(), Some(note));
+        assert_eq!(state.counted_from(), Some(90));
+        assert!(says(&mut state));
 
         let video = TempVideo::new("counting-start-early");
         let mut state = AppState::new(video.path.clone(), meta(Some(500)));
         search(&mut state, found(7));
-        assert!(!state.banner_text().contains("Counting starts"));
+        assert!(!says(&mut state));
         state.confirm_proposal().unwrap();
         finish_run(&mut state);
-        assert_eq!(state.counting_start_note(), None);
+        assert_eq!(state.counted_from(), None);
     }
 
     #[test]
@@ -350,7 +383,7 @@ mod tests {
         assert!(state.place_seed(Point::new(20.0, 34.0)));
         assert!(state.app_answer.is_some(), "a correction");
         finish_run(&mut state);
-        assert_eq!(state.counting_start_note(), None);
+        assert_eq!(state.counted_from(), None);
     }
 
     #[test]
@@ -416,20 +449,19 @@ mod tests {
     }
 
     #[test]
-    fn a_run_from_the_proposal_says_that_the_bar_was_lost() {
+    fn a_run_says_that_the_bar_was_lost() {
         let video = TempVideo::new("lift-bar-lost");
         let mut state = AppState::new(video.path.clone(), meta(Some(30)));
         search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         finish_run(&mut state);
         state.results.as_mut().unwrap().quality.reseed_count = 3;
-        assert_eq!(
-            state.lost_bar_note().unwrap(),
-            "The bar was lost 3 times. Check the path against the video."
-        );
-        // A Seed placed by hand is a manual run.
+        assert_eq!(state.times_lost(), 3);
+        let problems = card(&mut state).problems();
+        assert!(problems.contains(&"Look at 3 moments".to_string()));
+        // From a Seed placed by hand too.
         state.run_start.as_mut().unwrap().answer = None;
-        assert_eq!(state.lost_bar_note(), None);
+        assert_eq!(state.times_lost(), 3);
     }
 
     #[test]
@@ -441,29 +473,30 @@ mod tests {
         state.choose_lift(LiftType::Squat);
         finish_run(&mut state);
         state.results.as_mut().unwrap().reps.clear();
-        assert_eq!(
-            state.no_reps_note().unwrap(),
-            "No reps found as Squat. The path looks like a Deadlift."
-        );
+        let other = state.path_looks_like().unwrap();
+        assert_eq!(other.lift, LiftType::Deadlift);
+        let problems = card(&mut state).problems();
+        assert!(problems.contains(&"No squats found".to_string()));
     }
 
     #[test]
-    fn the_banner_asks_for_an_unknown_lift_until_one_is_chosen() {
+    fn the_panel_asks_for_an_unknown_lift_until_one_is_chosen() {
         let mut state = state_with(LiftType::Unknown, Some(LiftHint::SquatOrBench));
-        let asked = state.banner_text();
+        let asked = rendered_text(&mut state);
+        let says = |texts: &[String], what: &str| texts.iter().any(|t| t.contains(what));
         assert!(
-            asked.contains("Squat or bench press: please choose"),
-            "{asked}"
+            says(&asked, "Squat or bench press: please choose"),
+            "{asked:?}"
         );
         state.choose_lift(LiftType::Bench);
-        let told = state.banner_text();
+        let told = card(&mut state).technical.unwrap();
         assert!(told.contains("chosen by you"), "{told}");
-        assert!(!told.contains("please choose"), "{told}");
+        assert!(!says(&rendered_text(&mut state), "please choose"));
 
-        let open = state_with(LiftType::Unknown, None).banner_text();
+        let open = rendered_text(&mut state_with(LiftType::Unknown, None));
         assert!(
-            open.contains("Which lift is this? Please choose."),
-            "{open}"
+            says(&open, "Which lift is this? Please choose."),
+            "{open:?}"
         );
     }
 
@@ -691,12 +724,10 @@ mod tests {
         found.lift.reason = "Squat or bench press: please choose (down and up 1 plates)".into();
         let mut state = AppState::new(PathBuf::from("x.mp4"), meta(Some(30)));
         search(&mut state, found);
-        let banner = state.banner_text();
-        assert_eq!(banner.matches("please choose").count(), 1, "{banner}");
-        assert!(
-            banner.starts_with("Proposed bar (confidence 87%). Confirm only if this is the bar."),
-            "{banner}"
-        );
+        assert_eq!(card(&mut state).title, "Is this your bar?");
+        let texts = rendered_text(&mut state);
+        let asked = texts.iter().filter(|t| t.contains("please choose"));
+        assert_eq!(asked.count(), 1, "{texts:?}");
     }
 
     #[test]
@@ -705,5 +736,140 @@ mod tests {
         state.confirm_proposal().unwrap();
         state.choose_lift(LiftType::Unknown);
         assert_eq!(state.lift(), LiftType::Squat);
+    }
+
+    /// A state with a bar found on frame 90 that the app takes for a squat.
+    fn late_squat(video: &TempVideo) -> AppState {
+        let mut state = AppState::new(video.path.clone(), meta(Some(300)));
+        let mut found = proposal(LiftType::Squat, None);
+        found.frame_index = 90;
+        search(&mut state, found);
+        state
+    }
+
+    #[test]
+    fn starting_earlier_asks_for_the_bar_on_the_first_picture_and_keeps_the_lift() {
+        let video = TempVideo::new("starting-earlier");
+        let before_a_run = late_squat(&video);
+        let mut after_a_run = late_squat(&video);
+        after_a_run.confirm_proposal().unwrap();
+        finish_run(&mut after_a_run);
+        for mut state in [before_a_run, after_a_run] {
+            let results = state.results.is_some();
+            state.start_earlier();
+            assert_eq!(state.current_frame, 0);
+            assert_eq!(state.mode, Mode::PlacingSeedEarlier);
+            assert_eq!(card(&mut state).title, "Click the end of your bar");
+            assert_eq!(state.results.is_some(), results, "until the next run");
+
+            // Far from where the bar was found, as on another picture it is.
+            state.set_frame(2);
+            assert!(state.place_seed(Point::new(500.0, 500.0)));
+            assert!(!state.click_places_the_bar(), "a double click");
+            assert_eq!(state.lift(), LiftType::Squat);
+            finish_run(&mut state);
+            let info = state.run_info(LiftType::Squat).unwrap();
+            assert_eq!(info.detected_plate_px, Some(80.0));
+            assert_eq!(state.counted_from(), None, "from the start this time");
+        }
+    }
+
+    #[test]
+    fn a_seed_somewhere_else_after_all_carries_no_lift() {
+        let mut state = late_squat(&TempVideo::new("somewhere-else"));
+        state.start_earlier();
+        state.toggle_placing_seed();
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown);
+    }
+
+    #[test]
+    fn a_click_that_corrects_the_earlier_bar_keeps_what_the_app_knows() {
+        let mut state = late_squat(&TempVideo::new("corrected-earlier"));
+        state.start_earlier();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        // Each within a plate of the bar there is, if not of the first click.
+        for x in [560.0, 620.0] {
+            state.toggle_placing_seed();
+            assert!(state.place_seed(Point::new(x, 500.0)));
+            assert_eq!(state.lift(), LiftType::Squat, "at {x}");
+        }
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(LiftType::Squat).unwrap();
+        assert_eq!(info.detected_plate_px, Some(80.0));
+
+        // Another picture, or too far away: any bar.
+        for (frame, x) in [(1, 620.0), (0, 701.0)] {
+            let mut state = late_squat(&TempVideo::new("another-bar"));
+            state.start_earlier();
+            assert!(state.place_seed(Point::new(620.0, 500.0)));
+            state.set_frame(frame);
+            state.toggle_placing_seed();
+            assert!(state.place_seed(Point::new(x, 500.0)));
+            assert_eq!(state.lift(), LiftType::Unknown, "{frame} at {x}");
+        }
+    }
+
+    #[test]
+    fn a_new_search_ends_starting_earlier() {
+        let video = TempVideo::new("search-after-earlier");
+        let mut state = late_squat(&video);
+        state.start_earlier();
+        state.search_again();
+        assert!(state.is_finding_bar());
+        // A click before the search ends is about any bar.
+        state.set_mode(Mode::PlacingSeed);
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown);
+
+        let mut state = late_squat(&video);
+        state.start_earlier();
+        state.search_again();
+        state.cancel_prepass();
+        search(&mut state, proposal(LiftType::Deadlift, None));
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.start_again();
+        assert!(state.place_seed(Point::new(500.0, 500.0)));
+        assert_eq!(state.lift(), LiftType::Unknown, "of another bar");
+    }
+
+    #[test]
+    fn a_confirmed_bar_that_is_moved_a_little_keeps_what_the_app_knows() {
+        let mut state = state_with(LiftType::Squat, None);
+        state.confirm_proposal().unwrap();
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(75.0, 34.0)));
+        assert_eq!(state.lift(), LiftType::Squat);
+        state.note_run_start(state.seed.unwrap());
+        let info = state.run_info(LiftType::Squat).unwrap();
+        assert_eq!(info.detected_plate_px, Some(80.0));
+
+        state.toggle_placing_seed();
+        assert!(state.place_seed(Point::new(500.0, 34.0)));
+        assert_eq!(state.lift(), LiftType::Unknown, "another bar");
+    }
+
+    #[test]
+    fn keeping_the_results_undoes_a_new_seed() {
+        let video = TempVideo::new("keeping-results");
+        let mut state = late_squat(&video);
+        let seed = state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        let title = card(&mut state).title;
+        for new_bar in [false, true] {
+            state.start_again();
+            assert!(state.click_places_the_bar());
+            if new_bar {
+                state.place_seed(Point::new(500.0, 500.0));
+                assert!(state.seed_awaits_a_run());
+            }
+            state.keep_results();
+            assert_eq!(state.seed, Some(seed));
+            assert_eq!(state.mode, Mode::ViewOnly);
+            assert_eq!(state.lift(), LiftType::Squat);
+            assert_eq!(card(&mut state).title, title);
+        }
     }
 }

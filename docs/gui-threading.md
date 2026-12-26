@@ -40,6 +40,7 @@ main / UI thread (eframe update)          background threads
 - read latest decoded texture              - run tracking (ffmpeg pipe + Tracker)
 - drain channels (try_recv, non-blocking)  - render/encode overlay (ffmpeg sink)
 - request_repaint() while work is live     - probe metadata (ffprobe)
+                                           - look into a chosen folder
 - send *requests* to workers (channel)     - file dialogs (rfd Async*)
                                     │
                     channels (Sender/Receiver)

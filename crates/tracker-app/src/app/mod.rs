@@ -5,15 +5,18 @@
 //! `export_job`, `compare`) so `eframe::App::update` never blocks on IO or
 //! subprocesses (`docs/gui-threading.md`).
 
-mod banner;
 mod bottom_bar;
+mod chosen_folder;
 #[cfg(test)]
 mod exit_tests;
+mod guidance;
 mod icons;
 #[cfg(test)]
 mod late_proposal_tests;
 mod lift_control;
 mod live_panel;
+mod lost_marks;
+mod opening;
 mod palette;
 mod playback;
 #[cfg(test)]
@@ -22,25 +25,23 @@ mod proposal_marker;
 mod results;
 mod settings_section;
 mod side_panel;
-mod stale_files;
 mod state;
 #[cfg(test)]
 mod symbol_tests;
 mod tab_focus;
+#[cfg(test)]
+mod test_window;
 mod theme;
 mod thumbnail_panel;
 mod toolbar;
 mod video_panel;
 mod viewport;
 
+pub use opening::OpenFailure;
 pub use state::{AppState, DisplayMode, Mode, Phase, Seed, DEFAULT_CALIBRATION_LENGTH_METERS};
 
 use std::collections::{HashMap, VecDeque};
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -48,31 +49,15 @@ use eframe::egui;
 use crate::background::{self, Worker};
 use crate::decode_worker::{self, DecodeHandle, DecodeMessage};
 use crate::ffprobe::VideoMetadata;
-use crate::probe_worker::{self, ProbeHandle, ProbeMessage};
+use crate::probe_worker::ProbeHandle;
 use crate::seek_source::SeekingFrameDecoder;
 use crate::thumbnail_worker::{self, ThumbnailHandle, ThumbnailMessage};
 
 const UI_FRAME_CACHE_CAPACITY: usize = 8;
 /// How long closing the window waits for background jobs to stop.
 const EXIT_PATIENCE: Duration = Duration::from_secs(1);
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm"];
 const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 600.0];
-
-type FileDialogFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
-
-/// Minimal `std::task::Wake` implementation that nudges egui to repaint as
-/// soon as `rfd::AsyncFileDialog` resolves (no tokio/async-std runtime needed).
-struct RepaintWaker(egui::Context);
-
-impl Wake for RepaintWaker {
-    fn wake(self: Arc<Self>) {
-        self.0.request_repaint();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.request_repaint();
-    }
-}
 
 pub struct TrackerApp {
     pub state: Option<AppState>,
@@ -85,10 +70,15 @@ pub struct TrackerApp {
     /// Last frame index sent to `decode_worker` so we don't re-send `want()`
     /// on every UI repaint while waiting for the same frame.
     requested_decode_frame: Option<u64>,
-    /// Frame index whose decode most recently failed, preventing an infinite
-    /// ffmpeg retry loop when `texture_frame` stays stuck behind `current_frame`.
-    failed_decode_frame: Option<u64>,
-    pub open_error: Option<String>,
+    /// The frame whose decode most recently failed and why, preventing an
+    /// infinite ffmpeg retry loop when `texture_frame` stays stuck behind
+    /// `current_frame`.
+    failed_picture: Option<(u64, String)>,
+    /// The frame that was clicked before its picture was on screen.
+    early_click: Option<u64>,
+    pub open_error: Option<OpenFailure>,
+    /// The titles of the problems on the card as last drawn.
+    problems_shown: Vec<String>,
     /// The rep clip being played.
     playback: Option<playback::Playback>,
     thumbnails: Option<ThumbnailHandle>,
@@ -103,8 +93,12 @@ pub struct TrackerApp {
     /// Set when `Space+drag` panned the video so releasing `Space` does not
     /// also toggle rep-clip playback.
     pub space_pan_used: bool,
+    /// Shows a file in the system's file manager.
+    show_file: fn(&std::path::Path),
     /// In-flight non-blocking native file dialog (PLAN 18.2 / U4.1).
-    pending_file_dialog: Option<FileDialogFuture>,
+    pending_file_dialog: Option<opening::Dialog>,
+    /// The folder chosen for the files, until it is known what is in it.
+    folder_check: Option<chosen_folder::FolderCheck>,
     /// In-flight background `ffprobe` worker (PLAN 18.2 / U4.1).
     probe: Option<ProbeHandle>,
     /// Last persisted logical window size `[w, h]` (U1.3).
@@ -140,8 +134,10 @@ impl TrackerApp {
             texture: None,
             texture_frame: None,
             requested_decode_frame: None,
-            failed_decode_frame: None,
+            failed_picture: None,
+            early_click: None,
             open_error: None,
+            problems_shown: Vec::new(),
             playback: None,
             thumbnails: None,
             thumbnail_textures: Vec::new(),
@@ -150,7 +146,9 @@ impl TrackerApp {
             viewport: viewport::VideoViewport::default(),
             canvas: None,
             space_pan_used: false,
+            show_file: side_panel::open_containing_folder,
             pending_file_dialog: None,
+            folder_check: None,
             probe: None,
             last_window_size: theme::load_window_size(),
             pending_window_save: None,
@@ -190,18 +188,6 @@ impl TrackerApp {
         if visuals.dark_mode != dark || visuals.panel_fill != palette::chrome_palette(dark).app_bg {
             palette::apply_chrome(ctx, dark);
         }
-    }
-
-    /// Human-readable status string while an off-thread `ffprobe` is running.
-    pub fn probing_label(&self) -> Option<String> {
-        self.probe.as_ref().map(|p| {
-            let name = p
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.path.display().to_string());
-            format!("probing {name}…")
-        })
     }
 
     fn load_video(&mut self, video_path: PathBuf, metadata: VideoMetadata) {
@@ -252,7 +238,8 @@ impl TrackerApp {
         self.texture = None;
         self.texture_frame = None;
         self.requested_decode_frame = None;
-        self.failed_decode_frame = None;
+        self.failed_picture = None;
+        self.early_click = None;
         self.playback = None;
         self.viewport.reset();
     }
@@ -282,8 +269,8 @@ impl TrackerApp {
                     if self.requested_decode_frame == Some(frame_index) {
                         self.requested_decode_frame = None;
                     }
-                    if self.failed_decode_frame == Some(frame_index) {
-                        self.failed_decode_frame = None;
+                    if self.picture_failed(frame_index) {
+                        self.failed_picture = None;
                     }
                     self.remember_frame(frame_index, frame.clone());
                     if let Some(state) = &mut self.state {
@@ -301,9 +288,6 @@ impl TrackerApp {
                             );
                             self.texture = Some(handle);
                             self.texture_frame = Some(frame_index);
-                            if frame_index == state.current_frame() {
-                                state.clear_status();
-                            }
                         }
                         if let Some((pending_frame, position)) = self.pending_seed_suggestion {
                             if pending_frame == frame_index {
@@ -328,10 +312,7 @@ impl TrackerApp {
                     tracing::error!(frame = frame_index, error = %message, "failed to decode frame");
                     if let Some(state) = &mut self.state {
                         if frame_index == state.current_frame() {
-                            self.failed_decode_frame = Some(frame_index);
-                            state.set_status(format!(
-                                "failed to decode frame {frame_index}: {message}"
-                            ));
+                            self.failed_picture = Some((frame_index, message.clone()));
                         }
                     }
                     if self.pending_seed_suggestion.map(|(f, _)| f) == Some(frame_index) {
@@ -371,90 +352,7 @@ impl TrackerApp {
         any
     }
 
-    /// Starts the non-blocking native file dialog (`rfd::AsyncFileDialog`,
-    /// PLAN 18.2 / U4.1) and polls it once immediately so the `RepaintWaker`
-    /// is registered on this frame (the dialog opens right away without
-    /// waiting for another UI event).
-    pub fn prompt_open_video(&mut self, ctx: &egui::Context) {
-        if self.pending_file_dialog.is_some() {
-            return;
-        }
-        tracing::info!("file dialog opened");
-        let fut = rfd::AsyncFileDialog::new()
-            .set_title("Open video")
-            .add_filter("Video", VIDEO_EXTENSIONS)
-            .pick_file();
-        self.pending_file_dialog = Some(Box::pin(fut));
-        self.poll_file_dialog(ctx);
-        ctx.request_repaint();
-    }
-
-    /// Polls any in-flight `AsyncFileDialog` future without blocking.
-    fn poll_file_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let Some(fut) = self.pending_file_dialog.as_mut() else {
-            return false;
-        };
-        let waker = Waker::from(Arc::new(RepaintWaker(ctx.clone())));
-        let mut cx = Context::from_waker(&waker);
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Pending => false,
-            Poll::Ready(picked) => {
-                self.pending_file_dialog = None;
-                match picked {
-                    Some(handle) => {
-                        let path = handle.path().to_path_buf();
-                        tracing::info!(path = %path.display(), "file dialog picked path");
-                        self.open_video(path);
-                    }
-                    None => {
-                        tracing::info!("file dialog cancelled");
-                    }
-                }
-                true
-            }
-        }
-    }
-
-    /// Starts an off-thread `ffprobe` for `video_path` (PLAN 18.2 / U4.1).
-    pub fn open_video(&mut self, video_path: PathBuf) {
-        tracing::info!(video = %video_path.display(), "probing video off-thread");
-        self.open_error = None;
-        self.probe = Some(probe_worker::spawn_probe(video_path));
-    }
-
-    /// Polls any in-flight background `ffprobe` worker without blocking.
-    fn poll_probe(&mut self) -> bool {
-        let Some(handle) = &self.probe else {
-            return false;
-        };
-        let Some(msg) = handle.try_recv() else {
-            return false;
-        };
-        self.probe = None;
-        match msg {
-            ProbeMessage::Probed { path, metadata } => {
-                tracing::info!(video = %path.display(), "opening video");
-                let metadata_for_event = metadata;
-                self.load_video(path.clone(), metadata);
-                self.open_error = None;
-                if let Some(state) = &mut self.state {
-                    state.note_video_opened(&path, &metadata_for_event);
-                }
-            }
-            ProbeMessage::Error { path, message } => {
-                let text = format!("failed to open {}: {message}", path.display());
-                tracing::error!(video = %path.display(), error = %message, "failed to probe video");
-                if let Some(state) = &mut self.state {
-                    state.set_status(text.clone());
-                    state.note_error(text.clone());
-                }
-                self.open_error = Some(text);
-            }
-        }
-        true
-    }
-
-    /// Confirms the pending bar proposal (banner "Confirm"): it becomes the
+    /// Confirms the pending bar proposal ("Yes, that's my bar"): it becomes the
     /// Seed, and the tracker suggestion is requested for its frame exactly as
     /// for a click-placed seed.
     fn confirm_proposal(&mut self) {
@@ -479,20 +377,37 @@ impl TrackerApp {
         }
     }
 
+    fn picture_failed(&self, frame: u64) -> bool {
+        self.failed_picture.as_ref().is_some_and(|f| f.0 == frame)
+    }
+
+    /// Why the current frame has no picture.
+    fn picture_error(&self) -> Option<&str> {
+        let current = self.state.as_ref()?.current_frame();
+        let (frame, error) = self.failed_picture.as_ref()?;
+        (*frame == current).then_some(error)
+    }
+
+    /// Whether the person clicked on the current frame and saw another one.
+    fn clicked_too_early(&self) -> bool {
+        let current = self.state.as_ref().map(AppState::current_frame);
+        self.early_click.is_some() && self.early_click == current && self.texture_frame != current
+    }
+
     fn request_current_frame(&mut self, ctx: &egui::Context) {
-        let Some(state) = &mut self.state else {
+        let Some(target) = self.state.as_ref().map(AppState::current_frame) else {
             return;
         };
-        let target = state.current_frame();
         if self.texture_frame == Some(target) {
             self.requested_decode_frame = None;
-            self.failed_decode_frame = None;
+            self.failed_picture = None;
+            self.early_click = None;
             return;
         }
-        if self.failed_decode_frame == Some(target) {
+        if self.picture_failed(target) {
             return;
         }
-        self.failed_decode_frame = None;
+        self.failed_picture = None;
         if let Some(frame) = self.frames.get(&target).cloned() {
             let size = [frame.width() as usize, frame.height() as usize];
             let image = egui::ColorImage::from_rgb(size, frame.rgb());
@@ -500,7 +415,6 @@ impl TrackerApp {
             self.texture = Some(handle);
             self.texture_frame = Some(target);
             self.requested_decode_frame = None;
-            state.clear_status();
             return;
         }
         if self.requested_decode_frame != Some(target) {
@@ -565,6 +479,9 @@ impl eframe::App for TrackerApp {
         if self.poll_file_dialog(ctx) {
             ctx.request_repaint();
         }
+        if self.poll_folder_check() {
+            ctx.request_repaint();
+        }
         if self.poll_probe() {
             ctx.request_repaint();
         }
@@ -623,21 +540,26 @@ impl TrackerApp {
     fn draw(&mut self, ctx: &egui::Context, probing: Option<&str>) {
         toolbar::show(ctx, self);
         self.note_whether_the_bar_is_in_view();
-        match banner::show(ctx, self.state.as_mut()) {
-            Some(banner::BannerAction::ConfirmProposal) => self.confirm_proposal(),
-            Some(banner::BannerAction::ShowBar) => {
-                self.viewport.reset();
-                if let Some(state) = &mut self.state {
-                    state.show_proposal();
-                }
-            }
-            None => {}
-        }
+        // What the panels below change shows in the next frame, which follows
+        // every event.
+        let card = guidance::guidance(self);
+        guidance::step_strip::show(ctx, self, &card);
         bottom_bar::show_status_bar(ctx, self.state.as_ref(), probing);
         bottom_bar::show_scrub_bar(ctx, self.state.as_mut());
         thumbnail_panel::show(ctx, self);
-        side_panel::show(ctx, self.state.as_mut());
+        let asked = side_panel::show(ctx, self, &card);
         video_panel::show(self, ctx);
+        for action in asked {
+            self.carry_out(action, ctx);
+        }
+    }
+
+    /// Whether `card` tells of a problem that was not on screen before.
+    fn has_a_new_problem(&mut self, card: &guidance::Guidance) -> bool {
+        let problems = card.problems();
+        let new = problems.iter().any(|p| !self.problems_shown.contains(p));
+        self.problems_shown = problems;
+        new
     }
 
     /// Whether the proposed bar is in the picture as last drawn: its frame
@@ -823,12 +745,13 @@ mod tests {
         let _ = ctx.run(raw, |ctx| {
             palette::apply_chrome(ctx, true);
             toolbar::show(ctx, app);
-            banner::show(ctx, app.state.as_mut());
+            let card = guidance::guidance(app);
+            guidance::step_strip::show(ctx, app, &card);
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
             before_side = ctx.available_rect();
-            side_panel::show(ctx, app.state.as_mut());
+            side_panel::show(ctx, app, &card);
             central = ctx.available_rect();
             video_panel::show(app, ctx);
         });
@@ -1053,7 +976,6 @@ mod tests {
             source: tracker_core::Source::Interpolated,
             state: tracker_core::SessionState::NeedsReseed,
         });
-        st.set_status("failed to decode frame 120: ffmpeg exited with code 1");
 
         for w in [900.0f32, 1280.0] {
             let raw = raw_input(w, 600.0);
@@ -1231,7 +1153,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(app.failed_decode_frame, Some(0));
+        assert_eq!(app.picture_error(), Some("synthetic decode failure"));
         // Subsequent frames must NOT retry the failed frame.
         for _ in 0..5 {
             app.request_current_frame(&ctx);
@@ -1292,8 +1214,8 @@ mod tests {
         let state = app.state.as_ref().unwrap();
         assert_eq!(state.seed(), None);
         assert_eq!(
-            state.status(),
-            "This frame's picture is still loading. Click again when it shows."
+            guidance::guidance(&app).title,
+            "This picture is still loading"
         );
 
         app.texture_frame = Some(40);
@@ -1309,13 +1231,16 @@ mod tests {
         let state = app.state.as_mut().unwrap();
         state.toggle_placing_seed();
         state.set_frame(40);
-        state.set_status("failed to decode frame 40: broken");
-        app.failed_decode_frame = Some(40);
+        app.failed_picture = Some((40, "broken".to_string()));
 
         click_video_center(&ctx, &mut app);
         let state = app.state.as_ref().unwrap();
         assert_eq!(state.seed(), None);
-        assert_eq!(state.status(), "failed to decode frame 40: broken");
+        let technical = guidance::guidance(&app).technical;
+        assert_eq!(
+            technical.as_deref(),
+            Some("failed to decode frame 40: broken")
+        );
     }
 
     #[test]
@@ -1413,7 +1338,8 @@ mod tests {
         raw.events = events;
         let out = ctx.run(raw, |ctx| {
             toolbar::show(ctx, app);
-            side_panel::show(ctx, app.state.as_mut());
+            let card = guidance::guidance(app);
+            side_panel::show(ctx, app, &card);
             video_panel::show(app, ctx);
         });
         let mut painted = Vec::new();
@@ -1461,7 +1387,7 @@ mod tests {
         run_editor_frame(ctx, app, vec![]);
     }
 
-    /// Calibrate open with a 100 px pair placed at the default 0.450 m.
+    /// A 100 px pair placed at the default 0.450 m.
     fn calibrating_app(ctx: &egui::Context) -> TrackerApp {
         let mut app = make_app_with_video(ctx, "/nonexistent-tracker-test/x.mp4", 400, 300);
         let state = app.state.as_mut().unwrap();
@@ -1552,7 +1478,7 @@ mod tests {
 
     #[test]
     fn a_typed_length_survives_leaving_the_field_for_a_mode_button() {
-        for button in ["Calibrating", "Place Seed"] {
+        for button in ["Calibrate", "Place Seed"] {
             for one_frame in [false, true] {
                 let ctx = egui::Context::default();
                 let mut app = calibrating_review_app(&ctx);
@@ -1561,10 +1487,8 @@ mod tests {
                 click_at(&ctx, &mut app, position_of(&painted, button), one_frame);
 
                 let how = format!("{button}, one_frame={one_frame}");
-                assert!(!matches!(
-                    app.state.as_ref().unwrap().mode(),
-                    Mode::Calibrating { .. }
-                ));
+                let mode = app.state.as_ref().unwrap().mode();
+                assert_ne!(mode, Mode::ViewOnly, "{how}");
                 assert_typed_length_applied(&app, &how);
             }
         }

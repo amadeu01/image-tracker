@@ -60,10 +60,9 @@ impl TrackerApp {
             self.texture =
                 Some(ctx.load_texture("current-frame", image, egui::TextureOptions::LINEAR));
             self.texture_frame = Some(index);
-            self.failed_decode_frame = None;
+            self.failed_picture = None;
             state.note_frame_exists(index);
             state.set_frame(index as i64);
-            state.clear_status();
         }
         ctx.request_repaint_after(tick.wait);
     }

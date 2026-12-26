@@ -1,22 +1,22 @@
 //! Theme-aware status colors (task 12.4).
 //!
-//! Before this module, `banner.rs`/`side_panel.rs` hardcoded a single set of
-//! `Color32`s (tuned by eye against egui's default *dark* panel background)
-//! for status/severity indicators — the green/yellow/red of the tracking
-//! state row, the events feed, and the mode banner. Once a light theme is
-//! selectable (12.4's toggle), those same RGB triples sit on a light-gray
-//! panel instead, and several of them (bright yellow-on-white especially)
+//! Before this module, the window hardcoded a single set of `Color32`s (tuned
+//! by eye against egui's default *dark* panel background) for status/severity
+//! indicators — the green/yellow/red of the tracking state row and the events
+//! feed. Once a light theme is selectable (12.4's toggle), those same RGB
+//! triples sit on a light-gray panel instead, and several of them (bright yellow-on-white especially)
 //! lose most of their contrast.
 //!
 //! Fix: every call site asks for a color through the functions below,
-//! passing `ui.visuals().dark_mode` (or an explicit bool in the banner,
-//! which owns its own background) rather than embedding a `Color32`
-//! literal. Each function returns one of two fixed palettes chosen for
+//! passing `ui.visuals().dark_mode` (or an explicit bool) rather than
+//! embedding a `Color32` literal. Each function returns one of two fixed palettes chosen for
 //! contrast against its known background (egui's default dark/light panel
 //! fill), not a single compromise color — see the doc comment on each
 //! variant, and the `readable_against` test helper.
 
 use eframe::egui::Color32;
+
+use super::guidance::Kind;
 
 /// One severity/status kind shared by the tracking-state row, the last-error
 /// line, and the events feed — the exact set `side_panel.rs` needs.
@@ -27,7 +27,7 @@ pub enum StatusKind {
     Success,
     /// Neutral/idle/searching — deliberately muted, not a full text color.
     Neutral,
-    /// Informational highlight (e.g. the guide's current-step marker).
+    /// Informational highlight (e.g. the current step).
     Info,
 }
 
@@ -58,53 +58,46 @@ pub fn status_color(dark_mode: bool, kind: StatusKind) -> Color32 {
     }
 }
 
-/// The faint fill behind a warning, on which the warning colour still reads.
-pub fn warn_tint(dark_mode: bool) -> Color32 {
-    status_color(dark_mode, StatusKind::Warn).gamma_multiply(0.12)
-}
-
-/// Background/text pair for the mode banner (`banner.rs`), one per
-/// "temperature" the banner currently expresses (working / done / action
-/// needed / neutral). Unlike `status_color`, the banner owns its own
-/// background fill (it's not sitting on the ambient panel color), so both
-/// halves of the pair are chosen together per theme rather than reused from
-/// `status_color`.
+/// The colours of a card of one kind: its strip, the words on it (which also
+/// read on the card itself) and the line around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BannerKind {
-    Working,
-    Done,
-    ActionNeeded,
-    Neutral,
+pub struct CardColors {
+    pub ground: Color32,
+    pub text: Color32,
+    pub line: Color32,
 }
 
-/// Returns `(background, text)` for `kind`, readable in both themes because
-/// each variant carries its own theme-appropriate contrast pair rather than
-/// reusing one dark-tuned fill with fixed white text (the pre-12.4 bug:
-/// white-on-navy is fine, but the *same* navy suddenly reads as an odd,
-/// low-contrast smudge floating in an otherwise light UI — legible strictly
-/// speaking, but the intent was a glanceable, theme-consistent strip).
-pub fn banner_colors(dark_mode: bool, kind: BannerKind) -> (Color32, Color32) {
-    if dark_mode {
-        let bg = match kind {
-            BannerKind::Working => Color32::from_rgb(40, 70, 110),
-            BannerKind::Done => Color32::from_rgb(35, 90, 55),
-            BannerKind::ActionNeeded => Color32::from_rgb(90, 70, 20),
-            BannerKind::Neutral => Color32::from_rgb(45, 45, 45),
-        };
-        (bg, Color32::WHITE)
-    } else {
-        let bg = match kind {
-            BannerKind::Working => Color32::from_rgb(200, 220, 245),
-            BannerKind::Done => Color32::from_rgb(200, 235, 210),
-            BannerKind::ActionNeeded => Color32::from_rgb(250, 230, 180),
-            BannerKind::Neutral => Color32::from_rgb(225, 225, 225),
-        };
-        (bg, Color32::BLACK)
+/// The colours of a card of `kind`. The words stand on the card's own ground,
+/// so both are chosen together for each theme.
+pub fn card_colors(dark_mode: bool, kind: Kind) -> CardColors {
+    let hex = |rgb: u32| {
+        let [_, r, g, b] = rgb.to_be_bytes();
+        Color32::from_rgb(r, g, b)
+    };
+    let (ground, text, line) = match (dark_mode, kind) {
+        (false, Kind::YourTurn) => (0xdce8fb, 0x17498f, 0x9dbce8),
+        (false, Kind::Working) => (0xe6e6eb, 0x3c3c44, 0xc8c8d0),
+        (false, Kind::CheckThis) => (0xfdebc0, 0x6b4400, 0xdfb65a),
+        (false, Kind::Stopped) => (0xfbdcd8, 0x98190f, 0xe29a92),
+        (false, Kind::Done) => (0xd5eedb, 0x14592a, 0x93cba3),
+        (true, Kind::YourTurn) => (0x1d3557, 0xcfe2ff, 0x3a66a3),
+        (true, Kind::Working) => (0x2c2c33, 0xd2d2da, 0x4a4a53),
+        (true, Kind::CheckThis) => (0x4a3a10, 0xffdf9e, 0x8f6d1f),
+        (true, Kind::Stopped) => (0x55211c, 0xffd3cd, 0xa2443b),
+        (true, Kind::Done) => (0x1c4429, 0xc4efcf, 0x3b8052),
+    };
+    CardColors {
+        ground: hex(ground),
+        text: hex(text),
+        line: hex(line),
     }
 }
 
+/// The fill of a card's main button, under white words.
+pub const MAIN_BUTTON: Color32 = Color32::from_rgb(0x1f, 0x5f, 0xbf);
+
 /// Per-rep velocity-loss severity vs the stop-set threshold (task 13.5's
-/// VBT design), a distinct classification from `StatusKind`/`BannerKind`
+/// VBT design), a distinct classification from `StatusKind`
 /// (those are generic app-status colors; this one has its own design-spec
 /// hex values, see `loss_severity_color`). `Ok` is under half the
 /// threshold, `Warn` is at or above half but under the full threshold,
@@ -406,40 +399,43 @@ mod tests {
             let text = status_color(dark_mode, StatusKind::Warn);
             let chrome = chrome_palette(dark_mode);
             for ground in [chrome.panel_bg, chrome.side_bg] {
-                let tint = warn_tint(dark_mode);
-                // egui blends premultiplied colours as they are.
-                let rest = 1.0 - f32::from(tint.a()) / 255.0;
-                let mix = |over: u8, under: u8| over + (f32::from(under) * rest) as u8;
-                let tinted = Color32::from_rgb(
-                    mix(tint.r(), ground.r()),
-                    mix(tint.g(), ground.g()),
-                    mix(tint.b(), ground.b()),
-                );
-                for bg in [ground, tinted] {
-                    let ratio = contrast_ratio(text, bg);
-                    assert!(ratio >= 4.5, "dark={dark_mode} {bg:?}: {ratio:.2}");
+                let ratio = contrast_ratio(text, ground);
+                assert!(ratio >= 4.5, "dark={dark_mode} {ground:?}: {ratio:.2}");
+            }
+        }
+    }
+
+    const CARD_KINDS: [Kind; 5] = [
+        Kind::YourTurn,
+        Kind::Working,
+        Kind::CheckThis,
+        Kind::Stopped,
+        Kind::Done,
+    ];
+
+    #[test]
+    fn card_colors_have_readable_text_on_their_own_background_in_both_themes() {
+        for kind in CARD_KINDS {
+            for dark_mode in [true, false] {
+                let CardColors { ground, text, .. } = card_colors(dark_mode, kind);
+                let chrome = chrome_palette(dark_mode);
+                for (what, text, bg) in [
+                    ("strip", text, ground),
+                    ("sign on the card", text, chrome.panel_bg),
+                ] {
+                    let ratio = contrast_ratio(bg, text);
+                    assert!(
+                        ratio >= 4.5,
+                        "{kind:?} dark_mode={dark_mode} {what}: {ratio:.2}"
+                    );
                 }
             }
         }
     }
 
     #[test]
-    fn banner_colors_have_readable_text_on_their_own_background_in_both_themes() {
-        for kind in [
-            BannerKind::Working,
-            BannerKind::Done,
-            BannerKind::ActionNeeded,
-            BannerKind::Neutral,
-        ] {
-            for dark_mode in [true, false] {
-                let (bg, text) = banner_colors(dark_mode, kind);
-                assert_ne!(bg, text);
-                assert!(
-                    contrast_ratio(bg, text) >= 4.5,
-                    "{kind:?} dark_mode={dark_mode} bg={bg:?} text={text:?} contrast too low"
-                );
-            }
-        }
+    fn the_main_buttons_words_read_on_its_fill() {
+        assert!(contrast_ratio(MAIN_BUTTON, Color32::WHITE) >= 4.5);
     }
 
     #[test]
@@ -630,16 +626,10 @@ mod tests {
     }
 
     #[test]
-    fn banner_backgrounds_differ_between_dark_and_light_mode() {
-        for kind in [
-            BannerKind::Working,
-            BannerKind::Done,
-            BannerKind::ActionNeeded,
-            BannerKind::Neutral,
-        ] {
-            let (dark_bg, _) = banner_colors(true, kind);
-            let (light_bg, _) = banner_colors(false, kind);
-            assert_ne!(dark_bg, light_bg);
+    fn card_backgrounds_differ_between_dark_and_light_mode() {
+        for kind in CARD_KINDS {
+            let (dark, light) = (card_colors(true, kind), card_colors(false, kind));
+            assert_ne!(dark.ground, light.ground);
         }
     }
 }

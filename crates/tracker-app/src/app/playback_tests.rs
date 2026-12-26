@@ -89,9 +89,11 @@ fn the_frame_number_and_the_picture_agree_past_the_probed_frame_count() {
     assert!(furthest > first + 40, "only reached {furthest}");
 }
 
-/// What the banner says once the clip has stopped, a while after, when the
-/// still picture has had time to arrive.
-fn banner_after_a_failure(app: &mut TrackerApp, ctx: &egui::Context) -> String {
+const FAILED: &str = "This rep can't be played";
+
+/// What the card says is wrong once the clip has stopped, a while after, when
+/// the still picture has had time to arrive.
+fn problems_after_a_failure(app: &mut TrackerApp, ctx: &egui::Context) -> Vec<String> {
     let waiting = Instant::now();
     while app.state.as_ref().expect("state").rep_clip().is_some() {
         turn(app, ctx);
@@ -99,7 +101,7 @@ fn banner_after_a_failure(app: &mut TrackerApp, ctx: &egui::Context) -> String {
         std::thread::sleep(Duration::from_millis(8));
     }
     play(app, ctx, 1.0, |_| {});
-    app.state.as_ref().expect("state").banner_text()
+    guidance::guidance(app).problems()
 }
 
 #[test]
@@ -126,12 +128,12 @@ fn a_clip_of_a_video_cut_short_says_that_playback_failed() {
     std::fs::write(&video, &bytes[..bytes.len() / 2]).expect("cut");
     app.state.as_mut().expect("state").toggle_rep_clip(0);
 
-    let banner = banner_after_a_failure(&mut app, &ctx);
-    assert!(banner.contains("Could not play the rep clip"), "{banner}");
+    let problems = problems_after_a_failure(&mut app, &ctx);
+    assert!(problems.iter().any(|p| p == FAILED), "{problems:?}");
 
     app.state.as_mut().expect("state").toggle_rep_clip(0);
-    let banner = app.state.as_ref().expect("state").banner_text();
-    assert!(!banner.contains("Could not play"), "{banner}");
+    let problems = guidance::guidance(&app).problems();
+    assert!(!problems.iter().any(|p| p == FAILED), "{problems:?}");
 }
 
 #[test]
@@ -142,8 +144,8 @@ fn a_clip_of_a_video_that_is_gone_says_that_playback_failed() {
     std::fs::remove_file(dir.path().join("lift.mp4")).expect("remove");
     app.state.as_mut().expect("state").toggle_rep_clip(0);
 
-    let banner = banner_after_a_failure(&mut app, &ctx);
-    assert!(banner.contains("Could not play the rep clip"), "{banner}");
+    let problems = problems_after_a_failure(&mut app, &ctx);
+    assert!(problems.iter().any(|p| p == FAILED), "{problems:?}");
 }
 
 /// Frames per second the playhead moves on over two seconds.

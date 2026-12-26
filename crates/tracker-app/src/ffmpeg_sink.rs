@@ -19,6 +19,7 @@ use tracker_core::{Frame, VideoSink};
 
 use crate::background;
 use crate::partial_file::PartialFile;
+use crate::save_error::SaveProblem;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 
@@ -38,8 +39,12 @@ pub enum FfmpegEncodeError {
         actual_width: u32,
         actual_height: u32,
     },
-    /// The child process exited with a non-zero status.
-    ProcessFailed { stderr: String },
+    /// The child process exited with a non-zero status. `problem` is what
+    /// the file system says about the place it was writing to.
+    ProcessFailed {
+        stderr: String,
+        problem: SaveProblem,
+    },
     /// `finish` was called before any frame was written.
     NoFrames,
 }
@@ -63,7 +68,7 @@ impl std::fmt::Display for FfmpegEncodeError {
                 f,
                 "frame dimensions {actual_width}x{actual_height} do not match sink dimensions {expected_width}x{expected_height}"
             ),
-            FfmpegEncodeError::ProcessFailed { stderr } => {
+            FfmpegEncodeError::ProcessFailed { stderr, .. } => {
                 write!(f, "ffmpeg exited with an error: {stderr}")
             }
             FfmpegEncodeError::NoFrames => write!(f, "no frames to encode"),
@@ -72,6 +77,17 @@ impl std::fmt::Display for FfmpegEncodeError {
 }
 
 impl std::error::Error for FfmpegEncodeError {}
+
+impl FfmpegEncodeError {
+    /// Whether the place written to is the reason.
+    pub(crate) fn save_problem(&self) -> SaveProblem {
+        match self {
+            FfmpegEncodeError::ProcessFailed { problem, .. } => *problem,
+            FfmpegEncodeError::Io(e) => e.into(),
+            _ => SaveProblem::Other,
+        }
+    }
+}
 
 impl From<io::Error> for FfmpegEncodeError {
     fn from(e: io::Error) -> Self {
@@ -140,6 +156,13 @@ impl<W: Write> FfmpegVideoSink<W> {
         }
     }
 
+    /// What keeps the output from being written, if its place does.
+    fn write_problem(&self) -> SaveProblem {
+        self.output
+            .as_ref()
+            .map_or(SaveProblem::Other, PartialFile::write_problem)
+    }
+
     /// The child stopped reading. Its stderr says why, which "Broken pipe"
     /// does not: reap it and report that instead.
     fn why_it_stopped(&mut self, broken_pipe: io::Error) -> FfmpegEncodeError {
@@ -153,7 +176,8 @@ impl<W: Write> FfmpegVideoSink<W> {
         }
         let stderr = self.join_log();
         tracing::error!(stderr = %stderr, "ffmpeg encode process stopped taking frames");
-        FfmpegEncodeError::ProcessFailed { stderr }
+        let problem = self.write_problem();
+        FfmpegEncodeError::ProcessFailed { stderr, problem }
     }
 }
 
@@ -267,7 +291,10 @@ impl<W: Write> FfmpegVideoSink<W> {
             let stderr_buf = self.join_log();
             if !status.success() {
                 tracing::error!(stderr = %stderr_buf, "ffmpeg encode process exited with an error");
-                return Err(FfmpegEncodeError::ProcessFailed { stderr: stderr_buf });
+                return Err(FfmpegEncodeError::ProcessFailed {
+                    stderr: stderr_buf,
+                    problem: self.write_problem(),
+                });
             }
         }
         // ffmpeg exits 0 after no input and leaves a file with no streams.
@@ -488,7 +515,7 @@ mod tests {
             .expect("writing to an exited child should fail");
 
         assert!(
-            matches!(&err, FfmpegEncodeError::ProcessFailed { stderr } if stderr.contains("no such encoder")),
+            matches!(&err, FfmpegEncodeError::ProcessFailed { stderr, .. } if stderr.contains("no such encoder")),
             "got {err}"
         );
         // The sink is spent: neither another frame nor `finish` can succeed.

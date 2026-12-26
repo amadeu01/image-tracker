@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use crate::background::{self, Worker};
 use crate::partial_file::{self, PartialFile};
 use crate::run_info::{self, RunInfo};
+use crate::save_error::SaveError;
 use crate::stderr_tail::StderrTail;
 use crate::timeline;
 use tracker_core::{
@@ -33,7 +34,7 @@ pub enum ExportMessage {
     Written(PathBuf),
     /// One output failed to write; the job keeps going (best-effort, like
     /// the CLI's export step never aborts a whole run over one flag).
-    Error(String),
+    Error(SaveError),
     /// All exports attempted; no more messages follow.
     Done,
 }
@@ -42,6 +43,9 @@ pub enum ExportMessage {
 /// exports for a completed run.
 pub struct ExportJob {
     pub video_path: PathBuf,
+    /// The files go beside this path and are named after it: the video's own,
+    /// or its name in the folder chosen for them.
+    pub save_as: PathBuf,
     pub width: u32,
     pub height: u32,
     pub fps_num: u64,
@@ -97,7 +101,7 @@ impl ExportHandle {
 }
 
 /// Spawns a background thread that writes every export for `job`, next to
-/// `job.video_path`.
+/// `job.save_as`.
 pub fn spawn_export(job: ExportJob) -> ExportHandle {
     let (tx, rx) = mpsc::channel();
     let worker = Worker::spawn(move |cancel| run_export(job, &tx, cancel));
@@ -124,9 +128,9 @@ pub fn spawn_data_rewrite(job: ExportJob) -> ExportHandle {
     }
 }
 
-/// The CSV, JSON and both reps files, next to the video.
+/// The CSV, JSON and both reps files, next to `job.save_as`.
 fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
-    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.video_path);
+    let (csv_path, json_path, reps_csv_path, reps_json_path, _) = output_paths(&job.save_as);
     let calibration = job.calibration.as_ref();
     let velocity = job.velocity.as_deref();
     write_file(
@@ -144,6 +148,20 @@ fn write_data_files(job: &ExportJob, tx: &Sender<ExportMessage>) {
     if let Some(info) = &job.run_info {
         write_run_file(tx, &run_info::sidecar_path(&csv_path), info);
     }
+}
+
+/// Rep clips whose names are looked for in a folder before it is used: all
+/// with two digits, since another lift can count more reps later.
+const REP_CLIP_NAMES: usize = 99;
+
+/// Everything that may be written beside `save_as`, the files of a finished
+/// run first.
+pub(crate) fn every_path(save_as: &Path) -> Vec<PathBuf> {
+    let (csv, json, reps_csv, reps_json, overlay) = output_paths(save_as);
+    let run_file = run_info::sidecar_path(&csv);
+    let clips = (1..=REP_CLIP_NAMES).map(|n| rep_clip_output_path(save_as, n));
+    let files = [csv, json, reps_csv, reps_json, run_file, overlay];
+    files.into_iter().chain(clips).collect()
 }
 
 /// Where a run's overlay video goes.
@@ -179,10 +197,7 @@ fn write_file(tx: &Sender<ExportMessage>, path: &Path, contents: &str) {
         }
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "export file failed");
-            let _ = tx.send(ExportMessage::Error(format!(
-                "failed to write {}: {e}",
-                path.display()
-            )));
+            let _ = tx.send(ExportMessage::Error(SaveError::writing(path, &e)));
         }
     }
 }
@@ -200,6 +215,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
 
     let ExportJob {
         video_path,
+        save_as,
         width,
         height,
         fps_num,
@@ -208,7 +224,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         reps,
         ..
     } = job;
-    let (.., overlay_path) = output_paths(&video_path);
+    let (.., overlay_path) = output_paths(&save_as);
 
     match render_overlay_video(
         &video_path,
@@ -227,10 +243,7 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
         }
         Err(e) => {
             tracing::warn!(path = %overlay_path.display(), error = %e, "export file failed");
-            let _ = tx.send(ExportMessage::Error(format!(
-                "failed to write {}: {e}",
-                overlay_path.display()
-            )));
+            let _ = tx.send(ExportMessage::Error(e.of_file(&overlay_path)));
         }
     }
 
@@ -246,6 +259,8 @@ fn run_export(job: ExportJob, tx: &Sender<ExportMessage>, cancel: &AtomicBool) {
 /// carried so the seconds math lives in one tested place (`clip_time_range`).
 pub struct RepClipJob {
     pub video_path: PathBuf,
+    /// As in [`ExportJob`].
+    pub save_as: PathBuf,
     pub fps_num: u64,
     pub fps_den: u64,
     /// Per-rep `(start_frame, end_frame)`, in rep order (index 0 = rep 1).
@@ -359,7 +374,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let out_path = rep_clip_output_path(&job.video_path, i + 1);
+        let out_path = rep_clip_output_path(&job.save_as, i + 1);
         let result = match &job.overlay {
             Some(overlay) => match overlay.reps.get(i) {
                 Some(rep) => render_rep_clip_overlay(
@@ -375,7 +390,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
                     bounds,
                     cancel,
                 ),
-                None => Err(format!("no rep data for clip {}", i + 1)),
+                None => Err(SaveError::other(format!("no rep data for clip {}", i + 1))),
             },
             None => run_rep_clip_stream_copy(&job, &out_path, bounds, cancel),
         };
@@ -386,10 +401,7 @@ fn run_rep_clip_export(job: RepClipJob, tx: &Sender<ExportMessage>, cancel: &Ato
             }
             Err(e) => {
                 tracing::warn!(path = %out_path.display(), error = %e, "rep clip failed");
-                let _ = tx.send(ExportMessage::Error(format!(
-                    "failed to write {}: {e}",
-                    out_path.display()
-                )));
+                let _ = tx.send(ExportMessage::Error(e.of_file(&out_path)));
             }
         }
     }
@@ -404,12 +416,17 @@ fn run_rep_clip_stream_copy(
     out_path: &Path,
     bounds: (u64, u64),
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), SaveError> {
     let (start_s, end_s) = clip_time_range(bounds, job.fps_num, job.fps_den);
     // Dropped without `commit` on any early return, leaving `out_path` alone.
     let partial = PartialFile::new(out_path);
     let args = rep_clip_ffmpeg_args(&job.video_path, partial.path(), start_s, end_s);
-    let failed = |e| format!("failed to run ffmpeg for {}: {e}", out_path.display());
+    let failed = |e| {
+        SaveError::other(format!(
+            "failed to run ffmpeg for {}: {e}",
+            out_path.display()
+        ))
+    };
     let mut child = Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::null())
@@ -421,18 +438,18 @@ fn run_rep_clip_stream_copy(
     let Some(status) = background::wait_unless(&mut child, cancel).map_err(failed)? else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("cancelled".to_string());
+        return Err(SaveError::other("cancelled"));
     };
     if status.success() {
         partial
             .commit()
-            .map_err(|e| format!("failed to save {}: {e}", out_path.display()))
+            .map_err(|e| SaveError::writing(out_path, &e))
     } else {
-        Err(stream_copy_error(
-            log.join().as_bytes(),
-            &job.video_path,
-            partial.path(),
-        ))
+        let message = stream_copy_error(log.join().as_bytes(), &job.video_path, partial.path());
+        Err(SaveError {
+            problem: partial.write_problem(),
+            message,
+        })
     }
 }
 
@@ -447,6 +464,7 @@ fn stream_copy_error(stderr: &[u8], input: &Path, output: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_error::SaveProblem;
     use crate::test_clips::{ffmpeg, TempDir};
 
     #[test]
@@ -538,7 +556,8 @@ mod tests {
         let out = dir.path().join("in.rep01.mp4");
         std::fs::write(&out, b"the last good clip").expect("write");
         let job = RepClipJob {
-            video_path: video,
+            video_path: video.clone(),
+            save_as: video,
             fps_num: 30,
             fps_den: 1,
             bounds: vec![(0, 15)],
@@ -566,6 +585,7 @@ mod tests {
         // No such video: the overlay fails, the text files do not depend on it.
         let job = ExportJob {
             video_path: dir.path().join("in.mp4"),
+            save_as: dir.path().join("in.mp4"),
             width: 4,
             height: 4,
             fps_num: 30,
@@ -605,5 +625,66 @@ mod tests {
         let message = stream_copy_error(log, Path::new("/v/in.mp4"), Path::new("/v/out.mp4"));
 
         assert_eq!(message, "/v/in.mp4: No such file or directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_is_the_reason_for_every_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("locked-exports");
+        let video = dir.path().join("in.mp4");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=30:duration=1",
+            ],
+            &video,
+        );
+        let timebase = tracker_core::Timebase::new(30, 1).expect("timebase");
+        let job = ExportJob {
+            video_path: video.clone(),
+            save_as: video.clone(),
+            width: 64,
+            height: 48,
+            fps_num: 30,
+            fps_den: 1,
+            bar_path: BarPath::new(&[], &[], timebase, 0),
+            calibration: None,
+            velocity: None,
+            metrics: Vec::new(),
+            reps: Vec::new(),
+            run_info: None,
+        };
+        let clips = RepClipJob {
+            video_path: video.clone(),
+            save_as: video,
+            fps_num: 30,
+            fps_den: 1,
+            bounds: vec![(0, 15)],
+            overlay: None,
+        };
+        let lock = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+        let (tx, rx) = mpsc::channel();
+
+        lock(0o555);
+        run_export(job, &tx, &AtomicBool::new(false));
+        run_rep_clip_export(clips, &tx, &AtomicBool::new(false));
+        lock(0o755);
+
+        let problems: Vec<_> = rx
+            .try_iter()
+            .filter_map(|m| match m {
+                ExportMessage::Error(e) => Some(e.problem),
+                ExportMessage::Written(path) => panic!("wrote {}", path.display()),
+                ExportMessage::Done => None,
+            })
+            .collect();
+        // Four text files, the overlay video and one rep clip.
+        assert_eq!(problems, [SaveProblem::NoPermission; 6]);
     }
 }

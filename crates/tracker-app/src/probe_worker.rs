@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use crate::ffprobe::{self, VideoMetadata};
+use crate::ffprobe::{self, ProbeError, VideoMetadata};
 
 /// Result of a background `ffprobe` call for one video path.
 #[derive(Debug)]
@@ -17,7 +17,7 @@ pub enum ProbeMessage {
     },
     Error {
         path: PathBuf,
-        message: String,
+        error: ProbeError,
     },
 }
 
@@ -39,12 +39,12 @@ impl ProbeHandle {
 /// Spawns a background thread that runs `ffprobe::probe(&path)` and delivers a
 /// single [`ProbeMessage`]. Never blocks the caller.
 pub fn spawn_probe(path: PathBuf) -> ProbeHandle {
-    spawn_probe_with(path, |p| ffprobe::probe(p).map_err(|e| e.to_string()))
+    spawn_probe_with(path, ffprobe::probe)
 }
 
 fn spawn_probe_with<F>(path: PathBuf, probe_fn: F) -> ProbeHandle
 where
-    F: FnOnce(&std::path::Path) -> Result<VideoMetadata, String> + Send + 'static,
+    F: FnOnce(&std::path::Path) -> Result<VideoMetadata, ProbeError> + Send + 'static,
 {
     let (tx, rx) = mpsc::channel();
     let worker_path = path.clone();
@@ -54,9 +54,9 @@ where
                 path: worker_path,
                 metadata,
             },
-            Err(message) => ProbeMessage::Error {
+            Err(error) => ProbeMessage::Error {
                 path: worker_path,
-                message,
+                error,
             },
         };
         let _ = tx.send(msg);
@@ -89,20 +89,18 @@ mod tests {
                 assert_eq!(metadata.width, 1920);
                 assert_eq!(metadata.frame_count, Some(300));
             }
-            ProbeMessage::Error { message, .. } => panic!("unexpected error: {message}"),
+            ProbeMessage::Error { error, .. } => panic!("unexpected error: {error}"),
         }
     }
 
     #[test]
     fn probe_worker_delivers_error_without_panicking() {
-        let handle = spawn_probe_with(PathBuf::from("bad.mp4"), |_| {
-            Err("ffprobe failed".to_string())
-        });
+        let handle = spawn_probe_with(PathBuf::from("bad.mp4"), |_| Err(ProbeError::NoVideoStream));
         let msg = handle.result.recv().expect("worker should send error");
         match msg {
-            ProbeMessage::Error { path, message } => {
+            ProbeMessage::Error { path, error } => {
                 assert_eq!(path, PathBuf::from("bad.mp4"));
-                assert_eq!(message, "ffprobe failed");
+                assert_eq!(error, ProbeError::NoVideoStream);
             }
             ProbeMessage::Probed { .. } => panic!("expected error"),
         }

@@ -1,6 +1,6 @@
-//! The "Squat / Bench press / Deadlift" control: in the side panel before
-//! tracking and in Results, and in the proposal banner. Radio buttons, so Tab
-//! reaches them and Space or Enter chooses.
+//! The "Squat / Bench press / Deadlift" control in the side panel, before
+//! tracking and in Results. Radio buttons, so Tab reaches them and Space or
+//! Enter chooses.
 
 use eframe::egui;
 use tracker_core::LiftType;

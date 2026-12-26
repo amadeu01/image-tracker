@@ -58,32 +58,34 @@ would.
 When a video opens (and no Seed exists yet), the app searches for the bar in
 the background; the window stays responsive.
 
-1. The hint banner reads **"Finding the bar… N%"** with a **Cancel** button.
-   Cancelling (or placing a seed by hand) stops the search and returns to
-   manual seeding.
-2. If it finds a moving plate, the banner shows
-   **"Proposed bar (confidence 87%). Confirm only if this is the bar."** with
-   the lift below it, and a ring is drawn on the frame at the proposed spot,
-   with a label. Nothing is a Seed yet. If you were already doing something
-   else (scrubbing, calibrating, placing a seed), the picture stays where it
-   is and the banner offers **Show the bar** first.
-   - **Confirm** makes the proposal the Seed (jumping to its frame) and keeps
-     the lift type for rep counting. Then calibrate and **Track** as usual.
+1. The card at the top of the side panel reads **"Looking for your bar"**, with
+   a progress bar and a **Cancel** button. Cancelling (or placing a seed by
+   hand) stops the search and returns to manual seeding. **Place Seed** in the
+   toolbar, or **Move the bar** while you set the scale, asks for the bar once
+   more; there **Keep the bar** leaves it where it is and **Search again** removes
+   it and starts the search.
+2. If it finds a moving plate, the card asks **"Is this your bar?"** and a ring
+   is drawn on the frame at the proposed spot, with a label that says how sure
+   the app is and which lift it sees. Nothing is a Seed yet. If you were
+   already doing something else (scrubbing, setting the scale, placing a seed),
+   the picture stays where it is and the card says **"The app found a bar"**
+   and offers **Show the bar** first.
+   - **Yes, that's my bar** makes the proposal the Seed (jumping to its frame)
+     and keeps the lift type for rep counting. Then set the scale and track.
    - **Not the bar** discards it and arms click-to-seed.
-3. If the lift is unknown the banner says so and asks you to confirm only if
-   the ring is on the bar. If nothing is found (or the clip length is
-   unknown) the banner reads "Could not find the bar automatically — click on
-   the bar end to seed manually".
+3. If the lift is unknown the card then asks **"Which lift is this?"**. If
+   nothing is found (or the clip length is unknown) it says **"Click the end of
+   your bar"**.
 
 While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
 tracker loses the bar (the reseed prompt) a click is accepted as before.
 
-Confirm is offered only while the proposed bar is in view; after scrubbing,
+**Yes, that's my bar** is offered only while the proposed bar is in view; after scrubbing,
 zooming or panning away, **Show the bar** brings it back.
 
-Status: implemented and unit-tested. The ring, the label and the banner have
-been looked at on eight clips; step 9 of the manual test script below is the
+Status: implemented and unit-tested. The ring and its label have been
+looked at on eight clips, the card on four; step 9 of the manual test script below is the
 check for a new one.
 
 ### Headless CLI (`track` subcommand)
@@ -389,18 +391,20 @@ still works — it opens the empty-state window described above.
 ./scripts/gui-e2e.sh            # or: ./scripts/gui-e2e.sh <output-dir>
 ```
 
-Opens the real window five times at once and plays a script in each: track to
-the results, pause and finish, calibrate, play a rep's clip, and close during
-the overlay export. Each runs on its own copy of the first 20 s of a
-`test_videos/` clip with its own `HOME`, so your exports and settings are left
-alone. It takes about 40 s once built, exits non-zero if any script fails, and
+Opens the real window once for each script, one after the other: go from the
+open video to the saved files with the card alone, track to the results, pause
+and finish, calibrate, change the lift, place a Seed while the search ends, play
+a rep's clip, and close during the overlay export. Each runs on its own copy of
+the first 20 s of a `test_videos/` clip with its own `HOME`, so your exports and
+settings are left alone. It takes a few minutes, exits non-zero if any script fails, and
 leaves screenshots and logs under `target/gui-e2e/<script>/`. Look at the
 screenshots too: a script checks texts and numbers, not how the window looks.
 
 It needs `ffmpeg` on your `PATH` and a display that is awake and unlocked, so it
 is run by hand and is not part of CI. The output folder is rewritten by every
 run: name a new or empty one, or one an earlier run made. Ctrl-C stops the
-windows and their ffmpegs.
+window and its ffmpegs. A window that is still open after five minutes
+(`GUI_RUN_TIMEOUT=<seconds>`), or whose script is gone, closes itself.
 
 The scripts are in `crates/tracker-app/examples/gui_driver/scripts/`, one
 command per line (`script.rs` lists them). To write one, put `texts` where you
@@ -430,38 +434,40 @@ result.
 
 1. **Open a video** — `cargo run -p tracker-app -- path/to/video.mp4` (or
    launch the installed/downloaded binary the same way).
-   *Expected*: the window opens showing the first frame, and the right-hand
-   side panel shows a 5-step usage guide with step 1 done and step 2 ("Place
-   Seed") highlighted as current.
+   *Expected*: the window opens showing the first frame. Under the toolbar are
+   four steps, with **Bar** as the current one. The card at the top of the
+   right-hand panel says what the app is doing: "Looking for your bar".
 2. **Scrub the timeline** — drag the frame slider/scrubber.
-   *Expected*: the displayed frame updates to match the scrub position, and
-   status in the side panel reflects the current frame.
+   *Expected*: the displayed frame updates to match the scrub position, and the
+   status bar at the bottom shows its number.
 3. **Place a seed** — press `S` (or click "Place Seed"), then click the bar
    in the frame.
-   *Expected*: a crosshair marker appears at the click point; the side
-   panel's status section shows the seed position, and a suggested tracker
-   type (template/color) appears; the guide advances to step 3 ("Calibrate").
-4. **Calibrate** — press `C` (or click "Calibrate"), enter a known length in
-   meters (e.g. `0.45` for a competition plate), then click both edges of a
-   plate in the frame.
-   *Expected*: after the second click, the status section shows a
-   pixels-per-meter (or similar) calibration value.
-   The **Lift** card at the top of the side panel chooses Squat, Bench press
-   or Deadlift (mouse, or Tab then Enter), before tracking or afterwards in
+   *Expected*: a crosshair marker appears at the click point; the status bar
+   shows the seed position and a suggested tracker type (template/color); the
+   card asks "Which lift is this?" and, once answered, to set the scale.
+4. **Calibrate** — press "Set the scale" on the card (or `C`, or "Calibrate"),
+   enter the size of the plate in meters (`0.45` for a competition plate), then
+   click its top edge and its bottom edge in the frame.
+   *Expected*: the card asks for one edge after the other and the second click
+   ends it: "Scale set: 0.450 m is N px", with a line between the two clicks.
+   Clicks less than 10 px apart are refused with a reason.
+   The **Lift** card below it chooses Squat, Bench press or Deadlift (mouse, or Tab then Enter), before tracking or afterwards in
    Results. Changing it afterwards counts the reps again at once and marks the
    files written before as out of date.
-5. **Track** — click "Track".
-   *Expected*: a live crosshair follows the bar frame by frame; the side
-   panel's events list appends entries (tracking started, any reseed
-   pauses/resumes); the guide advances to step 4 while running, then step 5
-   ("Review") once done.
+5. **Track** — click "Track the set" on the card, or "Track".
+   *Expected*: a live crosshair follows the bar frame by frame and the card
+   counts the reps so far; the events under "Technical details" get entries
+   (tracking started, any reseed pauses/resumes). At the end the card gives the
+   number of reps and the time, or the first thing to check. If the files can't
+   be written it says so and offers another folder.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default
    tracking continues by itself from the last tracked position.
    *Expected*: the events list logs "auto-resumed" and the run goes on. Then
    untick "Auto-resume on brief loss" (Tracking settings) and track again.
-   *Expected*: tracking pauses, the status turns to "paused" (yellow) and asks
-   for a new seed; clicking a new seed point on the paused frame + "Resume"
-   continues tracking and the events list logs the pause/resume.
+   *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
+   click on the bar in that picture goes on at once; "Search on" goes on
+   without a click, "Finish here" keeps what there is. The timeline marks the
+   place with "Bar lost".
 7. **CLI track** — run the headless command from a terminal, e.g.:
 
    ```bash
@@ -489,14 +495,12 @@ result.
    [docs/smoke/](docs/smoke/) for prior runs.
 9. **Auto bar finding (GUI)** — open a clip of a squat or deadlift (not yet
    seeded) and watch.
-   *Expected*: the banner shows "Finding the bar… N%" with Cancel; then
-   "Proposed bar (confidence N%). Confirm only if this is the bar." with the
-   lift below it and a ring on the plate, plus Confirm / Not the bar. Look at
-   it: is the ring on the moving plate, is the label readable, does the banner
-   fit on three rows? Confirm, calibrate, Track:
-   the reps should be counted pull-first for a deadlift. Also try Cancel
-   mid-search and "Not the bar" (click-to-seed should arm). *These GUI details
-   have not been verified by eye yet; record what you see.*
+   *Expected*: the card shows "Looking for your bar" with Cancel; then "Is this
+   your bar?" with a ring on the plate, plus "Yes, that's my bar" and "Not the
+   bar". Look at it: is the ring on the moving plate, is its label readable?
+   Say yes, set the scale, track: the reps should be counted pull-first for a
+   deadlift. Also try Cancel mid-search and "Not the bar" (click-to-seed should
+   arm).
 10. **CLI auto mode** — run `track` with no seed:
 
     ```bash

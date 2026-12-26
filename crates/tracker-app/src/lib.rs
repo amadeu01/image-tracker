@@ -24,6 +24,7 @@ pub mod probe_worker;
 mod recorded_paths;
 pub mod run_info;
 pub mod run_notes;
+pub mod save_error;
 pub mod screen_map;
 pub mod seek_source;
 mod stderr_tail;

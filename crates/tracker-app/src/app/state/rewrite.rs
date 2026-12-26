@@ -1,5 +1,5 @@
-//! Files of an earlier Calibration or lift, and "Rewrite CSV/JSON": writing
-//! the data exports again from the results on screen.
+//! Files of an earlier Calibration or lift, and "Update the files": writing the
+//! data exports again from the results on screen.
 
 use super::{AppState, EventLevel, ExportKind, Job};
 use crate::export_job;
@@ -40,15 +40,6 @@ impl Changed {
             (false, false) => None,
         }
     }
-
-    /// As in "The ... changed".
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Calibration => "calibration",
-            Self::Lift => "lift",
-            Self::Both => "calibration and the lift",
-        }
-    }
 }
 
 impl AppState {
@@ -72,7 +63,7 @@ impl AppState {
     pub fn exports_are_stale(&self) -> bool {
         let exported =
             self.exporting_kind() == Some(ExportKind::Auto) || !self.exported_files.is_empty();
-        let stale = self.data_change().is_some() || self.data_files_may_be_mixed();
+        let stale = self.data_change().is_some() || self.data_files_unsettled;
         self.results.is_some() && exported && stale
     }
 
@@ -81,9 +72,10 @@ impl AppState {
         self.changed_since(self.data_basis)
     }
 
-    /// The files on disk are out of date and no other job is running.
+    /// The files on disk are out of date and no other job is running. Files
+    /// that were not saved are written again with all the others instead.
     pub fn can_rewrite_data_files(&self) -> bool {
-        self.is_idle() && self.exports_are_stale()
+        self.is_idle() && self.exports_are_stale() && self.export_errors.is_empty()
     }
 
     /// Writes the CSV, JSON, reps and `.run.json` files again from the results
@@ -98,7 +90,6 @@ impl AppState {
         };
         let job = self.export_job_for(results);
         self.rewriting_basis = self.file_basis(results.lift);
-        self.export_errors.clear();
         self.data_files_unsettled = true;
         self.push_event(EventLevel::Info, "rewriting CSV/JSON".to_string());
         self.job = Job::Exporting {
@@ -107,17 +98,11 @@ impl AppState {
         };
     }
 
-    /// Whether the data files may be of two kinds, because the last rewrite of
-    /// them ended without writing every file.
-    pub fn data_files_may_be_mixed(&self) -> bool {
-        self.data_files_unsettled && self.exporting_kind() != Some(ExportKind::DataRewrite)
-    }
-
     /// What changed since the overlay video listed was made. Said only once
     /// the data files are up to date; until then the message about all the
     /// files covers it.
     pub fn overlay_change(&self) -> Option<Changed> {
-        let overlay = export_job::overlay_path(&self.video_path);
+        let overlay = export_job::overlay_path(&self.save_as());
         if self.exports_are_stale() || !self.exported_files.contains(&overlay) {
             return None;
         }
@@ -142,7 +127,7 @@ impl AppState {
     /// Writes `.run.json` alone, at once: who chose the lift can change while
     /// the lift, and with it every other file, stays the same.
     pub(super) fn update_run_file(&mut self) {
-        let path = run_info::sidecar_path(&self.video_path);
+        let path = run_info::sidecar_path(&self.save_as());
         if !self.exported_files.contains(&path) || self.exports_are_stale() {
             return;
         }
@@ -150,8 +135,8 @@ impl AppState {
             return;
         };
         if let Err(e) = run_info::write_run_info(&path, &info) {
-            self.export_errors.push(e.clone());
-            self.note_error(e);
+            self.note_error(e.to_string());
+            self.export_errors.push(e);
         }
     }
 

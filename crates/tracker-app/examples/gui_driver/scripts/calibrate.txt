@@ -1,5 +1,6 @@
 # Calibrate on 100 px of the plate as 0.45 m: results read in metres. The
-# table prints no unit, so check the scale, and that no px/s is left.
+# table prints no unit, so check the scale, and that no px/s is left. The
+# second click ends the measuring.
 waitfor Place Seed
 frame 300
 click Place Seed
@@ -8,16 +9,18 @@ video 243,120
 waitfor seed: (243
 click Calibrate
 waitfor length (m):
+waitfor Click the top edge of the plate
 video 190,120
-wait 0.3
+waitfor Now click the bottom edge
 video 290,120
-waitgone 0 of 2 points
-waitgone 1 of 2 points
+waitfor calibration: 222.2 px/m
+waitgone Calibrating
 shot 1-calibrated
 click Track
 waitfor Re-track
 waitfor 222.2 px/m
 waitgone px/s
-waitgone Calibration not set
+waitgone Speeds are in pixels
 shot 2-results-in-metres
-waitfor Exports written next
+waitfile clip.overlay.mp4
+waitgone Saving your files

@@ -41,11 +41,12 @@ fn check_panels(ctx: &egui::Context, app: &mut TrackerApp, missing: &mut Vec<Str
     for _ in 0..3 {
         let out = ctx.run(input.clone(), |ctx| {
             toolbar::show(ctx, app);
-            banner::show(ctx, app.state.as_mut());
+            let card = guidance::guidance(app);
+            guidance::step_strip::show(ctx, app, &card);
             bottom_bar::show_status_bar(ctx, app.state.as_ref(), None);
             bottom_bar::show_scrub_bar(ctx, app.state.as_mut());
             thumbnail_panel::show(ctx, app);
-            side_panel::show(ctx, app.state.as_mut());
+            side_panel::show(ctx, app, &card);
             video_panel::show(app, ctx);
         });
         for s in &out.shapes {
@@ -189,7 +190,7 @@ fn escaped_chars(code: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
-/// Tooltips, opened guide steps and rare states never reach the shapes above,
+/// Tooltips, opened sections and rare states never reach the shapes above,
 /// so this reads the UI's own source. Code is ASCII apart from its literals,
 /// and each of those must be drawable by the proportional font, which is the
 /// one that draws them unless a widget asks for monospace.

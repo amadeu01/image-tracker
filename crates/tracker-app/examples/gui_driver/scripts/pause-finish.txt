@@ -23,4 +23,5 @@ waitfor 0:09.8
 still 1
 wait 0.5
 shot 2-finished
-waitfor Exports written next
+waitfile clip.overlay.mp4
+waitgone Saving your files

@@ -3,16 +3,14 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::test_support::{deadlift_bar_path, rendered_text, state_in_review};
+use super::super::test_support::{card, deadlift_bar_path, rendered_text, state_in_review};
 use super::*;
 use crate::run_info::{read_run_info, ChosenBy};
 use crate::test_clips::TempDir;
 
-const DATA_NOTE: &str = "The lift changed after these files were written.";
-const OVERLAY_NOTE: &str = "The overlay video still uses the earlier lift, so its rep marks can \
-                            differ. Re-track to update it.";
-const CLIPS_NOTE: &str = "The rep clips still use the earlier lift. Export all rep clips again \
-                          to update them.";
+const DATA_NOTE: &str = "You changed the lift after they were saved.";
+const OVERLAY_NOTE: &str = "The overlay video is out of date";
+const CLIPS_NOTE: &str = "The rep clips are out of date";
 
 fn finish(state: &mut AppState) {
     let started = Instant::now();
@@ -80,7 +78,7 @@ fn a_changed_lift_marks_the_files_and_a_rewrite_brings_them_up_to_date() {
     state.choose_lift(LiftType::Deadlift);
     assert_eq!(state.data_change(), Some(Changed::Lift));
     assert!(shows(&mut state, DATA_NOTE));
-    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(shows(&mut state, "Update the files"));
     assert!(!shows(&mut state, OVERLAY_NOTE), "one message is enough");
     assert_eq!(read(&reps), before, "nothing is written before the button");
 
@@ -138,7 +136,7 @@ fn rep_clips_of_an_earlier_lift_are_said_to_be_out_of_date() {
     finish(&mut state);
     state.start_rep_clip_export();
     finish(&mut state);
-    state.export_errors.clear();
+    state.clip_errors.clear();
     assert!(!shows(&mut state, CLIPS_NOTE));
 
     state.choose_lift(LiftType::Squat);
@@ -157,19 +155,20 @@ fn rep_clips_left_by_an_earlier_run_are_still_warned_about() {
     finish(&mut state);
     state.start_rep_clip_export();
     finish(&mut state);
-    state.export_errors.clear();
+    state.clip_errors.clear();
     assert!(!state.rep_clips_are_of_an_earlier_run());
 
     // As a finished Re-track does.
     let results = state.results.clone().expect("results");
     state.start_export(&results);
     finish(&mut state);
-    assert!(shows(
-        &mut state,
-        "The rep clips are from the earlier run. Export all rep clips again to update them."
-    ));
-
+    assert!(state.rep_clips_are_of_an_earlier_run());
     state.export_errors.clear();
+    state.exported_files.clear();
+    let told = card(&mut state);
+    assert_eq!(told.title, CLIPS_NOTE);
+    assert_eq!(told.text, "They are from the earlier run.");
+
     state.start_rep_clip_export();
     finish(&mut state);
     assert!(!state.rep_clips_are_of_an_earlier_run());
@@ -183,8 +182,7 @@ fn both_changes_are_named() {
     state.calibration = None;
     state.rebuild_results();
     assert_eq!(state.data_change(), Some(Changed::Both));
-    assert!(shows(
-        &mut state,
-        "The calibration and the lift changed after these files were written."
-    ));
+    let told = card(&mut state);
+    let files = "Your saved files are out of date".to_string();
+    assert!(told.problems().contains(&files), "{told:?}");
 }

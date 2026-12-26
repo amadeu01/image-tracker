@@ -3,7 +3,7 @@
 waitfor Place Seed
 waitpicture
 # The bar the app proposes is marked in the picture.
-waitfor Confirm
+waitfor Yes, that's my bar
 waitpicture
 onpicture Proposed bar
 shot 0-proposal
@@ -19,18 +19,18 @@ video 243,120
 waitfor seed: (243
 click Track
 waitfor Re-track
-waitfor Exports written next
+waitfile clip.overlay.mp4
+waitgone Saving your files
 stat REPS = 3
 waitfor 0:17.0–0:19.8
 shot 3-bench-reps
 click Deadlift
 # Counted again at once: a pull and its lowering are other frames.
 waitgone 0:17.0–0:19.8
-waitfor The lift changed after these files were written.
-waitfor Rewrite CSV/JSON
+waitfor Your saved files are out of date
 shot 4-deadlift-recounted
-click Rewrite CSV/JSON
-waitgone Rewrite CSV/JSON
-waitfor The overlay video still uses the earlier lift
+click Update the files
+waitgone Update the files
+waitfor The overlay video is out of date
 waitfile clip.run.json
 shot 5-rewritten

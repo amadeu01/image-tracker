@@ -91,7 +91,8 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // text first, even when press and release share a frame.
                 let mut seed_clicked = false;
                 let mut calibrate_clicked = false;
-                let label = if state.mode() == Mode::PlacingSeed {
+                let selected = state.mode().places_the_bar();
+                let label = if selected {
                     "Placing Seed"
                 } else {
                     "Place Seed"
@@ -99,7 +100,6 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 // Disabled while a seed click would be refused (a run in
                 // progress, or the benchmark); `toggle_placing_seed` also
                 // refuses to arm in those states, covering the S key.
-                let selected = state.mode() == Mode::PlacingSeed;
                 if greyable(
                     ui,
                     can_edit_seed,
@@ -158,13 +158,18 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                     state.toggle_calibrating();
                 }
 
-                if let Mode::Calibrating {
-                    known_length_meters,
-                    ..
-                } = state.mode()
-                {
+                // It also corrects the length once both points are placed.
+                let length = match state.mode() {
+                    Mode::Calibrating {
+                        known_length_meters,
+                        ..
+                    } => Some(known_length_meters),
+                    _ if can_edit_cal => state.scale().map(|(meters, _)| meters),
+                    _ => None,
+                };
+                if let Some(length) = length {
                     ui.label("length (m):");
-                    let mut meters = known_length_meters;
+                    let mut meters = length;
                     if ui
                         .add(
                             egui::DragValue::new(&mut meters)
@@ -193,23 +198,11 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                 ui.separator();
 
                 if paused {
-                    let ready = state
-                        .seed()
-                        .map(|s| Some(s.frame_index) == state.tracking_run().last_frame_index)
-                        .unwrap_or(false);
                     ui.colored_label(
                         palette::status_color(dark_mode, StatusKind::Warn),
                         "Reseed:",
                     )
-                    .on_hover_text("tracking paused: click a new seed on the frame, then Resume");
-                    if greyable(ui, ready, egui::Button::new("Resume"))
-                        .on_hover_text(
-                            "resume tracking from the new seed you just placed on the paused frame",
-                        )
-                        .clicked()
-                    {
-                        state.resume_tracking();
-                    }
+                    .on_hover_text("tracking paused: click the bar and tracking goes on from there");
                     let can_continue = state.can_continue_from_last_position();
                     if greyable(ui, can_continue, egui::Button::new("Continue"))
                         .on_hover_text(

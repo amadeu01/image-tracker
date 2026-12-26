@@ -1,6 +1,6 @@
 //! Pure(ish) app state (task 2.3, split out in 7.2; further split by concern
 //! in 20.1): current frame index, mode, Seed/Calibration, tracking run
-//! reducer, and the guide/status/events data the side panel (7.2) renders.
+//! reducer, and the status/events data the side panel (7.2) renders.
 //! No egui `Context` dependency, so all of this is unit-testable directly.
 //!
 //! Task 20.1 split this file (2708 lines, `AppState` 27 public fields /
@@ -14,9 +14,9 @@
 //! methods (`place_seed`, `start_tracking`, `confirm_proposal`, …), so the
 //! single-job invariant on `job` cannot be bypassed. See each
 //! submodule's doc comment for exactly what it holds; this file keeps the
-//! struct itself, construction, and the cross-cutting status/banner/session
+//! struct itself, construction, and the cross-cutting status/session
 //! plumbing that legitimately touches every area at once (`current_step`,
-//! `phase`, `banner_text`, `status_line`, `note_*`, New Session, Re-track).
+//! `phase`, `status_line`, `note_*`, New Session, Re-track).
 //!
 //! Every public name the old flat `state.rs` exported is re-exported here,
 //! so `super::state::X` paths elsewhere in `app/` (and the `pub use` from
@@ -25,9 +25,11 @@
 mod benchmark;
 mod jobs;
 mod lift;
+mod lost_moments;
 mod proposal;
 mod review;
 mod rewrite;
+mod saving;
 mod session;
 mod settings;
 mod shutdown;
@@ -38,16 +40,18 @@ mod units_tests;
 
 pub use crate::clip_time::format_clip_time;
 pub use jobs::{ExportKind, Job};
-pub use review::{DisplayMode, SessionResults};
+pub use review::{DisplayMode, ResultsQuality, SessionResults};
 pub(in crate::app) use rewrite::Changed;
+pub(in crate::app) use saving::UnusedFolder;
 pub use session::{Mode, Seed, WorkflowStep, DEFAULT_CALIBRATION_LENGTH_METERS};
 pub use settings::{effective_patch_radius, TrackingSettings, PATCH_RADIUS_RANGE};
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::ffprobe::VideoMetadata;
+use crate::save_error::SaveError;
 use crate::tracking::TrackingRunState;
 
 /// Severity of an [`AppEvent`], used by the side panel to color the events
@@ -77,11 +81,11 @@ pub struct AppEvent {
 const MAX_EVENTS: usize = 8;
 
 /// The workflow's live phase (task 10.8), a finer-grained sibling of
-/// `WorkflowStep`: `WorkflowStep` says which guide step is current,
+/// `WorkflowStep`: `WorkflowStep` says how far the work has come,
 /// `Phase` additionally carries the *progress within* the Track step (frame
 /// N/M) and distinguishes "still walking frames" from "run finished, now
 /// deriving velocity/reps/metrics from the path" — the two are visually
-/// identical in `WorkflowStep::Track` but the status bar/banner (10.7)
+/// identical in `WorkflowStep::Track` but the status bar and the card
 /// should say something different for each.
 ///
 /// `ComputingMetrics` is honest-but-brief by construction: `poll_tracking`
@@ -144,13 +148,13 @@ pub struct AppState {
     /// Set from the start of a rewrite until one writes every file: until
     /// then the data files may not match each other.
     data_files_unsettled: bool,
-    /// The two points of the most recently completed calibration pair
-    /// (success or failure), so the UI can draw a line between them even
-    /// after the pair has reset for a potential third click.
+    /// The two clicks that gave the Calibration, for the line between them. A
+    /// pair that gives none leaves the line before it.
     last_calibration_segment: Option<(tracker_core::Point, tracker_core::Point)>,
-    /// Bottom status bar text; errors surface here rather than panicking
-    /// (project rule — see PLAN.md 2.6).
-    status: String,
+    /// Why the last two clicks gave no Calibration, until the next click.
+    scale_error: Option<String>,
+    /// The person goes on without a Calibration.
+    scale_skipped: bool,
     // -- jobs.rs: tracking / export / benchmark background workers ------
     /// The one background job this `AppState` may be driving at a time
     /// (task 20.5's `Job` enum — see `jobs.rs`'s module doc comment).
@@ -203,12 +207,14 @@ pub struct AppState {
     // -- lift.rs: the person's lift, and what runs record ----------------
     /// The lift the person chose for this video; wins over `confirmed_lift`.
     chosen_lift: Option<tracker_core::LiftType>,
+    /// The person stays with the chosen lift although it found no reps.
+    lift_kept_without_reps: bool,
     /// What the automatic search said about the proposal behind the Seed.
     app_answer: Option<lift::AppAnswer>,
     /// How the run on screen was seeded, for its `.run.json`.
     run_start: Option<lift::RunStart>,
-    /// Why no proposal is on offer (pre-pass found nothing or failed), shown
-    /// in the banner until a seed exists.
+    /// Why no proposal is on offer (pre-pass found nothing or failed), until
+    /// a seed exists.
     prepass_notice: Option<String>,
     /// Live rep count (task 10.8), recomputed from the partial path every
     /// `LIVE_REP_RECOMPUTE_INTERVAL` processed frames while a run is active
@@ -250,10 +256,20 @@ pub struct AppState {
     /// (`start_export`) or the session resets (`start_new_session`), so it
     /// never shows a stale file from a previous run/video.
     exported_files: Vec<PathBuf>,
-    /// Export errors encountered during the current run's export job, surfaced
-    /// directly in the Results card and banner rather than only in the
-    /// collapsed Events feed.
-    export_errors: Vec<String>,
+    /// Every file written for this video since it was opened, in any folder:
+    /// writing it again replaces nothing of the person's.
+    written_files: HashSet<PathBuf>,
+    /// Why data files or the overlay video of the run on screen were not
+    /// saved. Only an export that writes all of them again ends this.
+    export_errors: Vec<SaveError>,
+    /// The same for the rep clips, which are cut on their own.
+    clip_errors: Vec<SaveError>,
+    /// The rep clips are cut as soon as the running export ends.
+    clips_follow: bool,
+    /// Where the files go, once chosen: they could not be saved by the video.
+    export_folder: Option<PathBuf>,
+    /// Another folder that was chosen and is not used.
+    unused_folder: Option<UnusedFolder>,
     // -- review.rs: results display/selection ----------------------------
     /// The toolbar's Live/Results pill selection (task 13.1). Defaults to
     /// `Results` — a freshly opened video has no live run active yet, and
@@ -313,7 +329,8 @@ impl AppState {
             clips_of_earlier_run: false,
             data_files_unsettled: false,
             last_calibration_segment: None,
-            status: String::new(),
+            scale_error: None,
+            scale_skipped: false,
             job: Job::Idle,
             tracking_run: TrackingRunState::default(),
             bar_path: None,
@@ -326,6 +343,7 @@ impl AppState {
             proposal: None,
             confirmed_lift: tracker_core::LiftType::Unknown,
             chosen_lift: None,
+            lift_kept_without_reps: false,
             app_answer: None,
             run_start: None,
             prepass_notice: None,
@@ -337,7 +355,12 @@ impl AppState {
             benchmark_rows: None,
             benchmark_tested: None,
             exported_files: Vec::new(),
+            written_files: HashSet::new(),
             export_errors: Vec::new(),
+            clip_errors: Vec::new(),
+            clips_follow: false,
+            export_folder: None,
+            unused_folder: None,
             display_mode: DisplayMode::Results,
             selected_rep: None,
             rep_clip: None,
@@ -366,14 +389,17 @@ impl AppState {
         self.bar_path = None;
         self.results = None;
         self.export_errors.clear();
+        self.clip_errors.clear();
+        self.unused_folder = None;
         self.live_reps = None;
         self.live_summary = None;
         self.selected_rep = None;
         self.rep_clip = None;
         self.playback_error = None;
+        self.lift_kept_without_reps = false;
     }
 
-    /// The workflow step the guide should currently highlight (task 7.2):
+    /// How far the work has come (task 7.2):
     /// no Seed yet → `PlaceSeed`; Seed placed, no active/finished run →
     /// `Calibrate` (optional — needed only for m/s output); a run
     /// active/paused → `Track`; a finished `BarPath` → `Review`.
@@ -409,96 +435,6 @@ impl AppState {
             };
         }
         Phase::Idle
-    }
-
-    /// Instruction banner text for the mode strip between the toolbar and
-    /// the video (task 10.7): tells the user what clicking will currently
-    /// do and, for Calibrate, how many of the two points they've placed so
-    /// far. Pure function of `self` — no egui dependency — so it's directly
-    /// unit-testable; `mod.rs`'s banner strip just renders whatever this
-    /// returns with a mode-appropriate background color.
-    pub fn banner_text(&self) -> String {
-        // Phase takes priority over mode once a run exists: `mode` is
-        // whatever click-handler is currently armed (often stale — e.g.
-        // still `PlacingSeed` from before Track was clicked, or reset to
-        // `PlacingSeed` by a reseed-pause), but once tracking/results exist
-        // that's what the user actually needs to hear about.
-        match self.phase() {
-            Phase::TrackingPath { frame, total } => {
-                return if total > 0 {
-                    format!("Tracking bar path… frame {frame}/{total}")
-                } else {
-                    format!("Tracking bar path… frame {frame}")
-                };
-            }
-            Phase::ComputingMetrics => return "Computing metrics…".to_string(),
-            // Calibrating a finished run needs the click instructions below.
-            Phase::Review if !matches!(self.mode, Mode::Calibrating { .. }) => {
-                if let Some(why) = self.playback_error() {
-                    return format!("Could not play the rep clip: {why}");
-                }
-                if let Some(kind) = self.exporting_kind() {
-                    let what = match kind {
-                        ExportKind::Auto => "Exporting CSV/JSON & overlay video…",
-                        ExportKind::RepClips => "Exporting rep clips…",
-                        ExportKind::DataRewrite => "Rewriting CSV/JSON…",
-                    };
-                    if let Some(first_err) = self.export_errors.first() {
-                        return format!("Done — {what} (error: {first_err})");
-                    }
-                    return format!("Done — results in the panel. {what}");
-                }
-                if let Some(first_err) = self.export_errors.first() {
-                    return format!("Done — results in the panel. Export failed: {first_err}");
-                }
-                return "Done — results in the panel. Exports written next to your video."
-                    .to_string();
-            }
-            Phase::Review | Phase::Idle => {}
-        }
-        if let Some(text) = self.prepass_banner_text() {
-            // What a click does stays said while the search runs, under a
-            // bar not yet looked at, and over a calibration under way.
-            let keep = match self.mode {
-                Mode::ViewOnly => false,
-                Mode::PlacingSeed => self.is_finding_bar() || self.proposal_unseen(),
-                Mode::Calibrating { .. } => self.proposal().is_none() || self.proposal_unseen(),
-            };
-            if keep {
-                return format!("{text}\n{}", self.mode_banner_text());
-            }
-            return text;
-        }
-        self.mode_banner_text()
-    }
-
-    /// What a click on the video does now.
-    fn mode_banner_text(&self) -> String {
-        match self.mode {
-            Mode::PlacingSeed => {
-                "Click the barbell — ideally the plate hub / marker. The tracker will follow it."
-                    .to_string()
-            }
-            Mode::Calibrating { first_point, .. } => {
-                let placed = if first_point.is_some() { 1 } else { 0 };
-                format!(
-                    "Click one edge of a plate, then the opposite edge, then set its real size \
-                     in the length (m) field above (competition plate = {DEFAULT_CALIBRATION_LENGTH_METERS:.3} m). \
-                     {placed} of 2 points placed."
-                )
-            }
-            Mode::ViewOnly => {
-                if let (Some(_), Some(why)) = (self.seed, self.busy_hint()) {
-                    format!("Seed placed. Track is {why}.")
-                } else if self.seed.is_some() {
-                    "Ready to track. Click Track when you're ready \
-                     (Calibrate first if you want m/s output)."
-                        .to_string()
-                } else {
-                    "Scrub to a frame where the bar is visible, then click Place Seed.".to_string()
-                }
-            }
-        }
     }
 
     /// Records that a new video was just opened (task 10.5 — "Open video…"
@@ -568,7 +504,9 @@ impl AppState {
     pub fn status_line(&self) -> String {
         let mode = match self.mode {
             Mode::ViewOnly => "view".to_string(),
-            Mode::PlacingSeed => "placing seed (click frame)".to_string(),
+            Mode::PlacingSeed | Mode::PlacingSeedEarlier => {
+                "placing seed (click frame)".to_string()
+            }
             Mode::Calibrating { first_point, .. } => match first_point {
                 Some(_) => "calibrating (click 2nd point)".to_string(),
                 None => "calibrating (click 1st point)".to_string(),
@@ -652,12 +590,13 @@ impl AppState {
         self.seed = None;
         self.calibration = None;
         self.last_calibration_segment = None;
+        self.scale_error = None;
+        self.scale_skipped = false;
         self.suggested_tracker = None;
         self.clear_seed_proposal_state();
         self.clear_run_outputs();
         self.mode = Mode::ViewOnly;
         self.display_mode = DisplayMode::Results;
-        self.status.clear();
         self.events.clear();
         self.exported_files.clear();
         self.benchmark_rows = None;
@@ -721,7 +660,7 @@ mod tests {
         );
     }
 
-    use super::test_support::meta;
+    use super::test_support::{card, meta, rendered_text, start_run};
     use super::*;
 
     #[test]
@@ -777,9 +716,10 @@ mod tests {
         assert!(state.status_line().contains("seed: none"));
 
         state.toggle_placing_seed();
+        assert!(state.status_line().contains("placing seed"));
         state.place_seed(tracker_core::Point::new(4.0, 5.0));
         let line = state.status_line();
-        assert!(line.contains("placing seed"));
+        assert!(line.contains("view"), "the click ends the mode");
         assert!(line.contains("4.0"));
         assert!(line.contains("5.0"));
     }
@@ -831,8 +771,8 @@ mod tests {
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
         );
-        state.toggle_placing_seed();
         for i in 0..(MAX_EVENTS + 5) {
+            state.set_mode(Mode::PlacingSeed);
             state.place_seed(tracker_core::Point::new(i as f64, 0.0));
         }
         assert_eq!(state.events.len(), MAX_EVENTS);
@@ -975,58 +915,59 @@ mod tests {
         assert_eq!(reopened.current_step(), WorkflowStep::PlaceSeed);
     }
 
-    // -- Task 10.7: instruction banners --------------------------------------
+    // -- What the card says --------------------------------------------------
 
     #[test]
-    fn banner_text_prompts_for_seed_before_one_is_placed() {
+    fn the_card_prompts_for_seed_before_one_is_placed() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
         );
         state.toggle_placing_seed();
-        assert!(state.banner_text().contains("Click the barbell"));
+        assert_eq!(card(&mut state).title, "Click the end of your bar");
     }
 
     #[test]
-    fn banner_text_shows_calibration_progress_across_both_clicks() {
+    fn the_card_shows_calibration_progress_across_both_clicks() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
         );
+        let clicked = |state: &mut AppState| card(state).plate.map(|p| p.edges_clicked);
         state.toggle_calibrating();
-        let before = state.banner_text();
-        assert!(before.contains("0 of 2 points placed"));
-        assert!(before.contains("0.450"));
+        assert_eq!(clicked(&mut state), Some(0));
 
         state.place_calibration_point(tracker_core::Point::new(0.0, 0.0));
-        let after_first = state.banner_text();
-        assert!(after_first.contains("1 of 2 points placed"));
+        assert_eq!(clicked(&mut state), Some(1));
 
         state.place_calibration_point(tracker_core::Point::new(100.0, 0.0));
-        // Third click restarts the pair (see `third_click_restarts_the_pair`).
-        let after_second = state.banner_text();
-        assert!(after_second.contains("0 of 2 points placed"));
+        assert_eq!(clicked(&mut state), None, "done: the bar is next");
+        assert_eq!(card(&mut state).title, "Click the end of your bar");
     }
 
     #[test]
-    fn calibration_banner_points_at_the_length_field_above_it() {
+    fn the_calibration_card_holds_the_length_field() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
         );
         state.toggle_calibrating();
-        let text = state.banner_text();
-        assert!(text.contains("length (m) field above"), "{text}");
-        assert!(!text.contains("below"), "{text}");
+        assert_eq!(card(&mut state).plate.map(|p| p.meters), Some(0.450));
+        let texts = rendered_text(&mut state);
+        for wanted in ["Plate size in metres", "0.450"] {
+            assert!(texts.iter().any(|t| t == wanted), "{wanted}: {texts:?}");
+        }
     }
 
     #[test]
-    fn banner_text_shows_tracking_progress_with_frame_and_total() {
+    fn the_card_shows_tracking_progress_with_frame_and_total() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(120)),
         );
-        state.tracking_run = TrackingRunState::started();
+        state.toggle_placing_seed();
+        assert!(state.place_seed(tracker_core::Point::new(0.0, 0.0)));
+        let _tx = start_run(&mut state);
         state
             .tracking_run
             .apply(tracking::TrackingMessage::Progress {
@@ -1035,21 +976,22 @@ mod tests {
                 source: tracker_core::Source::Tracked,
                 state: tracker_core::SessionState::Tracking,
             });
-        let text = state.banner_text();
-        assert!(text.contains("42"));
+        let card = card(&mut state);
+        assert_eq!(card.title, "0 reps so far");
         // Total is the last valid 0-based frame index (frame_count - 1),
-        // matching the bottom status bar's "frame N/M" (task 15.1: the
-        // banner used to show the raw frame count, one higher).
-        assert!(text.contains("119"));
-        assert!(!text.contains("120"));
-        assert!(text.to_lowercase().contains("tracking"));
+        // matching the bottom status bar's "frame N/M".
+        assert_eq!(card.progress, Some(42.0 / 119.0));
     }
 
     #[test]
-    fn banner_text_reports_done_once_review_results_are_ready() {
-        let state = test_support::state_in_review();
-        assert!(state.banner_text().contains("Done"));
-        assert!(state.banner_text().contains("Exports"));
+    fn the_card_reports_done_once_review_results_are_ready() {
+        let mut state = test_support::state_in_review();
+        state.choose_lift(tracker_core::LiftType::Squat);
+        state.exported_files = vec![PathBuf::from("/nonexistent-tracker-test/x.csv")];
+        state.data_basis = state.file_basis(tracker_core::LiftType::Squat);
+        let card = card(&mut state);
+        assert_eq!(card.kind, crate::app::guidance::Kind::Done);
+        assert!(card.text.contains("The files are saved"), "{}", card.text);
     }
 
     #[test]

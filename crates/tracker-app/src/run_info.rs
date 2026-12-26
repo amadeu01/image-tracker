@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tracker_core::LiftType;
 
+use crate::save_error::SaveError;
+
 /// Who had the last say on the lift. Sidecars from before this was written
 /// down were all the app's own answer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,11 +60,10 @@ pub fn sidecar_path(sibling_file: &Path) -> PathBuf {
     sibling_file.with_extension("run.json")
 }
 
-pub fn write_run_info(path: &Path, info: &RunInfo) -> Result<(), String> {
+pub fn write_run_info(path: &Path, info: &RunInfo) -> Result<(), SaveError> {
     let text = serde_json::to_string_pretty(info)
-        .map_err(|e| format!("failed to serialize run info: {e}"))?;
-    crate::partial_file::write_whole(path, &text)
-        .map_err(|e| format!("failed to write {}: {e}", path.display()))
+        .map_err(|e| SaveError::other(format!("failed to serialize run info: {e}")))?;
+    crate::partial_file::write_whole(path, &text).map_err(|e| SaveError::writing(path, &e))
 }
 
 /// `Ok(None)` when the sidecar does not exist (an older manual run).

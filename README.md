@@ -50,7 +50,7 @@ Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensiv
 ## How it works
 
 1. **Open your video** — a native window (egui) lets you scrub to the frame where the bar is visible.
-2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one). Or let the app propose it: it searches the clip for the moving plate, names the lift (squat / deadlift / unknown) and shows a ring for you to **Confirm** or reject ("Not the bar").
+2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one). Or let the app propose it: it searches the clip for the moving plate, names the lift (squat / deadlift / unknown) and shows a ring for you to accept ("Yes, that's my bar") or reject ("Not the bar").
 3. **Calibrate** — click both edges of a plate; competition plates are 450 mm (or type any known length).
 4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one, tracking resumes by itself from the last position; untick **Auto-resume on brief loss** to be asked to re-seed instead.
 5. **Get results** — overlay video with the traced path + legend, and CSV/JSON of positions & velocities.

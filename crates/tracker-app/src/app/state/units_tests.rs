@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::test_support::{one_rep_bar_path, rendered_text, state_in_review};
-use super::{AppState, SessionResults};
+use super::test_support::{card, one_rep_bar_path, press, rendered_text, state_in_review};
+use super::{AppState, ExportKind, SessionResults};
 use crate::test_clips::TempDir;
 
 fn calibrate(state: &mut AppState, meters: f64) {
@@ -41,7 +41,9 @@ fn every_rep_table_column_and_the_chart_say_their_unit() {
 fn state_with_stale_files(dir: &Path) -> (AppState, Vec<PathBuf>) {
     let mut state = state_in_review();
     state.calibration = None;
-    state.rebuild_results();
+    state.choose_lift(tracker_core::LiftType::Squat);
+    state.data_basis = state.file_basis(tracker_core::LiftType::Squat);
+    state.overlay_basis = state.data_basis;
     state.video_path = dir.join("lift.mp4");
     let files: Vec<PathBuf> = [
         "lift.csv",
@@ -126,9 +128,12 @@ fn a_rewrite_that_fails_says_so_and_the_files_stay_out_of_date() {
         "{:?}",
         state.export_errors()
     );
-    assert!(state.export_errors()[0].contains("lift.json"));
+    assert!(state.export_errors()[0].message.contains("lift.json"));
     assert!(state.exports_are_stale());
-    assert!(state.can_rewrite_data_files(), "it can be tried again");
+    assert!(!state.can_rewrite_data_files(), "Try again writes them all");
+    press(&mut state, "Try again");
+    assert_eq!(state.exporting_kind(), Some(ExportKind::Auto));
+    finish(&mut state);
 }
 
 #[test]
@@ -147,16 +152,14 @@ fn a_calibration_changed_during_the_rewrite_leaves_the_files_out_of_date() {
 fn the_rewrite_button_is_offered_only_while_the_files_are_out_of_date() {
     let dir = TempDir::new("rewrite-button");
     let (mut state, _) = state_with_stale_files(dir.path());
-    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(shows(&mut state, "Update the files"));
 
     state.start_data_rewrite();
     finish(&mut state);
-    assert!(!shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(!shows(&mut state, "Update the files"));
 }
 
-const OVERLAY_NOTE: &str = "The overlay video still uses the earlier calibration, so its rep \
-                            marks can differ. Re-track to update it.";
-const MIXED_NOTE: &str = "A rewrite failed, so these files may not match each other.";
+const OVERLAY_NOTE: &str = "The overlay video is out of date";
 
 #[test]
 fn after_a_rewrite_the_overlay_is_said_to_use_the_earlier_calibration() {
@@ -223,14 +226,13 @@ fn files_left_by_a_failed_rewrite_stay_out_of_date_until_one_succeeds() {
     state.set_calibration_length(1.0);
 
     assert!(state.exports_are_stale(), "the CSV holds 2 m values");
-    assert!(shows(&mut state, MIXED_NOTE));
-    assert!(shows(&mut state, "Rewrite CSV/JSON"));
+    assert!(shows(&mut state, "The files were not saved"));
+    assert!(shows(&mut state, "Choose another folder…"));
 
     std::fs::remove_dir(&files[1]).expect("remove");
-    state.start_data_rewrite();
+    press(&mut state, "Try again");
     finish(&mut state);
     assert!(!state.exports_are_stale());
-    assert!(!shows(&mut state, MIXED_NOTE));
 }
 
 #[test]
@@ -239,7 +241,8 @@ fn a_rewrite_that_is_still_running_is_not_said_to_have_failed() {
     let (mut state, _) = state_with_stale_files(dir.path());
     state.start_data_rewrite();
     assert!(state.is_exporting());
-    assert!(!shows(&mut state, MIXED_NOTE));
+    assert_eq!(card(&mut state).title, "Saving your files");
     finish(&mut state);
-    assert!(!shows(&mut state, MIXED_NOTE));
+    let problems = card(&mut state).problems();
+    assert!(!problems.contains(&"The files were not saved".to_string()));
 }

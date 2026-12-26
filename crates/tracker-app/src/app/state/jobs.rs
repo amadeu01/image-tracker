@@ -14,8 +14,9 @@
 use super::review::SessionResults;
 use super::{AppState, EventLevel, Mode};
 use crate::bench::{BenchmarkHandle, BenchmarkMessage};
-use crate::export_job::{self, ExportHandle, ExportMessage};
+use crate::export_job::ExportHandle;
 use crate::prepass_job::PrepassHandle;
+use crate::save_error::SaveError;
 use crate::tracking::{self, TrackingHandle, TrackingRunState};
 
 /// Distinguishes automatic full-run exports (CSV/JSON/overlay) from manual
@@ -91,9 +92,14 @@ impl AppState {
         &self.exported_files
     }
 
-    /// Errors reported by the current run's export job, if any.
-    pub fn export_errors(&self) -> &[String] {
+    /// Why data files or the overlay video of the current run were not saved.
+    pub fn export_errors(&self) -> &[SaveError] {
         &self.export_errors
+    }
+
+    /// Why rep clips of the current run were not saved.
+    pub fn clip_errors(&self) -> &[SaveError] {
+        &self.clip_errors
     }
 
     /// Live rep count while a run is active.
@@ -321,6 +327,10 @@ impl AppState {
             self.bar_path = self.tracking_run.bar_path.clone();
             self.job = Job::Idle;
             self.restore_run_seed();
+            // The click a lost run waited for is no longer asked for.
+            if self.mode.places_the_bar() {
+                self.mode = Mode::ViewOnly;
+            }
             if let Some(e) = &self.tracking_run.error {
                 self.push_event(EventLevel::Error, format!("tracking error: {e}"));
             } else {
@@ -504,100 +514,10 @@ impl AppState {
         any
     }
 
-    /// Kicks off the background auto-export job for a just-finished run
-    /// (task 10.3): overlay MP4 + CSV/JSON/reps exports, written next to
-    /// the source video. Fire-and-forget from the caller's perspective —
-    /// progress/errors surface as events via `poll_export`.
-    pub(super) fn start_export(&mut self, results: &SessionResults) {
-        let job = self.export_job_for(results);
-        self.exported_files.clear();
-        self.export_errors.clear();
-        self.data_basis = self.file_basis(results.lift);
-        self.overlay_basis = self.data_basis;
-        self.clips_of_earlier_run |= self.clips_basis.take().is_some();
-        self.data_files_unsettled = false;
-        self.push_event(EventLevel::Info, "auto-export started".to_string());
-        self.job = Job::Exporting {
-            handle: export_job::spawn_export(job),
-            kind: ExportKind::Auto,
-        };
-    }
-
-    /// What the exports of `results` are written from.
-    pub(super) fn export_job_for(&self, results: &SessionResults) -> export_job::ExportJob {
-        export_job::ExportJob {
-            video_path: self.video_path.clone(),
-            width: self.metadata.display_width(),
-            height: self.metadata.display_height(),
-            fps_num: self.metadata.fps_num,
-            fps_den: self.metadata.fps_den,
-            bar_path: results.bar_path.clone(),
-            calibration: self.calibration,
-            velocity: results.velocity.as_ref().ok().cloned(),
-            metrics: results.metrics.clone(),
-            reps: results.reps.clone(),
-            run_info: self.run_info(results.lift),
-        }
-    }
-
-    /// Drains any pending messages from the active export job, applying
-    /// each as an event. Returns `true` if at least one message was
-    /// processed (the caller should request a repaint). Mirrors
-    /// `poll_tracking`'s drain-then-react shape.
-    pub fn poll_export(&mut self) -> bool {
-        let Job::Exporting { handle, .. } = &self.job else {
-            return false;
-        };
-        let mut any = false;
-        let mut done = false;
-        let (messages, worker_gone) = handle.drain();
-        for msg in messages {
-            any = true;
-            match msg {
-                ExportMessage::Written(path) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.display().to_string());
-                    self.push_event(EventLevel::Info, format!("exported: {name}"));
-                    // A rewrite writes files that are listed already.
-                    if !self.exported_files.contains(&path) {
-                        self.exported_files.push(path);
-                    }
-                }
-                ExportMessage::Error(e) => {
-                    self.export_errors.push(e.clone());
-                    self.push_event(EventLevel::Error, format!("export failed: {e}"));
-                }
-                ExportMessage::Done => done = true,
-            }
-        }
-        if worker_gone && !done {
-            let e = "the export stopped unexpectedly".to_string();
-            self.push_event(EventLevel::Error, format!("export failed: {e}"));
-            self.export_errors.push(e);
-            (any, done) = (true, true);
-        }
-        if done {
-            self.finish_data_rewrite();
-            self.job = Job::Idle;
-            if self.export_errors.is_empty() {
-                self.push_event(EventLevel::Info, "exports written".to_string());
-            } else {
-                self.push_event(
-                    EventLevel::Warn,
-                    format!("export finished with {} error(s)", self.export_errors.len()),
-                );
-            }
-        }
-        any
-    }
-
     /// Sends a reseed command to a paused tracking worker, using the
-    /// current Seed (which must already be placed on the frame the run
-    /// paused at — the UI only enables the Resume action once that's
-    /// true). No-op if there's no active worker awaiting reseed or no Seed.
-    pub fn resume_tracking(&mut self) {
+    /// current Seed, which `place_seed` has put on the frame the run paused
+    /// at. No-op if there's no active worker awaiting reseed or no Seed.
+    pub(super) fn resume_tracking(&mut self) {
         if !self.is_awaiting_reseed() {
             return;
         }
@@ -765,8 +685,8 @@ impl AppState {
     /// and its `FfmpegFrameSource` still gets dropped/killed) but its
     /// eventual `Done`/`Error` message is simply never read, since `self.job`
     /// is reset to `Job::Idle` here rather than left for `poll_tracking` to
-    /// drain. Returns the app to seed placement with the Seed intact — the
-    /// user re-tracks from the same seed rather than re-placing it. No-op if
+    /// drain. The app is back before the run with the Seed intact — the user
+    /// re-tracks from the same seed rather than re-placing it. No-op if
     /// `can_discard_tracking` is false.
     pub fn discard_tracking(&mut self) {
         if !self.can_discard_tracking() {
@@ -778,7 +698,7 @@ impl AppState {
         self.job = Job::Idle;
         self.clear_run_outputs();
         self.restore_run_seed();
-        self.mode = Mode::PlacingSeed;
+        self.mode = Mode::ViewOnly;
         self.display_mode = super::DisplayMode::Results;
         tracing::info!("tracking discarded (user)");
         self.push_event(EventLevel::Warn, "tracking discarded".to_string());
@@ -790,11 +710,13 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::test_support::{
-        dummy_tracking_handle, meta, one_rep_bar_path, paint, state_in_review,
-        state_with_active_run,
+        card, dummy_tracking_handle, meta, one_rep_bar_path, paint, rendered_text, start_run,
+        state_in_review, state_with_active_run, TempVideo,
     };
     use super::*;
+    use crate::app::guidance::GuidanceAction;
     use crate::app::state::WorkflowStep;
+    use crate::export_job::ExportMessage;
     use crate::tracking::TrackingMessage;
 
     #[test]
@@ -861,7 +783,6 @@ mod tests {
         state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
         reseed_at(&mut state, 6);
         state.note_seed_suggestion(tracker_core::TrackerKind::Template);
-        state.resume_tracking();
         assert_eq!(state.seed.unwrap().frame_index, 6, "marker on the click");
         state
     }
@@ -889,6 +810,27 @@ mod tests {
             state.suggested_tracker(),
             Some(tracker_core::TrackerKind::Color)
         );
+    }
+
+    #[test]
+    fn a_click_on_the_lost_bar_goes_on_at_once_on_its_own_picture_only() {
+        let mut state = state_with_active_run();
+        state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+        state.tracking_run.last_frame_index = Some(6);
+        let start = state.seed;
+
+        // The worker goes on after the picture it stopped at, so the bar's
+        // place on another one is of no use to it.
+        reseed_at(&mut state, 4);
+        assert!(state.is_awaiting_reseed());
+        assert_eq!(state.current_frame, 6, "shown, to click there");
+        assert_eq!(state.seed, start);
+
+        reseed_at(&mut state, 6);
+        assert!(!state.is_awaiting_reseed());
+        assert!(state.is_actively_tracking());
+        assert_eq!(state.mode, Mode::ViewOnly);
+        assert_eq!(state.seed.unwrap().frame_index, 6);
     }
 
     #[test]
@@ -973,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn discard_tracking_tears_down_the_run_but_keeps_the_seed_and_returns_to_placing_seed() {
+    fn discard_tracking_tears_down_the_run_but_keeps_the_seed_and_arms_no_click() {
         let mut state = state_with_active_run();
         state.calibration = tracker_core::Calibration::new(
             tracker_core::Point::new(0.0, 0.0),
@@ -991,7 +933,7 @@ mod tests {
         assert!(state.bar_path.is_none());
         assert!(state.results.is_none());
         assert!(!state.is_paused());
-        assert_eq!(state.mode, Mode::PlacingSeed);
+        assert_eq!(state.mode, Mode::ViewOnly);
         // The whole point: seed survives so the user re-tracks without
         // re-placing it.
         assert_eq!(state.seed, seed_before);
@@ -1020,6 +962,7 @@ mod tests {
         );
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        state.toggle_placing_seed();
         assert_eq!(state.mode(), Mode::PlacingSeed);
         state.start_tracking();
         assert_eq!(state.mode(), Mode::ViewOnly);
@@ -1068,7 +1011,7 @@ mod tests {
     #[test]
     fn start_tracking_from_review_clears_previous_results_and_export_errors() {
         let mut state = state_in_review();
-        state.export_errors.push("previous error".to_string());
+        state.export_errors.push(SaveError::other("previous error"));
         assert!(state.results.is_some());
         state.start_tracking();
         assert!(state.results.is_none());
@@ -1087,25 +1030,54 @@ mod tests {
     }
 
     #[test]
-    fn banner_text_reports_exporting_and_export_errors_honestly() {
-        let mut state = state_in_review();
-        assert!(state.banner_text().contains("Exports written"));
+    fn a_run_finished_while_the_bar_is_lost_leaves_no_click_armed() {
+        let video = TempVideo::new("finished-while-lost");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        state.toggle_placing_seed();
+        state.place_seed(tracker_core::Point::new(1.0, 1.0));
+        state.settings.auto_resume_on_loss = false;
+        let tx = start_run(&mut state);
+        let lost = TrackingMessage::Progress {
+            video_frame_index: 21,
+            position: tracker_core::Point::new(1.0, 1.0),
+            source: tracker_core::Source::Interpolated,
+            state: tracker_core::SessionState::NeedsReseed,
+        };
+        tx.send(lost).unwrap();
+        state.poll_tracking();
+        assert!(state.click_places_the_bar(), "the click it waits for");
+        state.stop_tracking();
+        tx.send(TrackingMessage::Done(one_rep_bar_path())).unwrap();
+        state.poll_tracking();
+        assert!(state.results.is_some());
+        assert!(!state.click_places_the_bar());
+        assert_ne!(card(&mut state).title, "Click the end of your bar");
+    }
 
-        // While a rep-clip export job is still running, the banner must say
-        // "Exporting rep clips", not prematurely claim "Exports written".
+    #[test]
+    fn the_card_reports_exporting_and_export_errors_honestly() {
+        let mut state = state_in_review();
+        state.choose_lift(tracker_core::LiftType::Squat);
+        assert_eq!(card(&mut state).title, "1 rep in 0.7 s");
+
+        // While a rep-clip export job is still running, the panel must say
+        // "Exporting rep clips", not prematurely claim that it is done.
         state.start_rep_clip_export();
         assert!(state.is_exporting());
         assert_eq!(state.exporting_kind(), Some(ExportKind::RepClips));
+        assert_eq!(card(&mut state).title, "Saving your files");
+        let texts = rendered_text(&mut state);
         assert!(
-            state.banner_text().contains("Exporting rep clips"),
-            "got: {}",
-            state.banner_text()
+            texts.iter().any(|t| t.contains("Exporting rep clips")),
+            "{texts:?}"
         );
 
         // Once idle with an export error, surface the error directly.
         state.job = Job::Idle;
-        state.export_errors.push("disk full".to_string());
-        assert!(state.banner_text().contains("disk full"));
+        state.export_errors.push(SaveError::other("disk full"));
+        let told = card(&mut state);
+        assert_eq!(told.title, "The files were not saved");
+        assert_eq!(told.technical.as_deref(), Some("disk full"));
     }
 
     #[test]
@@ -1478,7 +1450,10 @@ mod tests {
         let mut state = state_exporting(vec![ExportMessage::Written(written.clone())]);
         assert!(state.poll_export(), "the UI must repaint");
         assert_eq!(state.exported_files(), [written], "queued messages first");
-        assert_eq!(state.export_errors(), ["the export stopped unexpectedly"]);
+        assert_eq!(
+            state.export_errors(),
+            [SaveError::other("the export stopped unexpectedly")]
+        );
         assert_eq!(
             errors(&state),
             ["export failed: the export stopped unexpectedly"]
@@ -1567,7 +1542,7 @@ mod tests {
     }
 
     #[test]
-    fn the_banner_does_not_offer_track_while_a_strategy_test_runs() {
+    fn the_card_does_not_offer_track_while_a_strategy_test_runs() {
         let mut state = AppState::new(
             PathBuf::from("/nonexistent-tracker-test/x.mp4"),
             meta(Some(10)),
@@ -1575,13 +1550,19 @@ mod tests {
         state.toggle_placing_seed();
         state.place_seed(tracker_core::Point::new(1.0, 1.0));
         state.set_mode(Mode::ViewOnly);
+        state.choose_lift(tracker_core::LiftType::Squat);
         state.start_strategy_benchmark();
+        let offers_track = |state: &mut AppState| {
+            let mut buttons = card(state).buttons.into_iter();
+            buttons.any(|(_, action)| action == GuidanceAction::Track)
+        };
+        assert!(!offers_track(&mut state));
         assert_eq!(
-            state.banner_text(),
-            "Seed placed. Track is available when the strategy test finishes."
+            card(&mut state).text,
+            "You can track the set when the test ends."
         );
 
         poll_until_idle(&mut state);
-        assert!(state.banner_text().starts_with("Ready to track."));
+        assert!(offers_track(&mut state));
     }
 }

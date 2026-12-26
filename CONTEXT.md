@@ -40,6 +40,15 @@ A run of frames where the Marker could not be detected (occlusion, blur, out of 
 ### Lost
 A terminal tracking state, distinct from a Gap's pause: the tracker keeps reporting a position (never misses) but its own identity confidence — the anchor score against the never-changing Seed patch — stays low for a sustained run of consecutive frames, meaning it has likely locked onto the wrong thing rather than merely losing sight of the object. Unlike a Gap's `NeedsReseed` pause, which recovers by re-placing the Seed at roughly the same spot, a headless run does not auto-resume out of Lost — doing so would just reseed from the same untrustworthy position. The run ends there with the honest partial Bar Path collected so far; a human can still manually reseed and continue. Lost detection is off by default: on the project's footage a correct track and a false lock score too alike to tell apart, so a run that has locked onto the wrong thing is not stopped.
 
+### Lost Moment
+A point in the clip where the bar was lost during a run: the first frame of a Gap, also of the one that a run was finished in. The person is asked to look at these, since the Bar Path may continue on something else.
+
+### Guidance Card
+The one place in the window that tells the person what the app is doing or what to do next. It has a kind: Your turn, Working, Check this, Stopped or Done. Of several things to say it shows the most important; the other problems are listed on it under "Also check".
+
+### Step
+One of the four parts of the work: Bar (the Seed and the Lift Type), Scale (the Calibration, which may be skipped), Track and Results.
+
 ### Preprocessor
 A noise-reduction filter (e.g. Gaussian blur, median) applied to image regions before matching. Must be applied identically to the Seed's reference patch and to every candidate region — reference and candidates must live in the same filtered space for scores to be comparable.
 
