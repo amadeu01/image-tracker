@@ -443,6 +443,8 @@ mod tests {
         let timebase = tracker_core::Timebase::new(30, 1).unwrap();
         let path = tracker_core::BarPath::new(&samples, &gaps, timebase, 0);
         state.results.as_mut().unwrap().bar_path = path;
+        // The card counts the marks on the timeline.
+        assert_eq!(state.lost_moments(), [1, 4, 6]);
         let lost = "Look at 3 moments".to_string();
         assert!(card(&mut state).problems().contains(&lost));
         // From a Seed placed by hand too.

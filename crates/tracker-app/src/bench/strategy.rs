@@ -440,7 +440,8 @@ pub(in crate::bench) mod tests {
             outcomes.extend([FrameOutcome::Miss].repeat(misses));
             let m = compute_metrics(&outcomes, 3);
             assert_eq!(m.misses, misses as u64);
-            assert_eq!((m.gaps, m.reseeds), (1, reseeds), "{misses} misses");
+            assert_eq!(m.gaps, 1, "{misses} misses");
+            assert_eq!(m.reseeds, reseeds, "{misses} misses");
         }
     }
 

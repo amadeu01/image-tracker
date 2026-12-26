@@ -978,8 +978,12 @@ mod tests {
     }
 
     #[test]
-    fn searching_on_leaves_the_wait_for_a_click() {
+    fn auto_resume_on_loss_defaults_to_true_and_continue_is_gated_on_needs_reseed() {
         let mut state = state_with_active_run();
+        assert!(state.settings().auto_resume_on_loss);
+        let events = state.events.len();
+        state.search_on();
+        assert_eq!(state.events.len(), events, "not paused for reseed yet");
         state
             .tracking_run
             .apply(tracking::TrackingMessage::Progress {
@@ -996,6 +1000,7 @@ mod tests {
                 source: tracker_core::Source::Interpolated,
                 state: tracker_core::SessionState::NeedsReseed,
             });
+        assert!(state.is_awaiting_reseed());
         state.set_mode(Mode::PlacingSeed);
         state.search_on();
         assert_eq!(state.mode(), Mode::ViewOnly);

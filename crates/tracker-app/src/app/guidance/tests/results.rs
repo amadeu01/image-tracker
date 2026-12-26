@@ -282,6 +282,21 @@ fn lost_for_good(starts: &[u64]) -> TrackerApp {
 }
 
 #[test]
+fn a_run_finished_while_the_bar_was_lost_does_not_say_it_was_found() {
+    // "Finish here" while the app waits for a click: the run stays at the loss.
+    let mut app = lost_for_good(&[5, 50]);
+    state(&mut app).tracking_run_mut().session_state = Some(SessionState::NeedsReseed);
+    says(
+        &app,
+        Kind::CheckThis,
+        "Look at 2 moments",
+        "The bar was lost there, and not found again after the last one. \
+         Reps after that are not counted.",
+        &["Go to the first one", "Track again"],
+    );
+}
+
+#[test]
 fn a_bar_that_was_not_found_again_is_not_said_to_be_found() {
     let app = lost_for_good(&[5, 50]);
     let card = says(
