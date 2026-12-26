@@ -81,7 +81,7 @@
             <span class="stat-lbl">strict TDD · pure domain core</span>
           </div>
           <div class="stat-chip">
-            <span class="stat-val">100% / 3.3 px</span>
+            <span class="stat-val">100% / 1.6 px</span>
             <span class="stat-lbl">graded accuracy vs hand-labelled Bar Point truth (v4)</span>
           </div>
           <div class="stat-chip">
@@ -102,7 +102,14 @@
         </div>
 
         <div class="callout-box" id="new">
-          <strong>New in version 0.9.0</strong>
+          <strong>New in version 0.9.1</strong>
+          <ul>
+            <li><strong>Squats with a pause count.</strong> With squat chosen or named, a stop of up to 10 seconds at the bottom no longer loses the rep.</li>
+            <li><strong>Fewer false reps.</strong> Choose squat or bench press, and stepping back from the rack or picking up the phone mostly no longer counts.</li>
+            <li><strong>A lost bar is noticed more often.</strong> The path then has a gap. Before, it went on along the background more often. The card says if the bar was found again.</li>
+            <li><strong>A closer path.</strong> On our two hand-labelled videos the mean error went from 3.7 to 0.7 and from 3.3 to 1.6 pixels, over the places where both versions have a point.</li>
+          </ul>
+          <strong>From version 0.9.0</strong>
           <ul>
             <li><strong>One card says what to do.</strong> It sits beside the video and always shows the next step.</li>
             <li><strong>Every problem has a way out.</strong> When the bar is lost, a video does not open or a file cannot be saved, the card says why and which button helps.</li>
@@ -115,7 +122,7 @@
             <li><strong>Live panel.</strong> Reps and speed appear while the app follows the bar.</li>
             <li><strong>Better results.</strong> Velocity loss, a chart and a clip of each rep.</li>
           </ul>
-          <p><strong>Check the count against your video.</strong> The app can start after your first rep, lose the bar, or miss squats with a pause at the bottom. Bench press was tried on only two videos so far. <a href="guide.html#counts">What we measured</a>. <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download it</a> or <a href="guide.html#first-video">read the manual</a>.</p>
+          <p><strong>Check the count against your video.</strong> The app can start after your first rep or lose the bar. Bench press was tried on only two videos so far. <a href="guide.html#counts">What we measured</a>. <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download it</a> or <a href="guide.html#first-video">read the manual</a>.</p>
         </div>
 
         <div class="shot-grid">
@@ -135,7 +142,7 @@
             <p>The app counts reps and shows the speed while it follows the bar.</p>
           </a>
           <a class="shot-card" href="guide.html#results-screen">
-            <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The app window after tracking, with the bar path over the video and the rep table. The card says: 8 reps in 31.0 s">
+            <img src="assets/video/guide-results.jpg" width="1280" height="820" loading="lazy" alt="The app window after tracking, with the bar path over the video and the rep table. The card says: 8 reps in 31.1 s">
             <h3>Read the results</h3>
             <p>Reps, set time, velocity loss, a table and a chart. The files are saved next to your video.</p>
           </a>
@@ -455,7 +462,7 @@
             <div class="mc-card good">
               <div class="mc-title" style="color:var(--vbt-green-bright);">ANCHOR-VETO + MOTION GATE</div>
               <div class="mc-big" style="color:var(--vbt-green-bright);">85% / 100%</div>
-              <div style="font-size:12px;color:var(--text-secondary);">on v3 (11/13 labels) / v4 (10/10); mean error 7.6 px and 3.3 px</div>
+              <div style="font-size:12px;color:var(--text-secondary);">on v3 (11/13 labels) / v4 (10/10); mean error 0.7 px and 1.6 px</div>
             </div>
           </div>
         </div>
@@ -601,8 +608,8 @@ cargo install --path crates/tracker-app</code></pre>
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Download the latest tarball for Linux (x86_64) or macOS (Apple Silicon)</span>
 <span class="tok-comment"># from https://github.com/amadeu01/image-tracker/releases/latest</span>
-tar xzf image-tracker-v0.9.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.9.0-aarch64-apple-darwin
+tar xzf image-tracker-v0.9.1-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.9.1-aarch64-apple-darwin
 
 <span class="tok-comment"># macOS note: release binaries are unsigned; clear Gatekeeper quarantine once:</span>
 xattr -d com.apple.quarantine ./tracker-app
