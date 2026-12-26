@@ -32,10 +32,10 @@ No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
 ## New in 0.9.1
 
-- **Squats with a pause count.** A stop at the bottom no longer loses the rep.
+- **Squats with a pause count.** With squat chosen or named, a stop of up to 10 seconds at the bottom no longer loses the rep.
 - **Fewer false reps.** Choose squat or bench press, and stepping back from the rack or picking up the phone mostly no longer counts.
-- **A lost bar is noticed.** The path now has a gap where the bar was lost. Before, it could go on along the background. The card says if the bar was found again.
-- **A closer path.** On our two hand-labelled videos the mean error went from 7.6 to 0.7 and from 3.3 to 1.6 pixels.
+- **A lost bar is noticed more often.** The path then has a gap. Before, it went on along the background more often. The card says if the bar was found again.
+- **A closer path.** On our two hand-labelled videos the mean error went from 3.7 to 0.7 and from 3.3 to 1.6 pixels, over the places where both versions have a point.
 
 From 0.9.0:
 

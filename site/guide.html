@@ -184,7 +184,7 @@ So look at the video, click the bar yourself if the app starts late, choose the 
 <h3 id="lift-squat">Squat <a class="anchor" href="#lift-squat" aria-label="Link to section: Squat">#</a></h3>
 <p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the lowest point to the highest, standing tall included.</p>
 <p><strong>The app by itself:</strong> finds the bar. It names a squat when the bar goes down and comes back up by at least one plate width. With less travel it asks: squat or bench press.</p>
-<p><strong>A rep:</strong> down, then up, at least 15 cm each way (40 pixels when no scale is set). A pause at the bottom is fine.</p>
+<p><strong>A rep:</strong> down, then up, at least 15 cm each way (40 pixels when no scale is set). A pause of up to 10 seconds at the bottom is fine.</p>
 <p><strong>What can go wrong:</strong></p>
 <ul>
 <li>You step back from the rack and go straight down, without standing still. The first rep can be missing.</li>
@@ -393,7 +393,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h3 id="quality">Gaps and reseeds <a class="anchor" href="#quality" aria-label="Link to section: Gaps and reseeds">#</a></h3>
 <ul>
 <li><strong>Gap:</strong> a stretch of frames where the app could not find the bar. A very short one (up to 5 frames) is filled in with a straight line. Those points are marked as <em>interpolated</em>, and they are orange in the overlay video. They are left out of the peak speed. In a longer one the path has no points at all, so a rep in that time is missing or cut short.</li>
-<li><strong>Reseed:</strong> the bar stayed lost for longer than that. Tracking went on when the app found the bar again, or when you clicked it.</li>
+<li><strong>Reseed:</strong> the bar stayed lost for longer than that. Tracking went on when the app found the bar again, or when you clicked it. If neither happened, the path ends there.</li>
 <li><strong>Interpolated:</strong> how many points of the path were filled in. The number turns to a warning colour above 20%.</li>
 </ul>
 <p>No gaps does not prove the path is right. The app can follow the wrong thing and be sure of it.</p>
@@ -412,7 +412,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <tr><td>2</td><td>0.87</td><td>0.67</td><td>+5.4%</td></tr>
 <tr><td>3</td><td>0.92</td><td>0.66</td><td>+3.5%</td></tr>
 <tr><td>4</td><td>0.88</td><td>0.63</td><td>&minus;1.4%</td></tr>
-<tr><td>5</td><td>0.92</td><td>0.64</td><td>&minus;0.3%</td></tr>
+<tr><td>5</td><td>0.92</td><td>0.63</td><td>&minus;0.3%</td></tr>
 <tr><td>6</td><td>0.90</td><td>0.59</td><td>&minus;6.9%</td></tr>
 <tr><td>7</td><td>0.89</td><td>0.58</td><td>&minus;9.6%</td></tr>
 <tr><td>8 (camera)</td><td>0.24</td><td>0.99</td><td>+54.9%</td></tr>
@@ -436,7 +436,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p>With that setting off, tracking waits when the bar is lost. The card says <strong>The bar is lost at 0:17.1</strong> (with your own time). Everything before that is kept.</p>
 <ul>
 <li><strong>You can see the bar:</strong> click the end of it in this picture, at the same spot as the first time. Tracking goes on at once. A click at the very edge of the picture does not work, and the card says so.</li>
-<li><strong>You cannot see the bar:</strong> press <strong>Search on</strong>. The app goes on looking by itself, and asks again only after it has found the bar. In the toolbar this button is called <strong>Continue</strong>.</li>
+<li><strong>You cannot see the bar:</strong> press <strong>Search on</strong>. The app goes on looking by itself. It does not ask again unless it finds the bar and then loses it again. In the toolbar this button is called <strong>Continue</strong>.</li>
 <li><strong>The set is over anyway:</strong> press <strong>Finish here</strong>.</li>
 </ul>
 <!-- VIDEO: reseed -->
@@ -772,7 +772,7 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <li><strong>One side-on view.</strong> It measures movement in the picture only. Movement towards or away from the camera is not measured.</li>
 <li><strong>Finding the bar and naming the lift are guesses.</strong> Check them. The counts are checked only by eye, on 18 clips. See <a href="#counts">what we measured</a>.</li>
 <li><strong>Bench press is never named by the app</strong> and was tried on only two videos.</li>
-<li><strong>A stop on the way up can end the rep there.</strong> Depth and speed are then those of the part before the stop.</li>
+<li><strong>A stop on the way up can end a squat or bench press rep there.</strong> Its speed is then that of the part before the stop.</li>
 <li><strong>Film from the side.</strong> When the phone is turned by more than about 20 degrees, squats can go missing, because the bar then seems to move sideways.</li>
 <li><strong>A step back that runs straight into the first squat</strong> can lose that rep. Stand still for a moment first.</li>
 <li><strong>The app can still leave the bar without a warning.</strong> It happens much less often than in version 0.9.0. You see it when you play the video with <strong>Full Path</strong>.</li>
