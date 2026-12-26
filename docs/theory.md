@@ -714,6 +714,36 @@ descent and would count the pause as ascent time — matching the metric
 definition this domain's target users (lifters, per the README) already
 expect from commercial VBT devices.
 
+**A rep goes up and down.** Not every way down and up in the picture is a rep:
+the lifter steps back from the rack, or the phone is picked up. These move the
+bar at least as much sideways. `rep.rs` therefore compares the sideways range of
+a squat or a bench press with its range up and down, and has a limit for the
+ratio `r` of the two:
+
+| | Expected in a side view | Limit | Phone may be turned by |
+|---|---|---|---|
+| Squat | recorded: up to 0.3, 0.5 where the point slipped | 1.0 | 28 degrees (18 at 0.5) |
+| Bench press | recorded: up to 0.5; at most 0.95, see below | 1.5 | 30 degrees (12 at 0.95) |
+
+- **The bench press has the wider limit because its bar moves in a curve**, from
+  over the shoulders to the chest. Larsen and others
+  ([2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC7862765/)) measured presses
+  of the largest load that can be lifted once: with a wide grip the bar was
+  0.125 m (SD 0.035) from its start horizontally and 0.338 m (SD 0.066)
+  vertically. That is a ratio of 0.37, and 0.95 for two standard deviations more
+  horizontally and less vertically. The other grips stay below that.
+- **A phone turned by an angle `a`** makes a ratio `r` of at most
+  `tan(atan(r) + a)`. The last column is the angle at which that reaches the
+  limit.
+- **A phone that looks at the bar from the front or the back** sees less of the
+  sideways movement, so the ratio falls. One that looks down from above sees
+  less of the way down: from 30 degrees above, the ratio is 1.15 times as large.
+- **Movement across a gap is left out** of both ranges: when the point is found
+  again somewhere else, the step between says nothing about the bar.
+- **The deadlift has no such limit.** Of the false pulls in the recorded paths
+  only one of five went further sideways than up, so it would remove little.
+  The deadlift has rules of its own for them (`segment_reps_for_lift`).
+
 ## 7. Strategy deep-dive
 
 Per-strategy reference for the four building blocks a Tracking Strategy

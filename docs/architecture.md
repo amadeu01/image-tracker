@@ -578,7 +578,9 @@ graph LR
   the tracked point (rule 2). Only a squat or a bench press keeps a rep in
   which the bar creeps during the pause at the bottom, measures a way up that
   gets stuck early from its lowest point, and has a limit of 10 s for that
-  pause (rule 3).
+  pause (rule 3). Only there, too, is a movement that goes too far sideways no
+  rep, such as a step back from the rack or the phone being picked up (rule 6;
+  the limits and their reasons are in [theory.md](theory.md), section 6).
 - **`tuning`** - the pure tuning-to-config mapping (`default_tracker_config`,
   `session_config`, `rep_segmentation_config`, ...), moved out of the app so
   the CLI, GUI and bench build configs through one place.
