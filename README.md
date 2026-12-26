@@ -25,23 +25,35 @@ Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 o
 No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
 <p align="center">
-  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and the velocity chart" width="880"/></a>
+  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and a card that says 8 reps in 31.0 s" width="880"/></a>
 </p>
 
 **[Download the latest release](https://github.com/amadeu01/image-tracker/releases/latest)** (macOS on Apple Silicon, Linux x86_64) · **[App manual with videos](https://amadeu01.github.io/image-tracker/guide.html#first-video)** · **[Command line manual](https://amadeu01.github.io/image-tracker/guide.html#cli)** · **[Troubleshooting](https://amadeu01.github.io/image-tracker/guide.html#troubleshooting)**
 
-## New in 0.8.0
+## New in 0.9.0
+
+- **One card says what to do.** It sits beside the video and always shows the next step.
+- **Every problem has a way out.** When the bar is lost, a video does not open or a file cannot be saved, the card says why and which button helps.
+- **Save somewhere else.** If the app cannot write next to your video, you choose another folder. It asks before it replaces files there.
+
+From 0.8.0:
 
 - **It finds the bar.** The app looks for the plate, puts a ring on it and asks you to confirm.
 - **Squat, deadlift and bench press.** Reps are counted by the rules of the lift. The app suggests squat or deadlift; you choose bench press by hand.
 - **Live panel.** Reps and speed appear while the app follows the bar.
 - **Better results.** Velocity loss, a chart and a clip of each rep.
 
-| Find the bar | Calibrate | Track |
-| --- | --- | --- |
-| [![The app with a ring on the plate and the buttons Confirm and Not the bar](site/assets/video/guide-find.jpg)](https://amadeu01.github.io/image-tracker/guide.html#find-bar) | [![Clicking the edges of a plate](site/assets/video/guide-calibrate.jpg)](https://amadeu01.github.io/image-tracker/guide.html#calibrate) | [![The Live panel with the rep count and the speed](site/assets/video/guide-track.jpg)](https://amadeu01.github.io/image-tracker/guide.html#track) |
+**Check the count against your video.** The app can start after your first rep, lose the bar, or miss squats with a pause at the bottom. Bench press was tried on only two videos so far. [What we measured](https://amadeu01.github.io/image-tracker/guide.html#counts).
 
-Faces and parts of the gym are pixelated for privacy. Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video.
+## The window
+
+One card beside the video says what to do next, and what to do when something goes wrong.
+
+| Find the bar | Set the scale | Track |
+| --- | --- | --- |
+| [![The app with a ring on the plate and a card that asks: Is this your bar?](site/assets/video/guide-find.jpg)](https://amadeu01.github.io/image-tracker/guide.html#find-bar) | [![Clicking the edges of a plate, with a card that asks for the bottom edge](site/assets/video/guide-calibrate.jpg)](https://amadeu01.github.io/image-tracker/guide.html#calibrate) | [![Tracking, with a card that says 4 reps so far](site/assets/video/guide-track.jpg)](https://amadeu01.github.io/image-tracker/guide.html#track) |
+
+Faces and parts of the gym are pixelated for privacy.
 
 ## Why
 
@@ -63,7 +75,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.8.0. New in it: finding the bar without a Seed, naming a squat or a deadlift, and counting reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press is not tested on real video.
+Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 

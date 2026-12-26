@@ -75,8 +75,8 @@ usage: tracker-app track <video> [--seed-frame N --seed X,Y] [--lift squat|bench
   --lift squat|bench|deadlift
                      say which lift it is: Squat, Bench press or Deadlift.
                      Reps are counted for that lift, and your choice wins over
-                     the app's own answer. Bench press is not tested on real
-                     video yet.
+                     the app's own answer. Bench press was tried on only two
+                     videos so far.
   --cal x1,y1,x2,y2  two points a known distance apart, with --cal-length-m,
   --cal-length-m M   to get meters instead of pixels
 
@@ -1194,7 +1194,7 @@ mod tests {
         assert_eq!(kept.lift, tracker_core::LiftType::Deadlift);
         assert_eq!(
             lift_line(&auto).unwrap(),
-            "lift: Bench press (chosen with --lift). Not tested on real video yet"
+            "lift: Bench press (chosen with --lift). Tried on only two videos so far"
         );
         assert_eq!(
             lift_line(&kept).unwrap(),
