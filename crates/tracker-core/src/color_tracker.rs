@@ -610,8 +610,8 @@ mod tests {
     fn a_click_near_the_edge_teaches_the_marker_that_is_there_now() {
         let gray = [128, 128, 128];
         let red = frame_with_blob(80, 60, gray, Some((33, 23, 15, [220, 30, 30])));
-        let radius = i64::from(ColorTracker::seed_patch_radius());
-        for (x, learned) in [(radius, true), (radius - 1, false)] {
+        assert_eq!(ColorTracker::seed_patch_radius(), 5);
+        for (x, learned) in [(5_i64, true), (4, false)] {
             let click = Point::new(x as f64, 30.0);
             let green = frame_with_blob(80, 60, gray, Some((x - 7, 23, 15, [30, 200, 30])));
             let mut tracker = ColorTracker::at_seed(&red, Point::new(40.0, 30.0), plain_config())
