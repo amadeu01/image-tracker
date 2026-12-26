@@ -444,10 +444,11 @@ distance(origin, *bar) <= f64::from(patch_radius) * ORIGIN_TOLERANCE
 
 One picture back is not enough for a bar that goes behind something out of focus:
 it fades into it, no picture differs much from the one before, and in the end the
-point rests on the beam. So the tracker also keeps two earlier pictures
-(`landmarks`), far enough apart that the bar was well away from any place in at
-least one of them. If the place of the match looks the same there
-(`was_there_before_the_bar`, ZNCC of 0.8 or more), it is background. This does not
+point rests on the beam. So the tracker also keeps a few earlier pictures
+(`landmarks`), each with the bar well away from where it was in the one before. If
+the place of the match looks the same in the one with the bar farthest from it
+(`was_there_before_the_bar`, ZNCC of 0.8 or more), it is background. A beam that
+hides a part of the plate from the start on is not noticed this way. This does not
 ask what the bar looks like, so a plate that has turned and rests on the floor is
 no false alarm: the floor looked different before the plate came.
 

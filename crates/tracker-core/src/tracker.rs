@@ -281,6 +281,11 @@ const ANCHOR_PULL: u32 = 4;
 /// more misses in a row than this: the session has asked for the bar by then.
 const SIGHT_HOLDS: u32 = 5;
 
+/// How many earlier pictures are kept to look back at. They span some 150 pixels
+/// of the bar's way, more than a plate's radius: a place has to be free of the
+/// whole plate, and not only of its hub, to show what was there before.
+const LANDMARKS: usize = 4;
+
 /// The score from which on a place looks the same as before the bar came. On
 /// real clips the bar scores 0.77 at most against what it hides, and most of the
 /// background that was taken for the bar 0.95 and more.
@@ -337,9 +342,9 @@ struct Memory {
     /// letting `step` skip the redundant second dot product on untouched runs.
     adaptive_is_anchor: bool,
     last_sight: Sight,
-    /// Two earlier sights, the older one first, far enough apart that the bar
-    /// was somewhere else in at least one of them, wherever it is now.
-    landmarks: [Sight; 2],
+    /// Earlier sights, the oldest first, each with the bar well away from where
+    /// it was in the one before.
+    landmarks: [Sight; LANDMARKS],
     /// Misses in a row since `last_sight`.
     misses: u32,
 }
@@ -384,7 +389,7 @@ impl TemplateTracker {
         let memory = Memory {
             adaptive: anchor.clone(),
             adaptive_is_anchor: true,
-            landmarks: [sight.clone(), sight.clone()],
+            landmarks: std::array::from_fn(|_| sight.clone()),
             last_sight: sight,
             misses: 0,
         };
@@ -464,9 +469,10 @@ impl TemplateTracker {
             frame: frame.clone(),
             position: found.position,
         };
-        let [_, newer] = &memory.landmarks;
-        if distance(newer.position, found.position) >= 2.0 * apart(&self.config) {
-            memory.landmarks = [newer.clone(), memory.last_sight.clone()];
+        let [.., newest] = &memory.landmarks;
+        if distance(newest.position, found.position) >= 2.0 * apart(&self.config) {
+            memory.landmarks.rotate_left(1);
+            memory.landmarks[LANDMARKS - 1] = memory.last_sight.clone();
         }
         memory.misses = 0;
     }
@@ -1712,6 +1718,19 @@ mod tests {
         let not_so_far = (33, 10);
         let copy_came = [(&[bar][..], bar), (&[not_so_far, below][..], not_so_far)];
         assert!(is_taken_for_the_bar(below, &copy_came));
+    }
+
+    /// The more of the bar's way the kept pictures span, the surer it is that all
+    /// of the plate was away from a place in one of them.
+    #[test]
+    fn a_copy_is_remembered_while_the_bar_goes_a_long_way() {
+        let copy = (52, 17);
+        let first = [(10, 10), copy];
+        let later = [[(24, 10)], [(38, 10)], [(52, 10)], [(66, 10)]];
+        let mut seen: Vec<(&[Place], Place)> = vec![(&first, first[0])];
+        seen.extend(later.iter().map(|bar| (&bar[..], bar[0])));
+        assert!(!is_taken_for_the_bar(copy, &seen[..4]));
+        assert!(is_taken_for_the_bar(copy, &seen));
     }
 
     #[test]
