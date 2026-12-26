@@ -113,7 +113,7 @@ Flags:
 | `<video>` | yes | Positional path to the input video. |
 | `--seed-frame N` | with `--seed` | Frame index to seed the tracker on. Omit both seed flags for auto mode (below). |
 | `--seed X,Y` | with `--seed-frame` | Pixel coordinates of the seed point on that frame. |
-| `--lift squat\|bench\|deadlift` | no | Say which lift it is: Squat, Bench press or Deadlift. Works with and without a seed, and wins over the automatic answer. Bench press is not tested on real video yet. |
+| `--lift squat\|bench\|deadlift` | no | Say which lift it is: Squat, Bench press or Deadlift. Works with and without a seed, and wins over the automatic answer. Bench press was tried on only two videos so far. |
 | `--out <dir>` | yes | Output directory (created if missing). |
 | `--tracker auto\|template\|color\|circle` | no | Which tracker to run; `auto` (default) suggests Template or Color from the seed patch (`circle` is opt-in only). |
 | `--filter gaussian:<sigma>\|median:<k>` | no | Repeatable region preprocessor applied identically to reference and candidate patches in flag order (e.g. `--filter median:3 --filter gaussian:1.5`). |

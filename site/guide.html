@@ -152,7 +152,7 @@ So look at the video, click the bar yourself if the app starts late, choose the 
 <ul>
 <li>When the app does not know the lift, the card asks <strong>Which lift is this?</strong> and has the same three buttons. The Lift box says <code>Not chosen</code>, or <code>Squat or bench press: please choose</code>.</li>
 <li>Until you choose, reps are counted down, then up. That is wrong for a deadlift.</li>
-<li>When you click the bar yourself, there is no lift name yet. The card asks for it.</li>
+<li>When you click the bar yourself, the app often does not know the lift. Then the card asks for it. If you only move the app&rsquo;s ring a little, its lift name stays: check it.</li>
 <li>After you track a bar that the app found, the app may name the lift again from the whole path. It never replaces your choice.</li>
 <li>On the command line, write <code>--lift squat</code>, <code>bench</code> or <code>deadlift</code>. Capitals do not matter, so <code>--lift Squat</code> works too.</li>
 </ul>
@@ -165,7 +165,7 @@ So look at the video, click the bar yourself if the app starts late, choose the 
   <figcaption>10 seconds. We pressed Not the bar just before this, so the card asks for a click. One click on the plate sets the bar. The card asks which lift it is, and we press Deadlift. Then it asks for the scale.</figcaption>
 </figure>
 <p><strong>Changing it after tracking:</strong> pick another lift in the Lift box. The reps are counted again at once. You do not need to track again. You cannot change it while the app tracks or saves.</p>
-<p><strong>The wrong lift gives no reps.</strong> When you chose a lift for a bar that the app found, and the path looks like another lift, the card says so: <strong>No squats found</strong>, &ldquo;The bar went up first and then down. That looks like a deadlift.&rdquo; Press <strong>Count as deadlift</strong> to change it, or <strong>Keep squat</strong>.</p>
+<p><strong>The wrong lift gives a wrong count.</strong> A single deadlift counted as a squat gives no reps. If the app found the bar, the card then says <strong>No squats found</strong>, &ldquo;The bar went up first and then down. That looks like a deadlift.&rdquo; Press <strong>Count as deadlift</strong> to change it, or <strong>Keep squat</strong>. In a set of several reps you can get a wrong number, often one too few, and the card says nothing. So always check the Lift box.</p>
 <p><strong>The saved files are then out of date.</strong> The card lists that, with a button for each:</p>
 <ul>
 <li><strong>Your saved files are out of date.</strong> <strong>Update the files</strong> writes the data files again (CSV and JSON).</li>
@@ -229,7 +229,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <figcaption>The window after the app found a bar. This clip was pixelated before the app opened it.</figcaption>
 </figure>
 <ol class="pin-list">
-<li><strong>Toolbar:</strong> buttons for people who know the way. The card has the same actions. <strong>Live</strong> and <strong>Results</strong> on the right switch the side panel.</li>
+<li><strong>Toolbar:</strong> buttons for people who know the way. The card has the ones you need most. <strong>Live</strong> and <strong>Results</strong> on the right switch the side panel.</li>
 <li><strong>Step strip:</strong> the four steps Bar, Scale, Track and Results, and where you are.</li>
 <li><strong>Video:</strong> the current picture. You click the bar here.</li>
 <li><strong>Card:</strong> what to do now, or what went wrong. See <a href="#card">The card</a>.</li>
@@ -267,7 +267,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p><strong>If the app asks &ldquo;Is this your bar?&rdquo;</strong> (see <a href="#find-bar">The app finds the bar</a>), check that the ring is on your bar and that the lift is right. Then press <strong>Yes, that&rsquo;s my bar</strong> and go on to the scale.</p>
 <p><strong>To click it yourself</strong>, first go to the right picture. Pick one just before your first rep, after you have walked out of the rack. Drag the slider, use <strong>&lt;&lt; prev</strong> and <strong>next &gt;&gt;</strong>, or press <kbd>&larr;</kbd> <kbd>&rarr;</kbd>. Hold <kbd>Shift</kbd> to jump 10 pictures. You can also type a frame number in the box next to <strong>next &gt;&gt;</strong>.</p>
 <p>Then click where the bar sleeve comes out of the plate. A magnifier follows your mouse so you can aim. A box shows the small patch of picture the app will look for. Scroll to make the box bigger or smaller.</p>
-<p><strong>After the click</strong> the card asks <strong>Which lift is this?</strong> Press the right one.</p>
+<p><strong>After the click</strong> the card may ask <strong>Which lift is this?</strong> Press the right one.</p>
 <p><strong>To move the bar later</strong>, press <strong>Place Seed</strong> in the toolbar or the <kbd>S</kbd> key and click again. One click is enough. <strong>Keep the bar</strong> on the card leaves it where it was.</p>
 <!-- VIDEO: seed -->
 <figure class="video-slot" id="video-seed">
@@ -649,7 +649,7 @@ wrote out/compare.json</code></pre></div>
 <dl class="trouble">
 <dt>What you see</dt><dd><strong>Tracking stopped at 0:07.6</strong> (with your own time). Under <strong>Technical message</strong>, or on the command line, you may read <code>seed patch out of bounds</code>, <code>video ended before reaching the seed frame</code> or <code>no circle found at seed</code>.</dd>
 <dt>Why</dt><dd>You clicked too close to the edge of the picture, so the box around your click does not fit in it. Or the frame number is past the end. Or you chose the circle tracker, and it found no round rim. If it stops in the middle of the clip, the video could not be read any further.</dd>
-<dt>What to do</dt><dd>Press <strong>Place Seed</strong> and click a spot where the whole box is inside the picture. In <strong>Tracking settings</strong>, set the tracker to Auto. On the command line, check <code>--seed-frame</code>. If the video cannot be read, copy it again from your phone. <strong>Track again</strong> repeats the run.</dd>
+<dt>What to do</dt><dd>Press <strong>Place Seed</strong> and click a spot where the whole box is inside the picture. Then press <strong>Track again</strong>. In <strong>Tracking settings</strong>, set the tracker to Auto. On the command line, check <code>--seed-frame</code>. If the video cannot be read, copy it again from your phone.</dd>
 </dl>
 <h3 id="t-px">Speeds are in px/s <a class="anchor" href="#t-px" aria-label="Link to section: Speeds are in px/s">#</a></h3>
 <dl class="trouble">
@@ -673,7 +673,7 @@ wrote out/compare.json</code></pre></div>
 <dl class="trouble">
 <dt>What you see</dt><dd>The Lift box, the label at the ring or the <code>lift:</code> line on the command line names another lift. Or the card says <strong>No squats found</strong>. Or the reps make no sense.</dd>
 <dt>Why</dt><dd>The app only sees the path of the bar. A squat first seen paused at the bottom can read as a deadlift. A deadlift not first seen at rest on the floor, or with the plate at the top edge, can read as a squat. A bench press can read as a squat.</dd>
-<dt>What to do</dt><dd>Choose the lift yourself, in the Lift box or with <code>--lift</code>. <strong>Count as deadlift</strong> (or squat) on the card does the same. After tracking, the reps are counted again at once. Then <a href="#choose-lift">update the files</a>.</dd>
+<dt>What to do</dt><dd>Choose the lift yourself, in the Lift box or with <code>--lift</code>. If the card offers <strong>Count as deadlift</strong> (or squat), that button does the same. After tracking, the reps are counted again at once. Then <a href="#choose-lift">update the files</a>.</dd>
 </dl>
 <h3 id="t-start">Counting starts late <a class="anchor" href="#t-start" aria-label="Link to section: Counting starts late">#</a></h3>
 <dl class="trouble">
@@ -683,9 +683,9 @@ wrote out/compare.json</code></pre></div>
 </dl>
 <h3 id="t-noreps">No reps, or fewer than you did <a class="anchor" href="#t-noreps" aria-label="Link to section: No reps, or fewer than you did">#</a></h3>
 <dl class="trouble">
-<dt>What you see</dt><dd><strong>No reps found</strong>, <strong>No squats found</strong>, or a short rep table. On the command line: <code>No reps found as Squat. The path looks like a Deadlift.</code></dd>
+<dt>What you see</dt><dd><strong>No reps found</strong>, <strong>No squats found</strong>, or a short rep table. On the command line: <code>No reps found as Squat. The path looks like a Deadlift.</code> (only for a bar that the app found).</dd>
 <dt>Why</dt><dd>A rep needs a move down and a move up of at least 15 cm each (40 pixels when no scale is set). Or the app did not follow the bar: on one test clip where the plate is cut off at the top, the path goes where the bar never went and no reps are found. Or the wrong lift is chosen.</dd>
-<dt>What to do</dt><dd>Look at the line on the video, with <strong>Full Path</strong> on. If it is not on your bar, press <strong>Start again</strong>: the app goes back to the picture where tracking started and asks you to click the bar. If the lift is wrong, press <strong>Count as deadlift</strong> (or squat). See also <a href="#t-wrong">The path is in the wrong place</a>.</dd>
+<dt>What to do</dt><dd>Look at the line on the video, with <strong>Full Path</strong> on. If it is not on your bar, press <strong>Start again</strong>: the app goes back to the picture where tracking started and asks you to click the bar. If the lift is wrong, choose the right one in the Lift box. For a bar that the app found, the card may also offer <strong>Count as deadlift</strong> (or squat). See also <a href="#t-wrong">The path is in the wrong place</a>.</dd>
 </dl>
 <h3 id="t-top">Reps missing because the plate left the picture <a class="anchor" href="#t-top" aria-label="Link to section: Reps missing because the plate left the picture">#</a></h3>
 <dl class="trouble">
@@ -768,7 +768,7 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <li><strong>Bench press is never named by the app</strong> and was tried on only two videos.</li>
 <li><strong>A squat with a pause at the bottom can be missed</strong>, even when the path on the video is right.</li>
 <li><strong>A fast way down can lose the bar without a warning.</strong> The path then stays on the background. You see it when you play the video with <strong>Full Path</strong>.</li>
-<li><strong>Phone movement can be a rep.</strong> A movement about as big as a deadlift pull that never comes back is counted, whichever lift is chosen. Picking up the phone added a false rep on two older clips.</li>
+<li><strong>Phone movement can be a rep.</strong> A movement about as big as a deadlift pull that never comes back is counted, whichever lift is chosen. Picking up the phone added a false rep on two older clips and on one of the ten new videos.</li>
 <li><strong>A squat first seen paused at the bottom</strong> (still for a second or more, plate inside the picture) reads as a deadlift.</li>
 <li><strong>A deadlift not first seen at rest on the floor</strong>, or with the plate at the top edge, can read as a squat.</li>
 <li><strong>A plate that leaves the picture at the top</strong> loses the bar, and reps can go missing. The card may ask you to look at some moments, but not always.</li>

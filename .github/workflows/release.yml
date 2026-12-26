@@ -49,7 +49,7 @@ jobs:
         run: |
           cargo run --release -p tracker-app -- track \
             "test_videos/WhatsApp Video 2026-07-08 at 22.55.51.mp4" \
-            --seed-frame 300 --seed 260,120 --out out/release-e2e/v3
+            --seed-frame 300 --seed 296,66 --out out/release-e2e/v3
 
       - name: Run e2e track on v4 (22.56.32)
         run: |
