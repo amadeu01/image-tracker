@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_run_from_a_late_proposal_says_when_counting_starts() {
-        let note = "Reps before 0:03.0 are missing";
+        let note = "Reps before 0:03.0 may be missing";
         let says = |state: &mut AppState| {
             let mut also = card(state).also.into_iter().map(|c| c.title);
             also.any(|title| title == note)

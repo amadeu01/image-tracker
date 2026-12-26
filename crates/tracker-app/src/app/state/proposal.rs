@@ -624,7 +624,7 @@ mod tests {
         let told = card(&mut state);
         assert_eq!(told.title, "Is this your bar?");
         assert_eq!(told.also.len(), 1, "{:?}", told.also);
-        assert_eq!(told.also[0].title, "Reps before 0:03.0 are missing");
+        assert_eq!(told.also[0].title, "Reps before 0:03.0 may be missing");
         let texts = rendered_text(&mut state);
         let asked = texts.iter().filter(|t| t.contains("please choose"));
         assert_eq!(asked.count(), 1, "{texts:?}");

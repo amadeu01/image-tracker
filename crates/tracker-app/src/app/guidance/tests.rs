@@ -272,7 +272,7 @@ fn bar_found_after_the_start_says_which_reps_are_missing() {
     deliver_proposal(state(&mut app), proposal(228, LiftType::Squat));
     let card = guidance(&app);
     assert_eq!(card.title, "Is this your bar?");
-    assert_eq!(card.also[0].title, "Reps before 0:07.6 are missing");
+    assert_eq!(card.also[0].title, "Reps before 0:07.6 may be missing");
 }
 
 #[test]

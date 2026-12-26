@@ -334,7 +334,7 @@ fn counting_starts_late() {
     says(
         &app,
         Kind::CheckThis,
-        "Reps before 0:07.6 are missing",
+        "Reps before 0:07.6 may be missing",
         "The app first saw the bar there.",
         &["Start earlier"],
     );

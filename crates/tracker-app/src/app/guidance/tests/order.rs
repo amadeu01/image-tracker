@@ -46,7 +46,7 @@ fn the_order_of_importance_is_the_designs() {
     let checks = [
         "No reps found",
         "Look at 1 moment",
-        "Reps before 0:07.6 are missing",
+        "Reps before 0:07.6 may be missing",
         "Speeds are in pixels",
         "Your saved files are out of date",
         "This rep can't be played",
@@ -126,7 +126,7 @@ fn a_problem_beside_a_card_that_waits_is_not_hidden() {
     let mut app = with_video();
     state(&mut app).toggle_calibrating();
     deliver_proposal(state(&mut app), proposal(228, LiftType::Squat));
-    let late = "Reps before 0:07.6 are missing";
+    let late = "Reps before 0:07.6 may be missing";
     let card = guidance(&app);
     assert_eq!(card.title, "Click the top edge of the plate");
     assert_eq!(also(&card), ["The app found a bar", late]);

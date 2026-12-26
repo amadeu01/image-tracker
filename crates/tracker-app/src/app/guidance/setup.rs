@@ -88,7 +88,7 @@ pub(super) fn starts_late(state: &AppState, from: u64) -> Guidance {
     let time = format_clip_time(from, meta.fps_num, meta.fps_den);
     Guidance::new(
         Kind::CheckThis,
-        format!("Reps before {time} are missing"),
+        format!("Reps before {time} may be missing"),
         "The app first saw the bar there.",
     )
     .button("Start earlier", GuidanceAction::StartEarlier)
