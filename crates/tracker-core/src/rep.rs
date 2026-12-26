@@ -62,14 +62,14 @@
 //!    `MOST_SIDEWAYS_BENCH`) times its range up and down is no rep. Only
 //!    movement that was seen counts here, not what lies across a gap or a
 //!    missing frame. One moment within the limit is enough from where the rep
-//!    first counts (rule 5), so what the bar does afterwards does not take the
-//!    rep back. Newer points still change the last speeds of a growing series,
-//!    so a rep over half the limit counts only four points later, when they no
-//!    longer do (`CLEAR_SHARE`). Two cases are left: a way up that seemed to
-//!    have ended and then goes on is judged again, and so is a rep in which the
-//!    tracked point jumps further than the tracker searches just as it counts.
-//!    A deadlift has no such rule: most false pulls that were recorded go more
-//!    up than sideways.
+//!    first counts (rule 5), so a rep is rarely lost for where the bar goes
+//!    afterwards. Newer points still change the last speeds of a growing
+//!    series, so a moment is judged without its last `SPEED_REACH` samples.
+//!    That is no guarantee for the live count: where the rep first counts can
+//!    still move a little, so close to the limit a rep may show for a few
+//!    pictures and go away again, and a way up that seemed to have ended and
+//!    then goes on is judged again. A deadlift has no such rule: most false
+//!    pulls that were recorded go more up than sideways.
 //!
 //! ## Indices
 //! `Rep` fields are indices into the `velocity` slice passed to
@@ -495,19 +495,16 @@ fn squat_or_bench_reps(
             let unfinished = up.end == velocity.len() - 1 && short_at(up.end);
             let pause = velocity[concentric_start].t_seconds - velocity[down.end].t_seconds;
             // Rule 6, from where the rep counts while the bar still goes up. The
-            // newest samples may still change, and the one after `now` says
-            // whether the way up ends there: until then only a clear answer
-            // counts.
+            // newest samples may still change, so they are not judged.
             let counts_at = |now: usize| {
                 height[now] - height[up.start] >= config.min_displacement && !short_at(now)
             };
             let vertical = (up.start..=up.end)
                 .filter(|&now| counts_at(now) || now == up.end)
                 .any(|now| {
-                    let settled = now + 1 + SPEED_REACH < velocity.len();
-                    let limit = most_sideways * if settled { 1.0 } else { CLEAR_SHARE };
-                    let rep = down.start..=now;
-                    range(&across[rep.clone()]) <= limit * range(&along[rep])
+                    let known = now.saturating_sub(SPEED_REACH).max(down.start);
+                    let rep = down.start..=known;
+                    range(&across[rep.clone()]) <= most_sideways * range(&along[rep])
                 });
             (pause <= LONGEST_PAUSE_SECONDS && !unfinished && vertical).then_some(Rep {
                 order: PhaseOrder::EccentricFirst,
@@ -520,11 +517,6 @@ fn squat_or_bench_reps(
         })
         .collect()
 }
-
-/// The share of the sideways limit within which a rep counts at once. The points
-/// that follow change the ratio by less than the rest, unless the tracked point
-/// jumps further than the 50 px that the tracker searches.
-const CLEAR_SHARE: f64 = 0.5;
 
 /// A speed is worked out from this many pictures before and after its own: two
 /// for the smoothing and one for the difference (`velocity_series` with the
@@ -1222,11 +1214,11 @@ mod tests {
         }
     }
 
-    /// Straight down, and sideways on the way up: only half way up is it still
-    /// within the limit, and there it does not count yet.
+    /// Straight down, and far sideways on the way up: only half way up is it
+    /// still within the limit, and there it does not count yet.
     #[test]
     fn a_movement_is_judged_once_it_is_up_and_not_on_its_way() {
-        for (depth, sideways) in [(300.0, 360.0), (50.0, 80.0)] {
+        for (depth, sideways) in [(300.0, 420.0), (50.0, 80.0)] {
             let away = (100.0 + sideways, 200.0);
             let moves = [(1.0, (100.0, 200.0 + depth)), (1.0, away), (1.0, away)];
             let path = places((100.0, 200.0), &moves);
@@ -1294,14 +1286,40 @@ mod tests {
         }
     }
 
+    /// The bar goes on up and a little sideways after the rep first counts.
+    #[test]
+    fn a_rep_that_counts_does_not_come_and_go_when_the_bar_drifts_sideways() {
+        let moves = [
+            (0.692643, (119.4941, 284.6826)),
+            (0.842920, (146.3770, 225.6109)),
+        ];
+        let mut path = places((100.0, 200.0), &moves);
+        path.truncate(69);
+        for _ in 0..8 {
+            let mut next = path[path.len() - 1];
+            next.frame_index += 1;
+            next.t_seconds += 1.0 / 30.0;
+            next.position.x += 2.0;
+            next.position.y -= 5.06368;
+            path.push(next);
+        }
+        assert_eq!(live_count(LiftType::Squat, &path), 1);
+    }
+
     /// A fast rep at the end of the clip: it counts in the last picture, which
-    /// no later one confirms.
+    /// no later one confirms. The bar goes up as far sideways as a phone that is
+    /// not level makes of a squat, and as the most to expect of a bench press.
     #[test]
     fn a_clip_that_stops_at_lockout_keeps_its_last_rep() {
-        let moves = [(0.334, (100.0, 500.0)), (0.334, (120.0, 200.0))];
-        let path = places((100.0, 200.0), &moves);
-        for lift in [LiftType::Squat, LiftType::Bench] {
-            assert_eq!(count(lift, &path), 1);
+        for (lift, sideways) in [
+            (LiftType::Squat, 20.0),
+            (LiftType::Squat, 180.0),
+            (LiftType::Bench, 285.0),
+        ] {
+            let top = (100.0 + sideways, 200.0);
+            let moves = [(1.0, (100.0, 500.0)), (0.334, top)];
+            let path = places((100.0, 200.0), &moves);
+            assert_eq!(count(lift, &path), 1, "{lift:?}, {sideways} px");
         }
     }
 
