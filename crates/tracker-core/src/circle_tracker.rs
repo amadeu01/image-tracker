@@ -391,6 +391,12 @@ impl Tracker for CircleTracker {
     fn step(&mut self, frame: &Frame, track: &Track, dt: f64) -> StepOutcome {
         CircleTracker::step(self, frame, track, dt)
     }
+
+    fn clicked(&mut self, frame: &Frame, position: Point) {
+        if let Ok(fresh) = Self::new(frame, position, self.config) {
+            *self = fresh;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -498,6 +504,25 @@ mod tests {
             fit.radius,
             radius
         );
+    }
+
+    /// A click on a plate of another size is a click on another plate.
+    #[test]
+    fn a_clicked_plate_of_another_size_is_followed() {
+        let center = Point::new(50.0, 50.0);
+        let of_size = |radius| frame_with_ring(100, 100, 50, 50, radius, 3, None);
+        let mut tracker = CircleTracker::new(&of_size(17), center, test_config()).unwrap();
+        let finds = |tracker: &mut CircleTracker| {
+            let outcome = tracker.step(&of_size(28), &Track::new(center), 1.0);
+            matches!(outcome, StepOutcome::Found { .. })
+        };
+        assert!(!finds(&mut tracker));
+        tracker.clicked(&of_size(28), center);
+        assert!(finds(&mut tracker));
+        // There is no plate here, so the one before still counts.
+        let empty = Frame::new(100, 100, vec![15; 100 * 100 * 3]).unwrap();
+        tracker.clicked(&empty, center);
+        assert!(finds(&mut tracker));
     }
 
     #[test]

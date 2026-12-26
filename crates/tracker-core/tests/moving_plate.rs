@@ -14,17 +14,40 @@ const PLATE_RADIUS: f64 = 45.0;
 const SPOT: f64 = 4.0;
 const WALL: u64 = 1;
 const PLATE: u64 = 2;
+const BEAM: u64 = 3;
+const OTHER: u64 = 4;
 
-/// Where the plate is in one frame and how far it has turned, in degrees.
+/// Where the plate is in one frame, how far it has turned, in degrees, and how
+/// much of its look is another pattern by now, from 0 to 1.
 #[derive(Debug, Clone, Copy)]
 struct Plate {
     x: f64,
     y: f64,
     turned: f64,
+    changed: f64,
 }
 
 fn plate(x: f64, y: f64) -> Plate {
-    Plate { x, y, turned: 0.0 }
+    Plate {
+        x,
+        y,
+        turned: 0.0,
+        changed: 0.0,
+    }
+}
+
+/// A beam across the picture, in front of the plate. It ends at `BEAM_BOTTOM`,
+/// and this many pixels further down nothing of it is left: it is out of focus.
+type SoftEdge = Option<f64>;
+const BEAM_TOP: f64 = 30.0;
+const BEAM_BOTTOM: f64 = 100.0;
+
+/// How much of the beam covers row `y`, from 0 to 1.
+fn beam_at(y: f64, beam: SoftEdge) -> f64 {
+    match beam {
+        Some(edge) if y >= BEAM_TOP => (1.0 - (y - BEAM_BOTTOM) / edge).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
 }
 
 /// A number from 0 to 1 for a spot of a pattern, always the same for the same
@@ -52,8 +75,12 @@ fn pattern(which: u64, x: f64, y: f64) -> f64 {
     above * (1.0 - down) + below * down
 }
 
-#[cfg(test)]
 fn picture(plate: Plate) -> Frame {
+    picture_behind(None, plate)
+}
+
+#[cfg(test)]
+fn picture_behind(beam: SoftEdge, plate: Plate) -> Frame {
     let mut rgb = Vec::new();
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -61,10 +88,12 @@ fn picture(plate: Plate) -> Frame {
             let (dx, dy) = (x - plate.x, y - plate.y);
             let (sin, cos) = plate.turned.to_radians().sin_cos();
             let light = if dx.hypot(dy) <= PLATE_RADIUS {
-                pattern(PLATE, dx * cos + dy * sin, dy * cos - dx * sin)
+                let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
+                blend(pattern(PLATE, x, y), pattern(OTHER, x, y), plate.changed)
             } else {
                 pattern(WALL, x, y)
             };
+            let light = blend(light, pattern(BEAM, x, y), beam_at(y, beam));
             let light = 30.0 + 200.0 * light;
             rgb.extend([light as u8; 3]);
         }
@@ -72,18 +101,29 @@ fn picture(plate: Plate) -> Frame {
     Frame::new(WIDTH, HEIGHT, rgb).unwrap()
 }
 
+fn blend(a: f64, b: f64, share_of_b: f64) -> f64 {
+    a * (1.0 - share_of_b) + b * share_of_b
+}
+
 type Session = TrackingSession<TemplateTracker>;
 
 /// Tracks a plate that is at `path[i]` in frame `i`, with the app's own
 /// settings, from a Seed on its centre.
-#[cfg(test)]
 fn track(path: &[Plate], frames_per_second: f64) -> Session {
+    track_behind(None, path, frames_per_second)
+}
+
+#[cfg(test)]
+fn track_behind(beam: SoftEdge, path: &[Plate], frames_per_second: f64) -> Session {
     let seed = Point::new(path[0].x, path[0].y);
-    let first = picture(path[0]);
+    let first = picture_behind(beam, path[0]);
     let tracker = TemplateTracker::new(&first, seed, default_tracker_config()).unwrap();
     let mut session = TrackingSession::new(tracker, 0, seed, default_session_config());
     for &place in &path[1..] {
-        session.step(&picture(place), 1.0 / frames_per_second);
+        if session.state() == SessionState::NeedsReseed {
+            break;
+        }
+        session.step(&picture_behind(beam, place), 1.0 / frames_per_second);
     }
     session
 }
@@ -114,9 +154,8 @@ fn assert_followed(path: &[Plate], frames_per_second: f64, within: f64) {
 #[test]
 fn a_plate_that_turns_on_the_way_up_is_followed() {
     let up = (0..40).map(|i| Plate {
-        x: 70.0,
-        y: 230.0 - 4.0 * f64::from(i),
         turned: 4.0 * f64::from(i),
+        ..plate(70.0, 230.0 - 4.0 * f64::from(i))
     });
     assert_followed(&up.collect::<Vec<_>>(), 30.0, 3.0);
 }
@@ -161,9 +200,8 @@ fn a_fast_plate_is_followed_through_repeated_pictures() {
 #[test]
 fn a_plate_that_creeps_is_followed() {
     let creep = (0..60).map(|i| Plate {
-        x: 60.0,
-        y: 200.0 - 0.4 * f64::from(i),
         turned: 2.0 * f64::from(i.min(10)),
+        ..plate(60.0, 200.0 - 0.4 * f64::from(i))
     });
     assert_followed(&creep.collect::<Vec<_>>(), 30.0, 2.5);
 }
@@ -176,11 +214,71 @@ fn a_plate_that_was_clicked_again_elsewhere_is_followed_from_there() {
     let path: Vec<Plate> = jump.collect();
     let mut session = track(&path[..10], 30.0);
     assert_eq!(session.state(), SessionState::NeedsReseed);
-    session.reseed(9, Point::new(path[9].x, path[9].y));
+    session.reseed_with_click(&picture(path[9]), 9, Point::new(path[9].x, path[9].y));
     for &place in &path[10..] {
         session.step(&picture(place), 1.0 / 30.0);
     }
     let errors = errors(&session, &path);
     assert!(errors.iter().all(|&(_, e)| e <= 1.0), "{errors:?}");
     assert_eq!(errors.last(), Some(&(13, 0.0)));
+}
+
+/// A click shows what the bar looks like now, and that may be nothing like it
+/// did at the first one: another light, another side of the plate.
+#[test]
+fn a_plate_that_looks_different_is_followed_after_a_click() {
+    for changed in [0.65, 0.7, 0.75, 0.8] {
+        let up = (0..40).map(|i| Plate {
+            changed: if i < 12 { 0.0 } else { changed },
+            ..plate(70.0, 240.0 - 4.0 * f64::from(i))
+        });
+        let path: Vec<Plate> = up.collect();
+        let mut session = track(&path[..12], 30.0);
+        for (i, &place) in path.iter().enumerate().skip(12) {
+            let shown = picture(place);
+            session.step(&shown, 1.0 / 30.0);
+            if session.state() == SessionState::NeedsReseed {
+                session.reseed_with_click(&shown, i as u64, Point::new(place.x, place.y));
+            }
+        }
+        let errors = errors(&session, &path);
+        assert!(errors.iter().all(|&(_, e)| e <= 1.5), "{errors:?}");
+        assert!(session.gaps().len() <= 1, "{changed} {:?}", session.gaps());
+    }
+}
+
+/// The plate goes behind a beam and fades into it, so no picture differs much
+/// from the one before. The beam was there all the time, and it stays there when
+/// the plate goes on.
+#[test]
+fn a_plate_that_goes_behind_a_beam_is_lost_and_not_replaced_by_the_beam() {
+    for speed in [1.0, 2.0, 4.0] {
+        let up = (0..200).map(|i| plate(70.0, 200.0 - speed * f64::from(i)));
+        let path: Vec<Plate> = up.take_while(|p| p.y > 10.0).collect();
+        let session = track_behind(Some(30.0), &path, 30.0);
+        assert_eq!(session.state(), SessionState::NeedsReseed, "speed {speed}");
+        // Its lower half still shows below the beam when the point stays behind.
+        let errors = errors(&session, &path);
+        assert!(errors.iter().all(|&(_, e)| e <= 40.0), "{speed} {errors:?}");
+    }
+}
+
+/// The plate has turned by the time it is back on the floor and does not move
+/// there any more. That it looks nothing like at the start is no reason to ask
+/// for it.
+#[test]
+fn a_turned_plate_that_rests_on_the_floor_is_followed() {
+    for turn in [45.0, 90.0, 180.0] {
+        let up_and_down = (0..=40).chain((0..40).rev()).map(f64::from);
+        let rest = std::iter::repeat_n(0.0, 20);
+        let path: Vec<Plate> = up_and_down
+            .chain(rest)
+            .enumerate()
+            .map(|(frame, height)| Plate {
+                turned: turn * frame.min(80) as f64 / 80.0,
+                ..plate(70.0, 230.0 - 4.0 * height)
+            })
+            .collect();
+        assert_followed(&path, 30.0, 4.5);
+    }
 }

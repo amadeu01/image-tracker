@@ -22,6 +22,7 @@ pub mod patch;
 pub mod path_lift;
 pub mod plate_finder;
 pub mod preprocessor;
+mod region;
 pub mod rep;
 pub mod rep_metrics;
 pub mod seed_proposal;

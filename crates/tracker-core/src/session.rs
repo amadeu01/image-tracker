@@ -408,7 +408,7 @@ impl<T: Tracker> TrackingSession<T> {
             return;
         }
         self.repeats = 0;
-        let outcome = self.tracker.step(frame, &self.track, dt);
+        let found = self.tracker.step(frame, &self.track, dt);
 
         // Reacquisition strictness (10.2): mid-gap, a `Found` only counts
         // as reacquiring the object if its score clears
@@ -423,7 +423,7 @@ impl<T: Tracker> TrackingSession<T> {
         // second, independent check alongside `reacquire_min_score` that
         // catches a confident-but-wrong lock onto background clutter
         // elsewhere in frame.
-        let outcome = match outcome {
+        let outcome = match found {
             StepOutcome::Found { position, .. }
                 if self.open_gap_start.is_some()
                     && self
@@ -448,6 +448,9 @@ impl<T: Tracker> TrackingSession<T> {
             }
             other => other,
         };
+        if outcome != found {
+            self.tracker.refused();
+        }
 
         match outcome {
             StepOutcome::Found {
@@ -548,6 +551,14 @@ impl<T: Tracker> TrackingSession<T> {
                 confidence: None,
             });
         }
+    }
+
+    /// Resumes a paused session with a Seed: a person clicked on the object at
+    /// `point` in `frame`, the picture the session paused at. The tracker learns
+    /// what was clicked, and the path goes on as with `reseed`.
+    pub fn reseed_with_click(&mut self, frame: &Frame, frame_index: u64, point: Point) {
+        self.tracker.clicked(frame, point);
+        self.reseed(frame_index, point);
     }
 
     /// Resumes a paused session: the caller has re-placed the seed at
@@ -930,6 +941,9 @@ mod tests {
     struct ScriptedTracker {
         outcomes: std::vec::IntoIter<StepOutcome>,
         last: StepOutcome,
+        steps: usize,
+        refused_steps: Vec<usize>,
+        clicks: Vec<(Frame, Point)>,
     }
 
     impl ScriptedTracker {
@@ -938,14 +952,75 @@ mod tests {
             Self {
                 outcomes: outcomes.into_iter(),
                 last,
+                steps: 0,
+                refused_steps: Vec::new(),
+                clicks: Vec::new(),
             }
         }
     }
 
     impl Tracker for ScriptedTracker {
         fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            self.steps += 1;
             self.outcomes.next().unwrap_or(self.last)
         }
+
+        fn clicked(&mut self, frame: &Frame, position: Point) {
+            self.clicks.push((frame.clone(), position));
+        }
+
+        fn refused(&mut self) {
+            self.refused_steps.push(self.steps);
+        }
+    }
+
+    /// The tracker must not learn from a match that did not count, and only that
+    /// one: here the third step is too weak for a gap and the fourth too far off.
+    #[test]
+    fn the_tracker_is_told_which_matches_did_not_count() {
+        let found = |x: f64, score: f64| StepOutcome::Found {
+            position: Point::new(x, 5.0),
+            score,
+            identity_confidence: score,
+        };
+        let outcomes = vec![
+            found(6.0, 0.4),
+            StepOutcome::Miss,
+            found(6.0, 0.4),
+            found(90.0, 0.9),
+            found(7.0, 0.5),
+            found(8.0, 0.4),
+        ];
+        let config = TrackingSessionConfig::builder()
+            .reacquire_min_score(0.5)
+            .max_reacquire_distance(50.0)
+            .build();
+        let tracker = ScriptedTracker::new(outcomes);
+        let mut session = TrackingSession::new(tracker, 0, Point::new(5.0, 5.0), config);
+        for _ in 0..6 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        assert_eq!(session.tracker.refused_steps, [3, 4]);
+        assert_eq!(session.gaps(), &[Gap { start: 2, end: 4 }]);
+    }
+
+    /// Only a click shows the tracker something new. To go on from the last place
+    /// does not: nobody has looked whether the bar is there.
+    #[test]
+    fn the_tracker_is_shown_what_was_clicked() {
+        let mut session = make_scripted_session(0, None, vec![StepOutcome::Miss]);
+        session.step(&blank_frame(W, H), 1.0);
+        session.reseed(1, Point::new(5.0, 5.0));
+        assert_eq!(session.tracker.clicks, []);
+
+        session.step(&blank_frame(W, H), 1.0);
+        let picture = frame_with_square(W, H, 28, 18, 4);
+        let click = Point::new(30.0, 20.0);
+        session.reseed_with_click(&picture, 2, click);
+        assert_eq!(session.tracker.clicks, [(picture, click)]);
+        assert_eq!(session.state(), SessionState::Tracking);
+        let last = session.samples().last().unwrap();
+        assert_eq!((last.frame_index, last.position), (2, click));
     }
 
     fn make_scripted_session(

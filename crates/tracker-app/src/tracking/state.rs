@@ -82,13 +82,15 @@ impl TrackingMessage {
     }
 }
 
-/// A command sent from the UI to a paused worker thread: the user has
-/// re-placed the seed at `position` on `video_frame_index` (the frame the
-/// session paused on), so the session can `reseed` and resume.
+/// A command sent from the UI to a paused worker thread: go on from `position`
+/// on `video_frame_index` (the frame the session paused on).
 #[derive(Debug, Clone, Copy)]
 pub struct ReseedCommand {
     pub video_frame_index: u64,
     pub position: Point,
+    /// Whether a person clicked there. Then that is the bar, whatever it looks
+    /// like by now; else it is only the last place the bar was seen at.
+    pub clicked: bool,
 }
 
 /// A lifecycle command sent from the UI to a running/paused worker thread
@@ -427,6 +429,15 @@ impl TrackingHandle {
     #[cfg(test)]
     pub(crate) fn from_receiver(messages: Receiver<TrackingMessage>) -> Self {
         let (reseed_tx, _) = std::sync::mpsc::channel();
+        Self::from_channels(messages, reseed_tx)
+    }
+
+    /// The same, for a test that reads the reseed commands too.
+    #[cfg(test)]
+    pub(crate) fn from_channels(
+        messages: Receiver<TrackingMessage>,
+        reseed_tx: Sender<ReseedCommand>,
+    ) -> Self {
         let (control_tx, _) = std::sync::mpsc::channel();
         Self {
             messages,
@@ -467,14 +478,24 @@ impl TrackingHandle {
         messages
     }
 
-    /// Sends a reseed command to a paused worker, so it resumes tracking
-    /// from `position` at `video_frame_index`. If the worker has already
-    /// exited (e.g. after an error), the send is silently dropped — the UI
-    /// will already be showing that error from the last `TrackingMessage`.
+    /// Lets a paused worker go on from `position`, the last place the bar was
+    /// seen at. If the worker has already exited (e.g. after an error), the
+    /// command is silently dropped — the UI will already be showing that error
+    /// from the last `TrackingMessage`.
     pub fn resume(&self, video_frame_index: u64, position: Point) {
+        self.go_on(video_frame_index, position, false);
+    }
+
+    /// Like `resume`, from a new Seed: the user clicked on the bar.
+    pub fn reseed(&self, video_frame_index: u64, position: Point) {
+        self.go_on(video_frame_index, position, true);
+    }
+
+    fn go_on(&self, video_frame_index: u64, position: Point, clicked: bool) {
         let _ = self.reseed_tx.send(ReseedCommand {
             video_frame_index,
             position,
+            clicked,
         });
     }
 

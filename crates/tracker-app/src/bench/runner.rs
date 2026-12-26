@@ -139,10 +139,10 @@ pub fn run_strategy(
 
     const AT_THE_EDGE: &str = "the seed is too close to the edge of the picture";
     let mut tracker = match strategy.tracker {
-        TrackerSelection::Template => AnyTracker::Template(
+        TrackerSelection::Template => AnyTracker::Template(Box::new(
             TemplateTracker::new(&seed_frame, seed_position, tracker_config)
                 .map_err(|_| AT_THE_EDGE)?,
-        ),
+        )),
         TrackerSelection::Color => AnyTracker::Color(
             ColorTracker::at_seed(&seed_frame, seed_position, color_tracker_config)
                 .map_err(|_| AT_THE_EDGE)?,

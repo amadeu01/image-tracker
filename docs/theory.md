@@ -476,6 +476,12 @@ together:
    the forward-backward check of Kalal et al. (below) with a template search
    in place of optical flow. The scores alone cannot tell a turned bar from a
    piece of rack; where the patch came from can.
+5. **Looking further back** — the place of the match must not look as it did
+   when the bar was somewhere else. A bar that disappears slowly behind an
+   object out of focus passes the check of step 4 at every picture, because one
+   step changes so little. Against a picture from before the bar came, the
+   object gives itself away: background scores close to 1 there, and the bar, on
+   real clips, below 0.8.
 
 The anchor does *not* decide which candidate wins. It used to: candidates it
 scored below 0.3 were not eligible. A plate that turns by some 30 degrees falls
@@ -814,8 +820,9 @@ the lighting got brighter or dimmer.
    ```
 
 4. The best-scoring candidate wins if its score ≥ `min_score` (default
-   0.4) and if the same search, for the winning patch in the last picture,
-   ends where the bar was → `Found`.
+   0.4), if the same search, for the winning patch in the last picture,
+   ends where the bar was, and if its place looked different before the bar
+   came → `Found`.
 5. The winner is pulled to the anchor, and the adaptive template is refreshed
    from it only when the score also clears `update_threshold` (default 0.7) —
    the anti-drift gate of §3.
@@ -1520,7 +1527,7 @@ Per frame (`TemplateTracker::step`, `tracker.rs`, §5.2 / §7.1):
    pixel; otherwise `Miss`.
 
 So "the new position of the seed" is literally *the pixel offset that maximizes
-ZNCC inside the search window*, subject to three vetoes (score floor, motion
+ZNCC inside the search window*, subject to vetoes (score floor, motion
 reachability, and [looking back](code-map.md#2-looking-back--was-this-patch-the-bar-in-the-last-picture)),
 and moved by at most a quarter of the patch radius to agree with the anchor. The
 displacement from the previous accepted position feeds `Track::observed`, which
@@ -1807,8 +1814,8 @@ appearance change the cheap way — with the **adaptive template** (§3):
   reference keeps up with the plate's slowly-changing look.
 - **Never drifting onto the wrong object** → the **anchor** template (the
   original seed, never updated) pulls every match back to the spot it knows, and
-  a match that was not at the bar in the last picture is refused, so the adaptive
-  copy can't ratchet onto the rack (the
+  a match that was not at the bar in the last picture, or was at its place before
+  the bar came, is refused, so the adaptive copy can't ratchet onto the rack (the
   [drift-ratchet](code-map.md#2-looking-back--was-this-patch-the-bar-in-the-last-picture)).
 
 So the division of labour is clean:

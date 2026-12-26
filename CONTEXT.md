@@ -8,7 +8,7 @@ Glossary of domain terms. No implementation details.
 The trajectory of the barbell across a lift, as a sequence of positions over time. The primary output of the MVP.
 
 ### Seed
-A user-placed point marking the object to track (e.g., the end of the barbell) on a chosen starting frame.
+A user-placed point marking the object to track (e.g., the end of the barbell) on a chosen starting frame. A new Seed after a Gap is a new start: whatever was clicked is the object from then on, also if it looks different now.
 
 ### Seed Proposal
 The software's own suggestion for where the bar is, shown on one frame for the user to confirm or correct. Once confirmed it becomes the Seed. A run that accepted a proposal without confirmation is marked unverified.

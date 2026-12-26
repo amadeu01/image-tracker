@@ -216,11 +216,12 @@ best spot really is the bar.
 let area = /* between track.last_observed and track.predicted(dt), +/- search_radius */;
 let (position, score) = area.best(|x, y| self.score(&region, x, y)); // max(anchor, adaptive)
 if score < min_score || distance(position, track.last_observed) > reach
-    || !self.comes_from_the_bar(&region, position) {
+    || !self.comes_from_the_bar(&region, position)
+    || self.was_there_before_the_bar(&region, position) {
     return Miss;
 }
-let found = self.pulled_to_the_anchor(&region, area, position, score);
-Found { position: found.position, .. }
+let position = self.pulled_to_the_anchor(&region, area, position);
+Found { position, .. }
 ```
 
 - **ZNCC** (`metric.rs`, `Zncc::score`) = zero-mean normalized cross-correlation:
@@ -230,7 +231,8 @@ Found { position: found.position, .. }
   pulls the match to the spot next to it that it knows best, so small errors do
   not add up.
 - **looking back** = the matched patch is looked for in the picture the bar was
-  last seen in. If it is not found where the bar was, it is something else.
+  last seen in. If it is not found where the bar was, it is something else. It is
+  something else too if its place looked the same when the bar was elsewhere.
 
 ```mermaid
 graph LR
@@ -239,13 +241,19 @@ graph LR
     Best -->|"< min_score or<br/>out of reach"| M["Miss"]
     Best --> Back{"was it at the bar<br/>in the last picture?"}
     Back -->|"no"| M
-    Back -->|"yes"| Pull["pull to the anchor"]
+    Back -->|"yes"| Before{"did the place look like this<br/>before the bar came?"}
+    Before -->|"yes"| M
+    Before -->|"no"| Pull["pull to the anchor"]
     Pull --> F["Found(position)"]
 ```
 
 A video whose frame rate varies is brought to an even one by repeating pictures.
 A repeated picture is not a bar that stands still: the session asks
-`Tracker::has_seen` first, repeats the last sample and lets the motion run on.
+`Tracker::has_seen` first, repeats the last sample and lets the motion run on, for
+`coast_limit` pictures at most. Only pictures that are equal to the last bit count
+as repeated. Those made while the video is read are; those in a file that was
+encoded again after its pictures were repeated are not, and the tracker takes them
+for a bar that stands still.
 
 ### 5.3 The trust layer — `session.rs`, `TrackingSession::step`
 
@@ -434,6 +442,24 @@ let (origin, _) = area.best(|x, y| then.score(&patch, x, y));
 distance(origin, *bar) <= f64::from(patch_radius) * ORIGIN_TOLERANCE
 ```
 
+One picture back is not enough for a bar that goes behind something out of focus:
+it fades into it, no picture differs much from the one before, and in the end the
+point rests on the beam. So the tracker also keeps two earlier pictures
+(`landmarks`), far enough apart that the bar was well away from any place in at
+least one of them. If the place of the match looks the same there
+(`was_there_before_the_bar`, ZNCC of 0.8 or more), it is background. This does not
+ask what the bar looks like, so a plate that has turned and rests on the floor is
+no false alarm: the floor looked different before the plate came.
+
+**After a loss.** More than `SIGHT_HOLDS` misses in a row, and the last picture says
+nothing about the bar any more. How it goes on depends on who says where the bar is:
+
+- A click is a new Seed. The tracker starts afresh with what is there now
+  (`Tracker::clicked`), whatever the bar looked like before.
+- Without one (auto-resume, "Continue") only a strong match counts, one of
+  `update_threshold` or more. A weaker one is as likely something else, and a path
+  on something else is worse than a gap.
+
 **Why it's checked this way:** a score says "looks like the bar", and in a busy
 gym something always does. But a rack upright that looks like the bar now was
 already in the last picture, *beside* the bar, and that is where it is found
@@ -578,6 +604,7 @@ did — never a verdict on whether it was right.
 | `<stem>.run.json` provenance sidecar | `crates/tracker-app/src/run_info.rs` | `write_run_info`, `read_run_info` |
 | grade lift type + rep count vs manifest | `crates/tracker-app/src/grade.rs` | `lift_check`, `rep_check` |
 | the search ("where did it go") | `crates/tracker-core/src/tracker.rs` | `TemplateTracker::step` |
+| the part of a picture it searches | `crates/tracker-core/src/region.rs` | `Area::best`, `Region::cut` |
 | ZNCC similarity metric | `crates/tracker-core/src/metric.rs` | `Zncc::score` |
 | trust/veto/gaps/state machine | `crates/tracker-core/src/session.rs` | `TrackingSession::step` |
 | motion model / reachability gate | `crates/tracker-core/src/motion.rs` | — |
@@ -634,14 +661,16 @@ chain.)
    (`Area::best`). Watch `best` growing: each iteration ZNCC-scores a patch
    against `anchor` and `adaptive`, keeps the max. This is the hot loop — ~3721
    candidates × two templates for a bar at rest (§5.2).
-4. **The three vetoes.** The winning candidate becomes `Found` only if
+4. **The four vetoes.** The winning candidate becomes `Found` only if
    `score ≥ min_score` (0.4), if it's inside the reachability `gate_radius`
-   (`motion.rs`), **and** if it was at the bar in the last picture
-   (`comes_from_the_bar`): a high score that's too far away, or that belongs to
-   something beside the bar, still returns `Miss`.
+   (`motion.rs`), if it was at the bar in the last picture
+   (`comes_from_the_bar`), **and** if its place looked different before the bar
+   came (`was_there_before_the_bar`): a high score that's too far away, or that
+   belongs to the background, still returns `Miss`.
 5. **Trust layer.** Back in `TrackingSession::step` (`session.rs`): if a gap is
    open, the mid-gap guards can *demote* a suspicious `Found` back to `Miss`
-   (too far, or, for the Template tracker, below `reacquire_min_score`). A
+   (too far, or, for the Template tracker, below `reacquire_min_score`), and
+   the tracker forgets what it learned from it (`Tracker::refused`). A
    surviving `Found` calls
    `track.observed(position, dt)` (re-derives velocity, resets uncertainty) and
    pushes a `Sample`. A `Miss` extends the gap; past `coast_limit` it flips to

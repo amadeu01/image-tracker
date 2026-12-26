@@ -525,7 +525,7 @@ impl AppState {
             return;
         };
         if let Job::Tracking { handle, paused } = &mut self.job {
-            handle.resume(seed.frame_index, seed.position);
+            handle.reseed(seed.frame_index, seed.position);
             if *paused {
                 handle.unpause();
                 *paused = false;
@@ -810,6 +810,38 @@ mod tests {
             state.suggested_tracker(),
             Some(tracker_core::TrackerKind::Color)
         );
+    }
+
+    /// The tracker learns what was clicked. The last place the bar was seen at is
+    /// not a click: something else may be there by now.
+    #[test]
+    fn only_a_click_is_sent_as_one() {
+        let mut state = state_with_active_run();
+        let (_messages, from_worker) = std::sync::mpsc::channel();
+        let (to_worker, commands) = std::sync::mpsc::channel();
+        state.job = Job::Tracking {
+            handle: TrackingHandle::from_channels(from_worker, to_worker),
+            paused: false,
+        };
+        let lost_at = |state: &mut AppState, frame: u64| {
+            state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+            state.tracking_run.last_frame_index = Some(frame);
+            state.tracking_run.last_tracked_position = Some(tracker_core::Point::new(9.0, 9.0));
+        };
+        lost_at(&mut state, 5);
+        state.continue_tracking_from_last_position();
+        lost_at(&mut state, 6);
+        reseed_at(&mut state, 6);
+
+        let sent: Vec<_> = commands
+            .try_iter()
+            .map(|c| (c.video_frame_index, c.position, c.clicked))
+            .collect();
+        let expected = [
+            (5, tracker_core::Point::new(9.0, 9.0), false),
+            (6, tracker_core::Point::new(2.0, 2.0), true),
+        ];
+        assert_eq!(sent, expected);
     }
 
     #[test]

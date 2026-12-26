@@ -202,7 +202,11 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                     match reseed {
                         Some(cmd) => {
                             let relative = cmd.video_frame_index.saturating_sub(seed_frame_index);
-                            session.reseed(relative, cmd.position);
+                            if cmd.clicked {
+                                session.reseed_with_click(&frame, relative, cmd.position);
+                            } else {
+                                session.reseed(relative, cmd.position);
+                            }
                             tracing::info!(
                                 video_frame_index = cmd.video_frame_index,
                                 x = cmd.position.x,
@@ -380,6 +384,7 @@ mod tests {
             .send(ReseedCommand {
                 video_frame_index: 15,
                 position: Point::new(1.0, 1.0),
+                clicked: true,
             })
             .unwrap();
 
@@ -405,6 +410,63 @@ mod tests {
         }
         assert_eq!(session.gaps().len(), 2);
         assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+    }
+
+    /// Never finds anything, and tells the test what was clicked.
+    struct LostTracker {
+        clicks: mpsc::Sender<(Frame, Point)>,
+    }
+
+    impl Tracker for LostTracker {
+        fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            StepOutcome::Miss
+        }
+
+        fn clicked(&mut self, frame: &Frame, position: Point) {
+            self.clicks.send((frame.clone(), position)).unwrap();
+        }
+    }
+
+    /// The run waits at the picture it lost the bar in, which is the one the user
+    /// sees and clicks on.
+    #[test]
+    fn the_tracker_learns_a_click_in_the_picture_the_run_waited_at() {
+        let (clicks, clicked) = mpsc::channel();
+        let at_once = TrackingSessionConfig::builder().coast_limit(0).build();
+        let start = Point::new(1.0, 1.0);
+        let mut session = TrackingSession::new(LostTracker { clicks }, 0, start, at_once);
+        let (tx, _rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        for frame in 1..=3_u8 {
+            let command = ReseedCommand {
+                video_frame_index: u64::from(frame),
+                position: Point::new(f64::from(frame), 0.0),
+                clicked: frame != 2,
+            };
+            reseed_tx.send(command).unwrap();
+        }
+        drop(reseed_tx);
+
+        let mut source = frame_source_with(2, 2, 10);
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+
+        let picture = |frame: u8| Frame::new(2, 2, synthetic_frame_bytes(2, 2, frame)).unwrap();
+        let clicked: Vec<_> = clicked.try_iter().collect();
+        let expected = [
+            (picture(1), Point::new(1.0, 0.0)),
+            (picture(3), Point::new(3.0, 0.0)),
+        ];
+        assert_eq!(clicked, expected);
     }
 
     #[test]
@@ -715,6 +777,7 @@ mod tests {
             let _ = reseed_tx.send(ReseedCommand {
                 video_frame_index: 1,
                 position: Point::new(2.0, 2.0),
+                clicked: false,
             });
         });
 
