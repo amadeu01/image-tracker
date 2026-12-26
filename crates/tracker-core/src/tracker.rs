@@ -48,14 +48,12 @@ impl TemplateTrackerConfig {
     }
 
     /// Minimum score against the *anchor* template (captured once at the
-    /// seed, never changed) for a candidate to be eligible at all — the
-    /// anchor's veto (17.3). Prevents the drift ratchet where the adaptive
-    /// template, refreshed from a slightly-wrong match, walks the tracker
-    /// off the object one pixel per frame while still scoring high against
-    /// itself (audit F3). Set below `min_score` so the anchor only rejects
-    /// candidates it no longer recognizes as the seeded object, not merely
-    /// weak ones; the adaptive still handles legitimate appearance change
-    /// (rotation, lighting) above this floor.
+    /// seed, never changed) for a candidate to be eligible at all: the
+    /// anchor's veto (17.3). Off by default (-1, the lowest score there is).
+    /// It was made against drift (audit F3), but a bar that turns in the hands
+    /// falls below any useful floor while it is in plain sight, and then the
+    /// next best place in the picture won. See `TemplateTracker` for what keeps
+    /// drift away now.
     pub fn anchor_floor(&self) -> f64 {
         self.anchor_floor
     }
@@ -74,8 +72,8 @@ impl TemplateTrackerConfig {
     /// *after* an observation is accepted, so an accel-only gate off a
     /// stationary prediction rejects the object's first real motion forever
     /// (the frame-25 false-loss this replaces). Deliberately generous — it
-    /// rejects gross teleports onto clutter, not slow drift (that's the 17.3
-    /// anchor veto's job). Not a Kalman filter (PLAN.md 17.2).
+    /// rejects gross teleports onto clutter, not slow drift (that's the
+    /// anchor's job). Not a Kalman filter (PLAN.md 17.2).
     pub fn max_velocity(&self) -> f64 {
         self.max_velocity
     }
@@ -107,13 +105,13 @@ impl Default for TemplateTrackerConfigBuilder {
             search_radius: 15,
             min_score: 0.5,
             update_threshold: 0.7,
-            anchor_floor: 0.3,
+            anchor_floor: -1.0,
             // Velocity reachability bound (px/s, 17.2): 3000 px/s admits
             // ~50px of motion per frame at 60fps and ~100px at 30fps — well
             // above real barbell motion (a fast descent is ~10-15px/frame at
             // 60fps in this footage), so it never rejects genuine motion,
             // only gross teleports onto adjacent clutter. Slow drift is the
-            // 17.3 anchor veto's job, not this gate's.
+            // anchor's job, not this gate's.
             max_velocity: 3000.0,
             preprocessor: PreprocessorChain::new(),
         }
@@ -217,8 +215,8 @@ pub enum StepOutcome {
 /// or a `ColorTracker` (4.2) interchangeably.
 ///
 /// `track` carries position, velocity and uncertainty (17.2, audit F1); `dt`
-/// is the time in seconds since the last step. Implementations centre their
-/// search window on `track.predicted(dt)` rather than the raw last
+/// is the time in seconds since the last step. Implementations search around
+/// `track.predicted(dt)` rather than only the raw last
 /// position, and reject candidates too far from that prediction to be
 /// physically plausible — see `motion::gate_radius`. This applies on every
 /// step, not just while a gap is open (audit F2): it is the tracker's own
@@ -234,22 +232,35 @@ impl Tracker for TemplateTracker {
     }
 }
 
+/// How far from where the bar was the origin of a match may be, in patch radii.
+/// On real clips the bar itself is hardly ever off by more than a quarter, and
+/// a piece of background hardly ever by less than one.
+const ORIGIN_TOLERANCE: f64 = 0.5;
+
+/// The anchor moves a match by up to the patch radius divided by this: more than
+/// a match can slip in one step, and less than the way to the next thing that
+/// looks a little like the seed.
+const ANCHOR_PULL: u32 = 4;
+
 /// Tracks a template patch (captured from a seed point on a reference
-/// frame) across successive frames by searching a window centered on the
-/// last known position and returning the best ZNCC match.
+/// frame) across successive frames by searching around the last known and the
+/// predicted position and returning the best ZNCC match.
 ///
-/// Dual-template matching (3.6): the *anchor* template is captured once at
-/// the seed and never changes, preventing total drift away from the
-/// originally-marked object. The *adaptive* template starts out identical
-/// to the anchor but is periodically refreshed with the freshly-matched
-/// patch, tracking gradual appearance change (rotation, lighting) that
-/// would otherwise erode the anchor's match score over a long clip. Per
-/// step, each candidate's effective score is `max(anchor_score,
-/// adaptive_score)`; the best-scoring candidate wins. The adaptive
-/// template is only refreshed when the winning effective score clears
-/// `update_threshold` — comfortably above `min_score` — so marginal
-/// matches (occlusion edges, near-misses) are accepted as `Found` without
-/// letting the adaptive template creep toward the wrong thing.
+/// Two templates (3.6): the *anchor* is captured once at the seed and never
+/// changes. The *adaptive* starts out identical to it but is refreshed with the
+/// freshly matched patch whenever a match is strong (`update_threshold`), so it
+/// follows a bar that turns or comes into another light. A place is as good as
+/// the better of its two scores.
+///
+/// Each refresh can be off by a pixel, and nothing but the anchor remembers
+/// where on the bar the seed was. So the anchor pulls every match back to the
+/// spot next to it that it knows best, as long as it knows one at all. It has
+/// no say in *which* match is taken: a bar that turned away from its first look
+/// is still the bar, and the second best place in the picture never is.
+///
+/// What says that a match is the bar is where it comes from: looked for in the
+/// picture the bar was last seen in, the matched patch has to be found where
+/// the bar was. A piece of background was not there, it was beside the bar.
 #[derive(Debug, Clone)]
 pub struct TemplateTracker {
     config: TemplateTrackerConfig,
@@ -258,9 +269,7 @@ pub struct TemplateTracker {
     /// True until the adaptive template is refreshed away from the anchor,
     /// letting `step` skip the redundant second dot product on untouched runs.
     adaptive_is_anchor: bool,
-    /// Reusable buffer for per-step ROI luma extraction (avoids heap
-    /// allocation in the per-frame search path).
-    roi_scratch: Vec<f32>,
+    last_sight: Sight,
 }
 
 impl PartialEq for TemplateTracker {
@@ -271,21 +280,138 @@ impl PartialEq for TemplateTracker {
     }
 }
 
-/// Copies a `side x side` subwindow out of a row-major `plane` (row stride
-/// `stride`) into a flat row-major `Vec<f32>`.
-fn copy_window(
-    plane: &[f32],
-    stride: usize,
-    top_left_x: usize,
-    top_left_y: usize,
-    side: usize,
-) -> Vec<f32> {
-    let mut out = Vec::with_capacity(side * side);
-    for row in 0..side {
-        let start = (top_left_y + row) * stride + top_left_x;
-        out.extend_from_slice(&plane[start..start + side]);
+/// The picture the bar was last seen in, and where it was.
+#[derive(Debug, Clone)]
+struct Sight {
+    frame: Frame,
+    position: Point,
+}
+
+/// The best place of a search.
+#[derive(Debug, Clone, Copy)]
+struct Match {
+    position: Point,
+    score: f64,
+    anchor_score: f64,
+}
+
+/// A rectangle of whole pixels, its edges included, to look for a patch in:
+/// each pixel stands for the patch centred on it.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    min_x: i64,
+    max_x: i64,
+    min_y: i64,
+    max_y: i64,
+}
+
+impl Area {
+    /// Every pixel of `frame` around which a patch fits into it.
+    fn of(frame: &Frame, patch_radius: u32) -> Self {
+        let edge = i64::from(patch_radius);
+        Self {
+            min_x: edge,
+            max_x: i64::from(frame.width()) - 1 - edge,
+            min_y: edge,
+            max_y: i64::from(frame.height()) - 1 - edge,
+        }
     }
-    out
+
+    /// The part of this area between `a` and `b` and up to `reach` around them,
+    /// `None` if there is no such part.
+    fn around(self, a: Point, b: Point, reach: u32) -> Option<Self> {
+        let reach = i64::from(reach);
+        let ((ax, ay), (bx, by)) = (pixel(a), pixel(b));
+        let part = Self {
+            min_x: ax.min(bx).saturating_sub(reach).max(self.min_x),
+            max_x: ax.max(bx).saturating_add(reach).min(self.max_x),
+            min_y: ay.min(by).saturating_sub(reach).max(self.min_y),
+            max_y: ay.max(by).saturating_add(reach).min(self.max_y),
+        };
+        (part.min_x <= part.max_x && part.min_y <= part.max_y).then_some(part)
+    }
+
+    /// The pixel with the highest `score`, the first one if there are several.
+    fn best(self, score: impl Fn(i64, i64) -> f64) -> (Point, f64) {
+        let mut best = (self.min_x, self.min_y, f64::NEG_INFINITY);
+        for y in self.min_y..=self.max_y {
+            for x in self.min_x..=self.max_x {
+                let score = score(x, y);
+                if score > best.2 {
+                    best = (x, y, score);
+                }
+            }
+        }
+        (Point::new(best.0 as f64, best.1 as f64), best.2)
+    }
+}
+
+fn pixel(p: Point) -> (i64, i64) {
+    (p.x.round() as i64, p.y.round() as i64)
+}
+
+/// The brightness of a part of a frame, filtered: all that the patches of an
+/// `Area` cover. Templates and candidates are both cut from one, so they are
+/// always filtered alike (CONTEXT.md, "Preprocessor").
+struct Region {
+    plane: Vec<f32>,
+    width: usize,
+    /// The pixel whose patch starts at the first value of `plane`.
+    origin: (i64, i64),
+    patch_side: usize,
+}
+
+impl Region {
+    fn cut(frame: &Frame, area: Area, config: &TemplateTrackerConfig) -> Self {
+        // What the filter reads beyond the patches, so that it runs once over
+        // the region instead of once per patch.
+        let halo = config.preprocessor.kernel_radius() as i64;
+        let margin = i64::from(config.patch_radius) + halo;
+        let width = (area.max_x - area.min_x + 2 * margin + 1) as usize;
+        let height = (area.max_y - area.min_y + 2 * margin + 1) as usize;
+        let mut plane = Vec::new();
+        extract_luma_roi(
+            frame,
+            area.min_x - margin,
+            area.min_y - margin,
+            width,
+            height,
+            &mut plane,
+        );
+        if !config.preprocessor.is_identity() {
+            plane = config.preprocessor.apply_plane(&plane, width, height);
+        }
+        Self {
+            plane,
+            width,
+            origin: (area.min_x - halo, area.min_y - halo),
+            patch_side: 2 * config.patch_radius as usize + 1,
+        }
+    }
+
+    /// Column and row in `plane` where the patch centred on (`x`, `y`) starts.
+    fn corner(&self, x: i64, y: i64) -> (usize, usize) {
+        ((x - self.origin.0) as usize, (y - self.origin.1) as usize)
+    }
+
+    fn template_at(&self, position: Point) -> PreparedZncc {
+        let (x, y) = pixel(position);
+        let (left, top) = self.corner(x, y);
+        let rows = self.plane.chunks_exact(self.width).skip(top);
+        let patch: Vec<f32> = rows
+            .take(self.patch_side)
+            .flat_map(|row| &row[left..left + self.patch_side])
+            .copied()
+            .collect();
+        PreparedZncc::from_values(self.patch_side, &patch)
+    }
+
+    /// How much the patch centred on (`x`, `y`) looks like `template`.
+    fn score(&self, template: &PreparedZncc, x: i64, y: i64) -> f64 {
+        let (left, top) = self.corner(x, y);
+        let (score, ..) = template.score_window_with_stats(&self.plane, self.width, left, top);
+        score
+    }
 }
 
 impl TemplateTracker {
@@ -299,184 +425,131 @@ impl TemplateTracker {
         seed: Point,
         config: TemplateTrackerConfig,
     ) -> Result<Self, TemplateTrackerError> {
-        let sx = seed.x.round() as i64;
-        let sy = seed.y.round() as i64;
-        let pr = config.patch_radius as i64;
-        if sx - pr < 0
-            || sy - pr < 0
-            || sx + pr >= frame.width() as i64
-            || sy + pr >= frame.height() as i64
-        {
-            return Err(TemplateTrackerError::SeedPatchOutOfBounds);
-        }
-
-        let side = (2 * config.patch_radius + 1) as usize;
-        // Same-space invariant (CONTEXT.md "Preprocessor"): extract a
-        // halo-padded luma region around the seed and filter it once with
-        // clamp-to-edge frame borders, matching the exact ROI filter pass
-        // performed in `step`.
-        let halo = config.preprocessor.kernel_radius() as i64;
-        let pad_side = side + 2 * halo as usize;
-        let mut roi = Vec::with_capacity(pad_side * pad_side);
-        extract_luma_roi(
-            frame,
-            sx - pr - halo,
-            sy - pr - halo,
-            pad_side,
-            pad_side,
-            &mut roi,
-        );
-        let template_values = if config.preprocessor.is_identity() {
-            roi
-        } else {
-            let filtered = config.preprocessor.apply_plane(&roi, pad_side, pad_side);
-            copy_window(&filtered, pad_side, halo as usize, halo as usize, side)
-        };
-
-        let anchor = PreparedZncc::from_values(side, &template_values);
-        let adaptive = anchor.clone();
+        let area = Area::of(frame, config.patch_radius)
+            .around(seed, seed, 0)
+            .ok_or(TemplateTrackerError::SeedPatchOutOfBounds)?;
+        let anchor = Region::cut(frame, area, &config).template_at(seed);
         Ok(Self {
-            config,
-            anchor,
-            adaptive,
+            adaptive: anchor.clone(),
             adaptive_is_anchor: true,
-            roi_scratch: Vec::new(),
+            anchor,
+            config,
+            last_sight: Sight {
+                frame: frame.clone(),
+                position: seed,
+            },
         })
     }
 
-    /// Searches a window centered on the constant-velocity prediction
-    /// (`track.predicted(dt)`, 17.2) in `frame` for the best match against
-    /// `max(anchor_score, adaptive_score)`. Refreshes the adaptive template
-    /// from the winning patch when its effective score clears
-    /// `update_threshold`. A winning candidate too far from the prediction
-    /// to be physically plausible (`motion::gate_radius`) is rejected as a
-    /// `Miss` regardless of score — audit F2's fix, evaluated here so it
-    /// applies whether or not a gap is currently open.
+    /// Looks for the bar between where it was last seen and where it should be
+    /// by now (`track.predicted(dt)`, 17.2), and `search_radius` around both: a
+    /// bar that comes down fast may be farther on, or it may have hit the floor.
+    ///
+    /// The best match is a `Miss` if it scores below `min_score`, if it is too
+    /// far away to be reached in time (`motion::gate_radius`, audit F2), or if
+    /// it is something that was already in the last picture beside the bar.
     pub fn step(&mut self, frame: &Frame, track: &Track, dt: f64) -> StepOutcome {
-        let predicted = track.predicted(dt);
-        let cx = predicted.x.round() as i64;
-        let cy = predicted.y.round() as i64;
-        let sr = self.config.search_radius as i64;
-        let pr = self.config.patch_radius as i64;
-
-        let min_x = cx.saturating_sub(sr).max(pr);
-        let max_x = cx.saturating_add(sr).min(frame.width() as i64 - 1 - pr);
-        let min_y = cy.saturating_sub(sr).max(pr);
-        let max_y = cy.saturating_add(sr).min(frame.height() as i64 - 1 - pr);
-        if min_x > max_x || min_y > max_y {
+        let Some(area) = Area::of(frame, self.config.patch_radius).around(
+            track.last_observed,
+            track.predicted(dt),
+            self.config.search_radius,
+        ) else {
+            return StepOutcome::Miss;
+        };
+        let region = Region::cut(frame, area, &self.config);
+        let (position, score) = area.best(|x, y| self.score(&region, x, y));
+        let seen_ago = track.unseen_for + dt;
+        let reach = gate_radius(track, self.config.max_velocity, seen_ago);
+        if score < self.config.min_score
+            || distance(position, track.last_observed) > reach
+            || !self.comes_from_the_bar(&region, position)
+        {
             return StepOutcome::Miss;
         }
 
-        // Convert the entire search ROI (plus filter halo) to luma once and
-        // run the preprocessor chain once, instead of extracting and filtering
-        // `(2*search_radius + 1)^2` overlapping patches per frame.
-        let halo = self.config.preprocessor.kernel_radius() as i64;
-        let roi_x0 = min_x - pr - halo;
-        let roi_y0 = min_y - pr - halo;
-        let roi_w = (max_x + pr + halo - roi_x0 + 1) as usize;
-        let roi_h = (max_y + pr + halo - roi_y0 + 1) as usize;
-
-        extract_luma_roi(frame, roi_x0, roi_y0, roi_w, roi_h, &mut self.roi_scratch);
-        let filtered_storage;
-        let plane: &[f32] = if self.config.preprocessor.is_identity() {
-            &self.roi_scratch
-        } else {
-            filtered_storage =
-                self.config
-                    .preprocessor
-                    .apply_plane(&self.roi_scratch, roi_w, roi_h);
-            &filtered_storage
+        let found = self.pulled_to_the_anchor(&region, area, position, score);
+        if found.score >= self.config.update_threshold {
+            self.adaptive = region.template_at(found.position);
+            self.adaptive_is_anchor = false;
+        }
+        self.last_sight = Sight {
+            frame: frame.clone(),
+            position: found.position,
         };
-
-        // Each eligible candidate tracks its coordinates, ROI offset, effective
-        // score, and anchor score — no `Patch` allocation inside the search
-        // loop; only the winning window is copied if an adaptive refresh fires.
-        let mut best: Option<(i64, i64, usize, usize, f64, f64)> = None;
-        let anchor_floor = self.config.anchor_floor;
-
-        for y in min_y..=max_y {
-            let tly = (y - pr - roi_y0) as usize;
-            for x in min_x..=max_x {
-                let tlx = (x - pr - roi_x0) as usize;
-                let (anchor_score, b0, inv_std_b) =
-                    self.anchor.score_window_with_stats(plane, roi_w, tlx, tly);
-
-                // The anchor's veto (17.3, audit F3): a candidate is only
-                // eligible if the never-changing anchor still recognizes it
-                // above `anchor_floor`. Without this, `max(anchor, adaptive)`
-                // lets a candidate the anchor rejects win on the adaptive's
-                // score alone, and the refresh writes that error back into
-                // the adaptive — a drift ratchet with no restoring force.
-                if anchor_score < anchor_floor {
-                    continue;
-                }
-
-                // Among eligible candidates the effective (winning) score is
-                // still max(anchor, adaptive): the adaptive may *refine* the
-                // match within the anchor's approval, it just can't override
-                // the anchor's identity check above.
-                let score = if self.adaptive_is_anchor {
-                    anchor_score
-                } else if inv_std_b != 0.0 {
-                    anchor_score.max(
-                        self.adaptive
-                            .score_window_dot_only(plane, roi_w, tlx, tly, b0, inv_std_b),
-                    )
-                } else if self.anchor.is_constant() {
-                    let (adaptive_score, _, _) = self
-                        .adaptive
-                        .score_window_with_stats(plane, roi_w, tlx, tly);
-                    anchor_score.max(adaptive_score)
-                } else {
-                    anchor_score
-                };
-
-                if best
-                    .as_ref()
-                    .is_none_or(|&(_, _, _, _, best_score, _)| score > best_score)
-                {
-                    best = Some((x, y, tlx, tly, score, anchor_score));
-                }
-            }
+        StepOutcome::Found {
+            position: found.position,
+            score: found.score,
+            // The anchor score is the honest identity confidence (17.4):
+            // similarity to the original seed, immune to the adaptive
+            // template's self-referential inflation.
+            identity_confidence: found.anchor_score,
         }
+    }
 
-        match best {
-            Some((x, y, tlx, tly, score, anchor_score)) => {
-                let position = Point::new(x as f64, y as f64);
-                if score >= self.config.min_score
-                    && distance(position, track.position)
-                        <= gate_radius(track, self.config.max_velocity, dt)
-                {
-                    // Refresh the adaptive when the effective match is strong
-                    // (>= update_threshold). The anchor veto above already
-                    // guaranteed the winning candidate cleared `anchor_floor`,
-                    // so a refreshed adaptive can only ever be a patch the
-                    // anchor still recognizes as the seeded object — this keeps
-                    // the adaptive useful for real appearance change (a rotated
-                    // plate can score high on the adaptive while the anchor
-                    // sits at the floor) without reopening the drift ratchet
-                    // (audit F3), because a candidate the anchor has lost
-                    // entirely never becomes eligible to refresh from.
-                    if score >= self.config.update_threshold {
-                        let side = (2 * self.config.patch_radius + 1) as usize;
-                        let winning = copy_window(plane, roi_w, tlx, tly, side);
-                        self.adaptive = PreparedZncc::from_values(side, &winning);
-                        self.adaptive_is_anchor = false;
-                    }
-                    StepOutcome::Found {
-                        position,
-                        score,
-                        // The anchor score is the honest identity confidence
-                        // (17.4): similarity to the original seed, immune to the
-                        // adaptive template's self-referential inflation.
-                        identity_confidence: anchor_score,
-                    }
-                } else {
-                    StepOutcome::Miss
-                }
-            }
-            None => StepOutcome::Miss,
+    /// The better of the two templates' scores for the patch centred on
+    /// (`x`, `y`), or negative infinity where the anchor vetoes it
+    /// (`TemplateTrackerConfig::anchor_floor`).
+    fn score(&self, region: &Region, x: i64, y: i64) -> f64 {
+        let (left, top) = region.corner(x, y);
+        let (plane, width) = (&region.plane, region.width);
+        let (anchor_score, b0, inv_std_b) =
+            self.anchor.score_window_with_stats(plane, width, left, top);
+        if anchor_score < self.config.anchor_floor {
+            f64::NEG_INFINITY
+        } else if self.adaptive_is_anchor {
+            anchor_score
+        } else if inv_std_b != 0.0 {
+            let adaptive = &self.adaptive;
+            anchor_score.max(adaptive.score_window_dot_only(plane, width, left, top, b0, inv_std_b))
+        } else if self.anchor.is_constant() {
+            anchor_score.max(region.score(&self.adaptive, x, y))
+        } else {
+            anchor_score
         }
+    }
+
+    /// Whether the patch at `position` is found where the bar was, when it is
+    /// looked for in the picture the bar was last seen in.
+    fn comes_from_the_bar(&self, region: &Region, position: Point) -> bool {
+        let Sight {
+            frame,
+            position: bar,
+        } = &self.last_sight;
+        let patch_radius = self.config.patch_radius;
+        Area::of(frame, patch_radius)
+            .around(*bar, position, self.config.search_radius)
+            .is_some_and(|area| {
+                let then = Region::cut(frame, area, &self.config);
+                let patch = region.template_at(position);
+                let (origin, _) = area.best(|x, y| then.score(&patch, x, y));
+                distance(origin, *bar) <= f64::from(patch_radius) * ORIGIN_TOLERANCE
+            })
+    }
+
+    /// The match at `position`, moved to the place next to it that looks most
+    /// like the seed. It stays where it is if nothing there does.
+    fn pulled_to_the_anchor(
+        &self,
+        region: &Region,
+        area: Area,
+        position: Point,
+        score: f64,
+    ) -> Match {
+        let looks_like_the_seed = |x, y| region.score(&self.anchor, x, y);
+        let (x, y) = pixel(position);
+        let unmoved = Match {
+            position,
+            score,
+            anchor_score: looks_like_the_seed(x, y),
+        };
+        area.around(position, position, self.config.patch_radius / ANCHOR_PULL)
+            .map(|near| near.best(looks_like_the_seed))
+            .filter(|&(_, anchor_score)| anchor_score >= self.config.min_score)
+            .map_or(unmoved, |(position, anchor_score)| Match {
+                position,
+                score: score.max(anchor_score),
+                anchor_score,
+            })
     }
 }
 
@@ -516,7 +589,7 @@ mod tests {
         assert_eq!(config.search_radius(), 15);
         assert_eq!(config.min_score(), 0.5);
         assert_eq!(config.update_threshold(), 0.7);
-        assert_eq!(config.anchor_floor(), 0.3);
+        assert_eq!(config.anchor_floor(), -1.0);
         assert_eq!(config.max_velocity(), 3000.0);
     }
 
@@ -1378,13 +1451,30 @@ mod tests {
         let mut tracker = TemplateTracker::new(&seed_frame, seed, plain_config()).unwrap();
 
         let off_frame_track = Track {
-            position: seed,
             velocity: Point::new(10_000.0, -10_000.0),
-            ..Track::new(seed)
+            ..Track::new(Point::new(45.0, -15.0))
         };
         assert_eq!(
             tracker.step(&seed_frame, &off_frame_track, 1.0),
             StepOutcome::Miss
+        );
+    }
+
+    /// The prediction may point far out of the picture while the bar has
+    /// stopped where it was last seen.
+    #[test]
+    fn an_object_that_stopped_is_found_though_it_should_have_left_the_frame() {
+        let frame = frame_with_square(30, 30, 12, 12, 6);
+        let seed = Point::new(15.0, 15.0);
+        let mut tracker = TemplateTracker::new(&frame, seed, plain_config()).unwrap();
+        let track = Track {
+            velocity: Point::new(10_000.0, -10_000.0),
+            ..Track::new(seed)
+        };
+        let outcome = tracker.step(&frame, &track, 1.0);
+        assert!(
+            matches!(outcome, StepOutcome::Found { position, .. } if position == seed),
+            "{outcome:?}"
         );
     }
 }

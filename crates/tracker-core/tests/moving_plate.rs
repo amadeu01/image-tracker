@@ -1,0 +1,175 @@
+//! The Template Tracker in a drawn gym: a plate with a pattern of its own moves
+//! over a still background with another pattern. The right answer is known in
+//! every frame, and the background always offers something that looks a little
+//! like the plate.
+
+use tracker_core::tuning::{default_session_config, default_tracker_config};
+use tracker_core::{Frame, Point, SessionState, Source, TemplateTracker, TrackingSession};
+
+const WIDTH: u32 = 140;
+const HEIGHT: u32 = 300;
+const PLATE_RADIUS: f64 = 45.0;
+
+/// The size of the patterns' spots, in pixels.
+const SPOT: f64 = 4.0;
+const WALL: u64 = 1;
+const PLATE: u64 = 2;
+
+/// Where the plate is in one frame and how far it has turned, in degrees.
+#[derive(Debug, Clone, Copy)]
+struct Plate {
+    x: f64,
+    y: f64,
+    turned: f64,
+}
+
+fn plate(x: f64, y: f64) -> Plate {
+    Plate { x, y, turned: 0.0 }
+}
+
+/// A number from 0 to 1 for a spot of a pattern, always the same for the same
+/// spot.
+fn spot(pattern: u64, column: i64, row: i64) -> f64 {
+    let mut n = pattern
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(column as u64)
+        .wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        .wrapping_add(row as u64)
+        .wrapping_mul(0x94d0_49bb_1331_11eb);
+    n ^= n >> 31;
+    n = n.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    n ^= n >> 29;
+    (n % 1000) as f64 / 999.0
+}
+
+/// A soft pattern: the spots with everything between them blended.
+fn pattern(which: u64, x: f64, y: f64) -> f64 {
+    let (column, row) = ((x / SPOT).floor(), (y / SPOT).floor());
+    let (right, down) = (x / SPOT - column, y / SPOT - row);
+    let at = |dx: i64, dy: i64| spot(which, column as i64 + dx, row as i64 + dy);
+    let above = at(0, 0) * (1.0 - right) + at(1, 0) * right;
+    let below = at(0, 1) * (1.0 - right) + at(1, 1) * right;
+    above * (1.0 - down) + below * down
+}
+
+#[cfg(test)]
+fn picture(plate: Plate) -> Frame {
+    let mut rgb = Vec::new();
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let (x, y) = (f64::from(x), f64::from(y));
+            let (dx, dy) = (x - plate.x, y - plate.y);
+            let (sin, cos) = plate.turned.to_radians().sin_cos();
+            let light = if dx.hypot(dy) <= PLATE_RADIUS {
+                pattern(PLATE, dx * cos + dy * sin, dy * cos - dx * sin)
+            } else {
+                pattern(WALL, x, y)
+            };
+            let light = 30.0 + 200.0 * light;
+            rgb.extend([light as u8; 3]);
+        }
+    }
+    Frame::new(WIDTH, HEIGHT, rgb).unwrap()
+}
+
+type Session = TrackingSession<TemplateTracker>;
+
+/// Tracks a plate that is at `path[i]` in frame `i`, with the app's own
+/// settings, from a Seed on its centre.
+#[cfg(test)]
+fn track(path: &[Plate], frames_per_second: f64) -> Session {
+    let seed = Point::new(path[0].x, path[0].y);
+    let first = picture(path[0]);
+    let tracker = TemplateTracker::new(&first, seed, default_tracker_config()).unwrap();
+    let mut session = TrackingSession::new(tracker, 0, seed, default_session_config());
+    for &place in &path[1..] {
+        session.step(&picture(place), 1.0 / frames_per_second);
+    }
+    session
+}
+
+/// How far each tracked point is from the centre of the plate in its frame.
+fn errors(session: &Session, path: &[Plate]) -> Vec<(u64, f64)> {
+    let tracked = session.samples().iter();
+    tracked
+        .filter(|s| s.source == Source::Tracked)
+        .map(|s| {
+            let p = path[s.frame_index as usize];
+            let off = (s.position.x - p.x).hypot(s.position.y - p.y);
+            (s.frame_index, (off * 10.0).round() / 10.0)
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_followed(path: &[Plate], frames_per_second: f64, within: f64) {
+    let session = track(path, frames_per_second);
+    let errors = errors(&session, path);
+    assert!(errors.iter().all(|&(_, e)| e <= within), "{errors:?}");
+    assert_eq!(errors.len(), path.len(), "gaps {:?}", session.gaps());
+}
+
+/// In a deadlift the bar turns in the hands. Its look moves away from the Seed's
+/// but it is still the bar.
+#[test]
+fn a_plate_that_turns_on_the_way_up_is_followed() {
+    let up = (0..40).map(|i| Plate {
+        x: 70.0,
+        y: 230.0 - 4.0 * f64::from(i),
+        turned: 4.0 * f64::from(i),
+    });
+    assert_followed(&up.collect::<Vec<_>>(), 30.0, 3.0);
+}
+
+/// The bar comes down faster in every frame, meets the floor and jumps up a
+/// little. At that speed the predicted place is as far off as the search window
+/// reaches.
+#[test]
+fn a_plate_that_stops_dead_on_the_floor_is_followed() {
+    let fall = (0..=14).map(|i| plate(70.0, 50.0 + f64::from(i * i)));
+    let bounce = [6.0, 9.0, 7.0, 3.0, 0.0, 0.0].map(|up| plate(70.0, 246.0 - up));
+    assert_followed(&fall.chain(bounce).collect::<Vec<_>>(), 30.0, 1.5);
+}
+
+/// Once the plate has left the picture nothing in it is the bar, and the wall
+/// that was beside the bar all the time is not either.
+#[test]
+fn a_plate_that_leaves_the_picture_is_lost_and_not_replaced_by_the_wall() {
+    for speed in [5.0, 10.0, 20.0] {
+        let up = (0..20).map(|i| plate(70.0, 60.0 - speed * f64::from(i)));
+        let path: Vec<Plate> = up.collect();
+        let session = track(&path, 30.0);
+        let errors = errors(&session, &path);
+        assert!(errors.iter().all(|&(_, e)| e <= 3.0), "{speed} {errors:?}");
+        assert_eq!(session.state(), SessionState::NeedsReseed, "speed {speed}");
+    }
+}
+
+/// A bar that creeps moves by less than a pixel from frame to frame, so the last
+/// look fits best where it was. These small errors must not add up.
+#[test]
+fn a_plate_that_creeps_is_followed() {
+    let creep = (0..60).map(|i| Plate {
+        x: 60.0,
+        y: 200.0 - 0.4 * f64::from(i),
+        turned: 2.0 * f64::from(i.min(10)),
+    });
+    assert_followed(&creep.collect::<Vec<_>>(), 30.0, 2.5);
+}
+
+/// After a loss the user shows where the bar is now. It was somewhere else in
+/// the last picture it was seen in, and that is no reason to lose it again.
+#[test]
+fn a_plate_that_was_clicked_again_elsewhere_is_followed_from_there() {
+    let jump = (0..14).map(|i| plate(70.0, if i < 4 { 70.0 } else { 230.0 - f64::from(i) }));
+    let path: Vec<Plate> = jump.collect();
+    let mut session = track(&path[..10], 30.0);
+    assert_eq!(session.state(), SessionState::NeedsReseed);
+    session.reseed(9, Point::new(path[9].x, path[9].y));
+    for &place in &path[10..] {
+        session.step(&picture(place), 1.0 / 30.0);
+    }
+    let errors = errors(&session, &path);
+    assert!(errors.iter().all(|&(_, e)| e <= 1.0), "{errors:?}");
+    assert_eq!(errors.last(), Some(&(13, 0.0)));
+}

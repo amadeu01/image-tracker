@@ -121,7 +121,7 @@ Flags:
 | `--search-radius N` | no | Search-window radius override around the predicted position, for the Template and Color trackers. Left unset, Template uses `30` and Color `25`; Circle ignores it. |
 | `--min-score F` | no | Minimum correlation score to accept a match (default `0.4`). |
 | `--update-threshold F` | no | Score above which the tracker refreshes its adaptive template (default `0.7`). |
-| `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto against drift, default `0.3`). |
+| `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto; off by default, `-1`: it also rejects a bar that has turned). |
 | `--coast-limit N` | no | Consecutive misses tolerated before pausing (`NeedsReseed`, default `5`). |
 | `--reacquire-min-score F` | no | Stricter mid-gap match score required to close an open gap and reacquire (default `0.5`). Template tracker only (this flag and its GUI slider): Color and Circle scores are on a different scale. |
 | `--cal x1,y1,x2,y2` | no | Two calibration pixel points (e.g. both edges of a plate). |
