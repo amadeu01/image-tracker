@@ -309,6 +309,8 @@ pub struct TrackingSession<T: Tracker> {
     /// Frame index the current open gap started at, if any.
     open_gap_start: Option<u64>,
     miss_count: u32,
+    /// Repeated pictures in a row (`Tracker::has_seen`).
+    repeats: u32,
     /// Consecutive `Found` frames in a row whose identity confidence was
     /// below `accuracy::DEFAULT_TRUSTED_CONFIDENCE` (17.4b). Reset by any
     /// `Found` at/above the threshold or by a `Miss` (a miss is a
@@ -346,6 +348,7 @@ impl<T: Tracker> TrackingSession<T> {
             gaps: Vec::new(),
             open_gap_start: None,
             miss_count: 0,
+            repeats: 0,
             suspect_streak: 0,
         }
     }
@@ -394,10 +397,17 @@ impl<T: Tracker> TrackingSession<T> {
         }
 
         let next_index = self.frame_index + 1;
-        if self.open_gap_start.is_none() && self.tracker.has_seen(frame) {
+        // A picture that is shown for longer than the session would coast is not
+        // a repeat any more: the video stands still, and so does the bar in it.
+        if self.open_gap_start.is_none()
+            && self.repeats < self.config.coast_limit
+            && self.tracker.has_seen(frame)
+        {
+            self.repeats += 1;
             self.repeat_sample(next_index, dt);
             return;
         }
+        self.repeats = 0;
         let outcome = self.tracker.step(frame, &self.track, dt);
 
         // Reacquisition strictness (10.2): mid-gap, a `Found` only counts
@@ -745,6 +755,26 @@ mod tests {
             .all(|s| s.source == Source::Tracked));
         assert_eq!(session.frame_index(), 4);
         assert_eq!(session.track().velocity, Point::new(6.0 / 1.5, 0.0));
+    }
+
+    /// A video that stands still is not one that repeats a picture: the bar in it
+    /// stands still too, and is not taken to be further on for every frame.
+    #[test]
+    fn a_picture_that_stays_ends_the_movement() {
+        let mut session = make_session(3);
+        let still = frame_with_square(W, H, 14, 10, 4);
+        for repeats in 0..=3 {
+            session.step(&still, 1.0);
+            let moved = 4.0 * f64::from(repeats);
+            assert_eq!(session.track().position, Point::new(16.0 + moved, 12.0));
+        }
+        for _ in 0..50 {
+            session.step(&still, 1.0);
+            assert_eq!(session.track().position, Point::new(16.0, 12.0));
+            assert_eq!(session.track().velocity, Point::new(0.0, 0.0));
+        }
+        assert_eq!(session.samples().len(), 55);
+        assert_eq!(session.gaps(), &[]);
     }
 
     /// The bar hides for a frame and comes back exactly as it was: that is the
