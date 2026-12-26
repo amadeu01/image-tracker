@@ -22,7 +22,7 @@
       <a class="brand" href="#">
         <img src="assets/image-tracker.png" alt="image-tracker icon">
         <span class="brand-mono">image-tracker</span>
-        <span class="version-pill">v0.8 · Rust</span>
+        <span class="version-pill">v0.9 · Rust</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="guide.html">Guide</a>
@@ -98,18 +98,24 @@
         <div class="section-header">
           <div class="section-kicker">The app</div>
           <h2>What the app looks like</h2>
-          <p>One card beside the video says what to do next, and what to do when something goes wrong. These pictures show this newest window. It is not in a download yet: the 0.8.0 download does the same work in an older window. Faces and parts of the gym are pixelated for privacy. Click a picture to open that step in the guide, with a video.</p>
+          <p>One card beside the video says what to do next, and what to do when something goes wrong. Faces and parts of the gym are pixelated for privacy. Click a picture to open that step in the guide, with a video.</p>
         </div>
 
         <div class="callout-box" id="new">
-          <strong>New in version 0.8.0</strong>
+          <strong>New in version 0.9.0</strong>
+          <ul>
+            <li><strong>One card says what to do.</strong> It sits beside the video and always shows the next step.</li>
+            <li><strong>Every problem has a way out.</strong> When the bar is lost, a video does not open or a file cannot be saved, the card says why and which button helps.</li>
+            <li><strong>Save somewhere else.</strong> If the app cannot write next to your video, you choose another folder. It asks before it replaces files there.</li>
+          </ul>
+          <strong>From version 0.8.0</strong>
           <ul>
             <li><strong>It finds the bar.</strong> The app looks for the plate and puts a ring on it. You confirm it, or click the bar yourself.</li>
             <li><strong>Squat, deadlift and bench press.</strong> Reps are counted by the rules of the lift. The app suggests squat or deadlift, and you choose bench press by hand.</li>
             <li><strong>Live panel.</strong> Reps and speed appear while the app follows the bar.</li>
             <li><strong>Better results.</strong> Velocity loss, a chart and a clip of each rep.</li>
           </ul>
-          <p>Rep counts are not yet checked against positions labelled by hand, and bench press has not been tried on real video. <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download it</a> or <a href="guide.html#first-video">read the manual</a>.</p>
+          <p><strong>Check the count against your video.</strong> The app can start after your first rep, lose the bar, or miss squats with a pause at the bottom. Bench press was tried on only two videos so far. <a href="guide.html#counts">What we measured</a>. <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">Download it</a> or <a href="guide.html#first-video">read the manual</a>.</p>
         </div>
 
         <div class="shot-grid">
@@ -377,7 +383,7 @@
           <article class="feature-card">
             <div class="feature-icon">AI</div>
             <h3>Finds the Bar, Names the Lift</h3>
-            <p>The app looks for a moving plate, proposes the bar and names a squat or a deadlift. You say yes, or click the bar yourself. It can be wrong. Bench press is chosen by hand and is not tested on real video yet. <a href="guide.html#lifts">How it works</a>.</p>
+            <p>The app looks for a moving plate, proposes the bar and names a squat or a deadlift. You say yes, or click the bar yourself. It can be wrong. Bench press is chosen by hand. <a href="guide.html#lifts">How it works</a>.</p>
           </article>
         </div>
       </div>
@@ -595,8 +601,8 @@ cargo install --path crates/tracker-app</code></pre>
               <button type="button" class="copy-btn">Copy</button>
               <pre><code><span class="tok-comment"># Download the latest tarball for Linux (x86_64) or macOS (Apple Silicon)</span>
 <span class="tok-comment"># from https://github.com/amadeu01/image-tracker/releases/latest</span>
-tar xzf image-tracker-v0.8.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.8.0-aarch64-apple-darwin
+tar xzf image-tracker-v0.9.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.9.0-aarch64-apple-darwin
 
 <span class="tok-comment"># macOS note: release binaries are unsigned; clear Gatekeeper quarantine once:</span>
 xattr -d com.apple.quarantine ./tracker-app

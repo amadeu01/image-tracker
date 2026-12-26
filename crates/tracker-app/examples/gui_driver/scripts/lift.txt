@@ -10,7 +10,7 @@ shot 0-proposal
 waitfor Not chosen
 shot 1-not-chosen
 click Bench press
-waitfor Bench press: Not tested on real video yet
+waitfor Bench press: Tried on only two videos so far
 shot 2-bench-chosen
 frame 300
 click Place Seed

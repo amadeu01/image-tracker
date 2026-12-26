@@ -8,7 +8,7 @@ use tracker_core::{LiftHint, LiftType};
 pub const LIFTS: [LiftType; 3] = [LiftType::Squat, LiftType::Bench, LiftType::Deadlift];
 
 /// Shown wherever Bench press is chosen.
-pub const BENCH_NOTE: &str = "Not tested on real video yet";
+pub const BENCH_NOTE: &str = "Tried on only two videos so far";
 
 /// The name of a lift on screen.
 pub fn lift_label(lift: LiftType) -> &'static str {

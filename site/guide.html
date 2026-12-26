@@ -73,13 +73,13 @@
 <a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>Track</span></a>
 <a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>Results</span></a>
 </nav>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide and its pictures show the newest window, which is not in a download yet. To have it now, <a href="#install">build from source</a>. The 0.8.0 download does the same work in an older window:
+<div class="callout-box"><strong>Which version this describes.</strong> This guide describes version 0.9.0. The app prints its version in the terminal when it starts. Version 0.8.0 does the same work in an older window:
 <ul>
 <li>It has no card and no step strip. A line of text above the video says what a click will do, and a list in the side panel shows the steps.</li>
 <li>Some buttons have other names: <strong>Confirm</strong> for &ldquo;Yes, that&rsquo;s my bar&rdquo;, and <strong>Rewrite CSV/JSON</strong> for &ldquo;Update the files&rdquo;. After a lost bar you click it and then press <strong>Resume</strong>.</li>
 <li>It has no &ldquo;Start earlier&rdquo; and cannot save to another folder.</li>
 </ul>
-The command line is the same in both. Versions before 0.8.0 do not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here.</div>
+Versions before 0.8.0 do not have the deadlift, bench press, bar finding, Live panel, velocity loss, chart or rep clips described here.</div>
 <h2 id="before">Before you start <a class="anchor" href="#before" aria-label="Link to section: Before you start">#</a></h2>
 <h3 id="need">What you need <a class="anchor" href="#need" aria-label="Link to section: What you need">#</a></h3>
 <ul>
@@ -91,8 +91,8 @@ The command line is the same in both. Versions before 0.8.0 do not have the dead
 <h3 id="install">Install the app <a class="anchor" href="#install" aria-label="Link to section: Install the app">#</a></h3>
 <p>There are ready-made downloads for two kinds of computer only: <strong>Linux x86_64</strong> and <strong>macOS on Apple Silicon</strong>. On anything else, build from source. We have not tested Windows.</p>
 <p><strong>Download.</strong> Get the <code>.tar.gz</code> for your computer from the <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">latest release</a>. In a terminal, unpack it and go into the folder. On a Mac:</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.8.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.8.0-aarch64-apple-darwin
+<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.9.0-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.9.0-aarch64-apple-darwin
 xattr -d com.apple.quarantine ./tracker-app
 ./tracker-app</code></pre></div>
 <p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. If <code>xattr</code> says there is no such attribute, that is fine: carry on. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
@@ -120,7 +120,13 @@ cargo build --release
 </ul>
 <h2 id="lifts">Squat, deadlift and bench press <a class="anchor" href="#lifts" aria-label="Link to section: Squat, deadlift and bench press">#</a></h2>
 <p>The app counts reps for three lifts. A squat and a bench press rep is <strong>down, then up</strong>. A deadlift rep is <strong>up, then down</strong>. So the app has to know which lift it is looking at.</p>
-<div class="callout-box"><strong>Before you rely on the counts.</strong> The rep counts for the three lifts are not yet checked against positions labelled by hand. We checked them only by eye, on eight clips. Bench press has never been tried on real video. Finding the bar, naming the lift and the deadlift rules are new in version 0.8.0.</div>
+<div class="callout-box" id="counts"><strong>Before you rely on the counts.</strong> We counted the reps in ten new videos by eye and compared:
+<ul>
+<li><strong>The app alone</strong> got the number right in three of the ten. In five it found the bar after the first reps, or did not know the lift. In one it took the background for the plate, because the camera zoomed. In one it missed squats with a pause at the bottom.</li>
+<li><strong>With help,</strong> so a click on the bar where the app was wrong or late, and the lift chosen by hand, both bench press sets were right (10 and 8 reps), and three of the five deadlift sets.</li>
+<li><strong>None of the three squat sets was right,</strong> even with help. In all three the lifter pauses at the bottom, and then reps can be missing. Picking up the phone or stepping back from the rack added false ones.</li>
+</ul>
+So look at the video, click the bar yourself if the app starts late, choose the lift, and compare the number.</div>
 <p>The app can find the bar and name a squat or a deadlift by itself. It can be wrong. Check what it says before you use the numbers, and choose the lift yourself when it matters. Your choice always wins.</p>
 <h3 id="find-bar">The app finds the bar <a class="anchor" href="#find-bar" aria-label="Link to section: The app finds the bar">#</a></h3>
 <p>Open a video, and the app searches the clip for a moving plate. The <a href="#card">card</a> at the top of the side panel tells you how it goes:</p>
@@ -195,7 +201,7 @@ cargo build --release
 <li>You started with <strong>Track</strong> in the toolbar before you chose a lift. Choose <strong>Deadlift</strong>, or the reps are wrong.</li>
 </ul>
 <h3 id="lift-bench">Bench press <a class="anchor" href="#lift-bench" aria-label="Link to section: Bench press">#</a></h3>
-<p><strong>Bench press is not tested on real video yet.</strong> We have no bench clip. Treat its results with care and check them against the video.</p>
+<p><strong>We tried bench press on only two videos so far.</strong> In one, the app found the bar and counted all 10 reps. In the other the camera zoomed at the start, so the app chose the wrong place. After a click on the bar it counted all 8. Check your own results against the video.</p>
 <p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the chest to the lockout, and nothing blocks it.</p>
 <p><strong>The app by itself:</strong> it never names a bench press. Its path looks like a squat. The app may ask you, or it may call it a squat. Choose <strong>Bench press</strong>.</p>
 <p><strong>A rep:</strong> down, then up, counted the same way as a squat.</p>
@@ -463,7 +469,7 @@ cd try</code></pre></div>
     [--cal x1,y1,x2,y2 --cal-length-m M]</code></pre></div>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody>
 <tr><td><code>--seed-frame</code>, <code>--seed</code></td><td>found by the app</td><td>Where the bar is. Give both, or neither. Only one of them is a usage error.</td></tr>
-<tr><td><code>--lift</code></td><td>not chosen</td><td><code>squat</code>, <code>bench</code> or <code>deadlift</code>. It always wins over the app&rsquo;s answer. Bench press is not tested on real video yet.</td></tr>
+<tr><td><code>--lift</code></td><td>not chosen</td><td><code>squat</code>, <code>bench</code> or <code>deadlift</code>. It always wins over the app&rsquo;s answer. Bench press was tried on only two videos so far.</td></tr>
 <tr><td><code>--tracker</code></td><td>auto</td><td>auto picks color or template from the Seed patch. circle is only used when you ask for it, and tested badly.</td></tr>
 <tr><td><code>--filter</code></td><td>none</td><td>Noise filter. Repeat it to chain filters in the order given.</td></tr>
 <tr><td><code>--patch-radius</code></td><td>12</td><td>Half width of the square copied at the Seed, in pixels.</td></tr>
@@ -758,8 +764,10 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <li><strong>What you click matters.</strong> A clear edge or a bright marker is easier to follow than a plain dark surface in front of a dark rack. Colour tracking only helps when the marker colour stands out.</li>
 <li><strong>The app can be confidently wrong.</strong> It does not stop by itself when it is following the wrong thing.</li>
 <li><strong>One side-on view.</strong> It measures movement in the picture only. Movement towards or away from the camera is not measured.</li>
-<li><strong>Finding the bar and naming the lift are guesses.</strong> Check them. The counts are not yet checked against positions labelled by hand, only by eye on eight clips.</li>
-<li><strong>Bench press is never named by the app and is not tested on real video.</strong></li>
+<li><strong>Finding the bar and naming the lift are guesses.</strong> Check them. The counts are checked only by eye, on 18 clips. See <a href="#counts">what we measured</a>.</li>
+<li><strong>Bench press is never named by the app</strong> and was tried on only two videos.</li>
+<li><strong>A squat with a pause at the bottom can be missed</strong>, even when the path on the video is right.</li>
+<li><strong>A fast way down can lose the bar without a warning.</strong> The path then stays on the background. You see it when you play the video with <strong>Full Path</strong>.</li>
 <li><strong>Phone movement can be a rep.</strong> A movement about as big as a deadlift pull that never comes back is counted, whichever lift is chosen. Picking up the phone added a false rep on two older clips.</li>
 <li><strong>A squat first seen paused at the bottom</strong> (still for a second or more, plate inside the picture) reads as a deadlift.</li>
 <li><strong>A deadlift not first seen at rest on the floor</strong>, or with the plate at the top edge, can read as a squat.</li>

@@ -124,7 +124,7 @@ mod tests {
         let painted = draw(&ctx, &mut state, vec![]);
         assert!(!shows(&painted, "Not chosen"), "{painted:?}");
         assert!(
-            shows(&painted, "Bench press: Not tested on real video yet"),
+            shows(&painted, "Bench press: Tried on only two videos so far"),
             "{painted:?}"
         );
     }

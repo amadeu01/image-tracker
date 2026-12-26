@@ -44,6 +44,8 @@ jobs:
             test -s "_site/assets/video/guide-$v.mp4"
             test -s "_site/assets/video/guide-$v.jpg"
           done
+          test -s _site/assets/video/guide-lost.jpg
+          test -s _site/assets/video/guide-error.jpg
           test -f _site/styles.css
           test -f _site/app.js
           test -s _site/assets/image-tracker.png
