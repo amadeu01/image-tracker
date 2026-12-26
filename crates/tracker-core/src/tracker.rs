@@ -224,11 +224,22 @@ pub enum StepOutcome {
 /// the session.
 pub trait Tracker {
     fn step(&mut self, frame: &Frame, track: &Track, dt: f64) -> StepOutcome;
+
+    /// Whether `frame` is the very picture the object was last found in. A video
+    /// whose frame rate varies is brought to an even one by repeating pictures,
+    /// and a repeated picture does not say that the object stood still.
+    fn has_seen(&self, _frame: &Frame) -> bool {
+        false
+    }
 }
 
 impl Tracker for TemplateTracker {
     fn step(&mut self, frame: &Frame, track: &Track, dt: f64) -> StepOutcome {
         TemplateTracker::step(self, frame, track, dt)
+    }
+
+    fn has_seen(&self, frame: &Frame) -> bool {
+        self.last_sight.frame == *frame
     }
 }
 

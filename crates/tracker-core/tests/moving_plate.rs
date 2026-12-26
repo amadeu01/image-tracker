@@ -145,6 +145,17 @@ fn a_plate_that_leaves_the_picture_is_lost_and_not_replaced_by_the_wall() {
     }
 }
 
+/// A clip with a varying frame rate shows most pictures more than once. The bar
+/// did not stop there: it comes a long way at every new picture, and still
+/// stops dead on the floor.
+#[test]
+fn a_fast_plate_is_followed_through_repeated_pictures() {
+    let fall = (0..=12).map(|i| plate(70.0, 40.0 + 1.5 * f64::from(i * i)));
+    let bounce = [10.0, 12.0, 6.0, 0.0].map(|up| plate(70.0, 256.0 - up));
+    let shown_four_times = fall.chain(bounce).flat_map(|p| [p; 4]);
+    assert_followed(&shown_four_times.collect::<Vec<_>>(), 100.0, 1.5);
+}
+
 /// A bar that creeps moves by less than a pixel from frame to frame, so the last
 /// look fits best where it was. These small errors must not add up.
 #[test]

@@ -394,6 +394,10 @@ impl<T: Tracker> TrackingSession<T> {
         }
 
         let next_index = self.frame_index + 1;
+        if self.open_gap_start.is_none() && self.tracker.has_seen(frame) {
+            self.repeat_sample(next_index, dt);
+            return;
+        }
         let outcome = self.tracker.step(frame, &self.track, dt);
 
         // Reacquisition strictness (10.2): mid-gap, a `Found` only counts
@@ -503,6 +507,19 @@ impl<T: Tracker> TrackingSession<T> {
                     });
                 }
             }
+        }
+    }
+
+    /// The next frame shows the last picture again: the last sample holds for
+    /// it, while the object moves on as before.
+    fn repeat_sample(&mut self, frame_index: u64, dt: f64) {
+        self.track = self.track.coasted(dt, self.config.coast_uncertainty_growth);
+        self.frame_index = frame_index;
+        if let Some(&last) = self.samples.last() {
+            self.samples.push(Sample {
+                frame_index,
+                ..last
+            });
         }
     }
 
@@ -708,6 +725,40 @@ mod tests {
         let last = *session.samples().last().unwrap();
         assert_eq!(last.frame_index, 6, "the stationary bar was lost");
         assert_eq!(last.position, Point::new(52.0, 12.0));
+    }
+
+    /// The bar moves on while the video repeats a picture, so its speed counts
+    /// the time of the repeats too.
+    #[test]
+    fn a_repeated_picture_repeats_the_sample_and_not_the_place() {
+        let mut session = make_session(3);
+        let at = |x: i64| frame_with_square(W, H, x, 10, 4);
+        for picture in [at(14), at(14), at(14), at(20)] {
+            session.step(&picture, 0.5);
+        }
+        let xs: Vec<f64> = session.samples().iter().map(|s| s.position.x).collect();
+        assert_eq!(xs, [12.0, 16.0, 16.0, 16.0, 22.0]);
+        assert!(session.samples().iter().map(|s| s.frame_index).eq(0..=4));
+        assert!(session
+            .samples()
+            .iter()
+            .all(|s| s.source == Source::Tracked));
+        assert_eq!(session.frame_index(), 4);
+        assert_eq!(session.track().velocity, Point::new(6.0 / 1.5, 0.0));
+    }
+
+    /// The bar hides for a frame and comes back exactly as it was: that is the
+    /// end of the gap, not a repeated picture.
+    #[test]
+    fn the_last_seen_picture_after_a_gap_closes_the_gap() {
+        let mut session = make_session(3);
+        let seen = frame_with_square(W, H, 10, 10, 4);
+        session.step(&blank_frame(W, H), 1.0);
+        session.step(&seen, 1.0);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 1 }]);
+        let sources: Vec<Source> = session.samples().iter().map(|s| s.source).collect();
+        let expected = [Source::Tracked, Source::Interpolated, Source::Tracked];
+        assert_eq!(sources, expected);
     }
 
     #[test]

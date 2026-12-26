@@ -243,6 +243,10 @@ graph LR
     Pull --> F["Found(position)"]
 ```
 
+A video whose frame rate varies is brought to an even one by repeating pictures.
+A repeated picture is not a bar that stands still: the session asks
+`Tracker::has_seen` first, repeats the last sample and lets the motion run on.
+
 ### 5.3 The trust layer — `session.rs`, `TrackingSession::step`
 
 A raw `Found` isn't accepted blindly. Mid-gap guards demote a suspicious match

@@ -82,6 +82,14 @@ impl Tracker for AnyTracker {
             AnyTracker::Circle(t) => t.step(frame, track, dt),
         }
     }
+
+    fn has_seen(&self, frame: &Frame) -> bool {
+        match self {
+            AnyTracker::Template(t) => t.has_seen(frame),
+            AnyTracker::Color(t) => t.has_seen(frame),
+            AnyTracker::Circle(t) => t.has_seen(frame),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +106,23 @@ mod rep_config_tests {
             Some(0.225)
         );
         assert_eq!(rep_config(Some(&cal), None).plate_size(), None);
+    }
+}
+
+#[cfg(test)]
+mod any_tracker_tests {
+    use super::*;
+    use tracker_core::{Point, TemplateTrackerConfig};
+
+    /// The session asks `AnyTracker`, not the tracker in it, whether a picture
+    /// is a repeated one.
+    #[test]
+    fn a_picture_the_tracker_has_seen_is_known() {
+        let picture = |light: u8| Frame::new(20, 20, vec![light; 20 * 20 * 3]).unwrap();
+        let config = TemplateTrackerConfig::builder().build();
+        let tracker = TemplateTracker::new(&picture(9), Point::new(10.0, 10.0), config).unwrap();
+        let tracker = AnyTracker::Template(tracker);
+        assert!(tracker.has_seen(&picture(9)));
+        assert!(!tracker.has_seen(&picture(8)));
     }
 }
