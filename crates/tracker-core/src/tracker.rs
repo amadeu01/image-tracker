@@ -308,7 +308,7 @@ struct Match {
 
 /// A rectangle of whole pixels, its edges included, to look for a patch in:
 /// each pixel stands for the patch centred on it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Area {
     min_x: i64,
     max_x: i64,
@@ -713,6 +713,12 @@ mod tests {
             .update_threshold(0.8)
             .build();
         assert_eq!(config.update_threshold(), 0.8);
+    }
+
+    #[test]
+    fn config_builder_overrides_the_anchor_floor() {
+        let config = TemplateTrackerConfig::builder().anchor_floor(0.25).build();
+        assert_eq!(config.anchor_floor(), 0.25);
     }
 
     #[test]
@@ -1487,5 +1493,156 @@ mod tests {
             matches!(outcome, StepOutcome::Found { position, .. } if position == seed),
             "{outcome:?}"
         );
+    }
+
+    // --- What is searched, and what is refused ---
+
+    fn area((min_x, max_x): (i64, i64), (min_y, max_y): (i64, i64)) -> Area {
+        Area {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        }
+    }
+
+    #[test]
+    fn a_patch_fits_around_every_pixel_of_the_area_of_a_frame() {
+        let frame = split_frame(30, 20, 15, 0, 200);
+        assert_eq!(Area::of(&frame, 3), area((3, 26), (3, 16)));
+    }
+
+    #[test]
+    fn the_searched_area_spans_both_places_and_ends_at_the_frame() {
+        let whole = area((3, 26), (3, 16));
+        let around = |a, b| whole.around(a, b, 4);
+        let (here, there) = (Point::new(10.4, 9.0), Point::new(17.6, 12.0));
+        let both = Some(area((6, 22), (5, 16)));
+        assert_eq!(around(here, there), both);
+        assert_eq!(around(there, here), both);
+    }
+
+    #[test]
+    fn nothing_is_searched_beside_or_below_the_frame() {
+        let whole = area((3, 26), (3, 16));
+        for outside in [Point::new(60.0, 9.0), Point::new(10.0, -60.0)] {
+            assert_eq!(whole.around(outside, outside, 4), None, "{outside:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_of_equally_good_places_is_the_best() {
+        let (place, score) = area((3, 9), (4, 8)).best(|x, _| if x < 5 { 0.2 } else { 0.7 });
+        assert_eq!((place, score), (Point::new(5.0, 4.0), 0.7));
+    }
+
+    /// The filter runs over the whole region, so every pixel too many costs time
+    /// in every frame.
+    #[test]
+    fn a_region_holds_what_its_patches_cover_and_no_more() {
+        let frame = split_frame(30, 20, 15, 0, 200);
+        let region = Region::cut(&frame, area((10, 14), (8, 9)), &plain_config());
+        assert_eq!(region.width, 5 + 2 * 3);
+        assert_eq!(region.plane.len(), region.width * (2 + 2 * 3));
+    }
+
+    /// A bright speck is noise to a median filter, so the bar looks as before.
+    #[test]
+    fn the_filter_is_applied_to_what_is_compared() {
+        let clean = frame_with_square(30, 30, 12, 12, 6);
+        let mut rgb = clean.rgb().to_vec();
+        for (x, y) in [(10, 17), (19, 11), (10, 11), (20, 19)] {
+            rgb[(y * 30 + x) * 3..][..3].fill(220);
+        }
+        let speckled = Frame::new(30, 30, rgb).unwrap();
+        let score = |chain| {
+            let seed = Point::new(15.0, 15.0);
+            let config = TemplateTrackerConfig::builder().preprocessor(chain).build();
+            let mut tracker = TemplateTracker::new(&clean, seed, config).unwrap();
+            match tracker.step(&speckled, &Track::new(seed), 1.0) {
+                StepOutcome::Found { score, .. } => score,
+                StepOutcome::Miss => panic!("expected Found under a few specks"),
+            }
+        };
+        let median = PreprocessorChain::from_steps(vec![Preprocessor::Median { k: 3 }]);
+        let (raw, filtered) = (score(PreprocessorChain::new()), score(median));
+        assert!(raw < 0.95 && filtered > 0.999, "{raw} {filtered}");
+    }
+
+    /// Two lighter and two darker pixels, all powers of two: a patch whose score
+    /// against itself is 1 without a rounding error.
+    #[test]
+    fn a_match_exactly_at_the_anchor_floor_is_eligible() {
+        let light = |x, y| match (x, y) {
+            (4, 4) | (6, 6) => 128,
+            (6, 4) | (5, 6) => 0,
+            _ => 64,
+        };
+        let pixels = (0..121).flat_map(|i| [light(i % 11, i / 11); 3]);
+        let frame = Frame::new(11, 11, pixels.collect()).unwrap();
+        let seed = Point::new(5.0, 5.0);
+        let config = TemplateTrackerConfig::builder()
+            .patch_radius(1)
+            .search_radius(1)
+            .anchor_floor(1.0)
+            .build();
+        let mut tracker = TemplateTracker::new(&frame, seed, config).unwrap();
+        let outcome = tracker.step(&frame, &Track::new(seed), 1.0);
+        assert!(
+            matches!(outcome, StepOutcome::Found { score, .. } if score == 1.0),
+            "{outcome:?}"
+        );
+    }
+
+    /// What is at the place of the bar but hardly looks like it any more is not
+    /// enough, wherever it comes from.
+    #[test]
+    fn a_match_below_the_minimum_score_is_a_miss() {
+        let at = |t| frame_with_blended_pattern(30, 30, 15, 15, 3, t);
+        let seed = Point::new(15.0, 15.0);
+        let outcome = |min_score| {
+            let config = TemplateTrackerConfig::builder()
+                .patch_radius(3)
+                .search_radius(2)
+                .min_score(min_score)
+                .build();
+            let mut tracker = TemplateTracker::new(&at(0.0), seed, config).unwrap();
+            tracker.step(&at(0.55), &Track::new(seed), 1.0)
+        };
+        assert!(
+            matches!(outcome(0.5), StepOutcome::Found { score, .. } if score < 0.55),
+            "{:?}",
+            outcome(0.5)
+        );
+        assert_eq!(outcome(0.55), StepOutcome::Miss);
+    }
+
+    /// Stripes all look alike. When something covers the bar, the next stripe
+    /// is the best match, but it was already there beside the bar.
+    #[test]
+    fn a_lookalike_right_beside_the_bar_is_not_the_bar() {
+        let stripes = |covered: u32| {
+            let light = |x: u32, y: u32| match x {
+                _ if x < covered => 128,
+                _ if x.is_multiple_of(3) => 140 + y * 17 % 40 + x * x / 12,
+                _ => 40 + y * 17 % 40 + x * x / 12,
+            };
+            let pixels = (0..900).flat_map(|i| [light(i % 30, i / 30) as u8; 3]);
+            Frame::new(30, 30, pixels.collect()).unwrap()
+        };
+        let seed = Point::new(15.0, 15.0);
+        let config = TemplateTrackerConfig::builder()
+            .patch_radius(3)
+            .search_radius(3)
+            .build();
+        let mut tracker = TemplateTracker::new(&stripes(0), seed, config).unwrap();
+
+        let everywhere = area((12, 18), (12, 18));
+        let region = Region::cut(&stripes(15), everywhere, &tracker.config);
+        let (place, score) = everywhere.best(|x, y| tracker.score(&region, x, y));
+        assert!(place == Point::new(18.0, 15.0) && score > 0.8, "{place:?}");
+
+        let outcome = tracker.step(&stripes(15), &Track::new(seed), 1.0);
+        assert_eq!(outcome, StepOutcome::Miss);
     }
 }
