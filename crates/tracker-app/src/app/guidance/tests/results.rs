@@ -258,19 +258,59 @@ fn a_bar_placed_by_hand_is_said_to_be_lost_too() {
     assert!(card.also.is_empty(), "{:?}", card.also);
 }
 
+/// The bar was lost at each of `starts`, the last time for good: the clip or
+/// "Finish here" ended the run before it was found.
+fn lost_for_good(starts: &[u64]) -> TrackerApp {
+    let path = with_gaps(&two_rep_bar_path(), starts);
+    let end = path.points().last().unwrap().frame_index;
+    let lost = starts.last().unwrap();
+    let seen: Vec<Sample> = path
+        .points()
+        .iter()
+        .filter(|p| p.frame_index < *lost)
+        .map(|p| Sample {
+            frame_index: p.frame_index,
+            position: p.position,
+            source: p.source,
+            confidence: None,
+        })
+        .collect();
+    let mut gaps = path.gaps().to_vec();
+    gaps.last_mut().unwrap().end = end;
+    let path = BarPath::new(&seen, &gaps, path.timebase(), 0);
+    finished(0, LiftType::Squat, path)
+}
+
 #[test]
-fn a_run_finished_while_the_bar_was_lost_does_not_say_it_was_found() {
-    // The worker keeps the loss that "Finish here" ended as the last gap.
-    let path = with_gaps(&two_rep_bar_path(), &[5, 58]);
-    let mut app = finished(0, LiftType::Squat, path);
-    state(&mut app).tracking_run_mut().session_state = Some(SessionState::NeedsReseed);
-    says(
+fn a_bar_that_was_not_found_again_is_not_said_to_be_found() {
+    let app = lost_for_good(&[5, 50]);
+    let card = says(
         &app,
         Kind::CheckThis,
         "Look at 2 moments",
-        "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?",
-        &["Go to the first one"],
+        "The bar was lost there, and not found again after the last one. \
+         Reps after that are not counted.",
+        &["Go to the first one", "Track again"],
     );
+    assert_eq!(
+        card.steps,
+        [
+            "Turn off \"Auto-resume on brief loss\" in the tracking settings.",
+            "Track again. When the app loses the bar, click on it.",
+        ]
+    );
+
+    let mut app = lost_for_good(&[50]);
+    state(&mut app).settings_mut().auto_resume_on_loss = false;
+    let card = says(
+        &app,
+        Kind::CheckThis,
+        "Look at 1 moment",
+        "The bar was lost there and not found again. Reps after that are not counted.",
+        &["Go to the first one", "Track again"],
+    );
+    // It asks for a click already.
+    assert_eq!(card.steps.len(), 1, "{:?}", card.steps);
 }
 
 #[test]

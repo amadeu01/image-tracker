@@ -18,6 +18,9 @@ use super::state::AppState;
 use super::theme;
 use crate::tracking::TrackerSelection;
 
+/// What the box is called that lets a run go on without asking for the lost bar.
+pub(super) const AUTO_RESUME_LABEL: &str = "Auto-resume on brief loss";
+
 /// User-facing education copy (task 14.2). Tooltips are one or two clauses;
 /// the `EXPLAIN_*` paragraphs (1–3 sentences) back the "What do these do?"
 /// collapsible and are condensed from docs/theory.md §7's ELI5 sections —
@@ -264,7 +267,7 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                 if ui
                     .checkbox(
                         &mut state.settings_mut().auto_resume_on_loss,
-                        "Auto-resume on brief loss",
+                        AUTO_RESUME_LABEL,
                     )
                     .on_hover_text(education::TIP_AUTO_RESUME)
                     .changed()

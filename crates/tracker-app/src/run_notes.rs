@@ -1,22 +1,27 @@
 //! What is said about a finished run that should not be trusted as it stands.
 //! Used by the window and the command line alike, so both say the same.
 
-use tracker_core::LiftType;
+use tracker_core::{BarPath, LiftType};
 
 use crate::lift_choice::lift_label;
 
-/// How often the bar was lost on the way. A loss shows as a gap, a reseed or
-/// both; `gave_up` is the one that ended the run.
-pub fn times_lost(gaps: u64, reseeds: u64, gave_up: bool) -> u64 {
-    gaps.max(reseeds + u64::from(gave_up))
-}
-
-/// That the bar was lost on the way.
-pub fn lost_bar_note(gaps: u64, reseeds: u64, gave_up: bool) -> Option<String> {
-    let times = times_lost(gaps, reseeds, gave_up);
-    let unit = if times == 1 { "time" } else { "times" };
-    (times > 0)
-        .then(|| format!("The bar was lost {times} {unit}. Check the path against the video."))
+/// That the bar was lost on the way, and whether for good. Every loss is a gap
+/// in `path`, except one that made the run give up (`gave_up`): the tracker still
+/// saw something then.
+pub fn lost_bar_note(path: &BarPath, gave_up: bool) -> Option<String> {
+    let (times, last) = match path.gaps().len() + usize::from(gave_up) {
+        0 => return None,
+        1 => ("1 time".to_string(), "It"),
+        times => (format!("{times} times"), "The last time it"),
+    };
+    let for_good = if path.ends_lost() || gave_up {
+        format!(" {last} was not found again, so reps after that are not counted.")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "The bar was lost {times}.{for_good} Check the path against the video."
+    ))
 }
 
 /// For a chosen lift that found no reps, when the app's own answer is another
@@ -34,18 +39,53 @@ pub fn no_reps_note(chosen: LiftType, app: LiftType) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tracker_core::{Gap, Point, Sample, Source, Timebase};
+
+    /// A path that was seen on every frame but those of `gaps`, up to `end`.
+    fn path(gaps: &[Gap], end: u64) -> BarPath {
+        let lost = |f: &u64| gaps.iter().any(|g| (g.start..=g.end).contains(f));
+        let samples: Vec<Sample> = (0..=end)
+            .filter(|f| !lost(f))
+            .map(|frame_index| Sample {
+                frame_index,
+                position: Point::new(1.0, 1.0),
+                source: Source::Tracked,
+                confidence: None,
+            })
+            .collect();
+        BarPath::new(&samples, gaps, Timebase::new(30, 1).unwrap(), 100)
+    }
 
     #[test]
     fn a_lost_bar_is_said_with_the_number_of_times() {
-        assert_eq!(lost_bar_note(0, 0, false), None);
+        let gaps = [Gap { start: 2, end: 3 }, Gap { start: 6, end: 40 }];
+        assert_eq!(lost_bar_note(&path(&[], 50), false), None);
         assert_eq!(
-            lost_bar_note(3, 2, false).unwrap(),
-            "The bar was lost 3 times. Check the path against the video."
-        );
-        assert_eq!(
-            lost_bar_note(0, 0, true).unwrap(),
+            lost_bar_note(&path(&gaps[..1], 50), false).unwrap(),
             "The bar was lost 1 time. Check the path against the video."
         );
+        assert_eq!(
+            lost_bar_note(&path(&gaps, 50), false).unwrap(),
+            "The bar was lost 2 times. Check the path against the video."
+        );
+    }
+
+    #[test]
+    fn a_bar_that_was_not_found_again_is_said_to_be_gone() {
+        let gaps = [Gap { start: 2, end: 3 }, Gap { start: 6, end: 40 }];
+        assert_eq!(
+            lost_bar_note(&path(&gaps, 40), false).unwrap(),
+            "The bar was lost 2 times. The last time it was not found again, so reps \
+             after that are not counted. Check the path against the video."
+        );
+        // The run gave up while the tracker still saw something: no gap.
+        assert_eq!(
+            lost_bar_note(&path(&[], 50), true).unwrap(),
+            "The bar was lost 1 time. It was not found again, so reps after that are \
+             not counted. Check the path against the video."
+        );
+        let note = lost_bar_note(&path(&gaps, 50), true).unwrap();
+        assert!(note.contains("lost 3 times. The last time"), "{note}");
     }
 
     #[test]

@@ -61,7 +61,7 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | No reps, other lift fits | Check this | No squats found | The bar went up first and then down. That looks like a deadlift. | Count as deadlift; Keep squat |
 | No reps | Check this | No reps found | Look at the line. If it isn't on your bar, start again. | Start again |
 | Lost and found again | Check this | Look at 3 moments | The bar was lost there and found again. Is the line still on your bar? | Go to the first one |
-| Finished while the bar was lost | Check this | Look at 3 moments | The bar was lost there. Tracking ended at the last one. Is the line still on your bar? | Go to the first one |
+| Lost and not found again | Check this | Look at 3 moments | The bar was lost there, and not found again after the last one. Reps after that are not counted. Steps: turn off "Auto-resume on brief loss" in the tracking settings; track again, and when the app loses the bar, click on it. | Go to the first one; Track again |
 | Counting starts late | Check this | Reps before 0:07.6 are missing | The app first saw the bar there. | Start earlier |
 | No scale | Check this | Speeds are in pixels | Set the scale to see metres per second. You don't have to track again. | Set the scale |
 | Files out of date | Check this | Your saved files are out of date | You changed the lift (or: the scale) after they were saved. | Update the files |

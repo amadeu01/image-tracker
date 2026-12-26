@@ -549,10 +549,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     );
 
     let gave_up = run_state.session_state == Some(tracker_core::SessionState::Lost);
-    let gaps = bar_path.gaps().len() as u64;
-    let path = bar_path.points();
-    let found_reps = metrics.len();
-    for warning in run_warnings(&seed, path, found_reps, gaps, reseed_events, gave_up) {
+    for warning in run_warnings(&seed, &bar_path, metrics.len(), gave_up) {
         println!("{warning}");
     }
 
@@ -1345,12 +1342,21 @@ mod tests {
 
     #[test]
     fn only_an_automatic_run_warns_that_the_bar_was_lost() {
+        use tracker_core::{BarPath, Gap, Sample, Timebase};
+        let seen = Sample {
+            frame_index: 9,
+            position: Point::new(1.0, 1.0),
+            source: Source::Tracked,
+            confidence: None,
+        };
+        let gaps = [Gap { start: 1, end: 2 }, Gap { start: 5, end: 8 }];
+        let path = BarPath::new(&[seen], &gaps, Timebase::new(30, 1).unwrap(), 0);
         assert_eq!(
-            run_warnings(&auto_seed(), &[], 0, 1, 3, false),
-            ["The bar was lost 3 times. Check the path against the video."]
+            run_warnings(&auto_seed(), &path, 0, false),
+            ["The bar was lost 2 times. Check the path against the video."]
         );
         let manual = ResolvedSeed::manual(0, Point::new(1.0, 1.0));
-        assert!(run_warnings(&manual, &[], 0, 1, 3, false).is_empty());
+        assert!(run_warnings(&manual, &path, 0, false).is_empty());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use tracker_core::LiftType;
 
 use super::{lift_words, reps, setup, Guidance, GuidanceAction, Kind};
 use crate::app::palette::format_threshold;
+use crate::app::settings_section::AUTO_RESUME_LABEL;
 use crate::app::state::{AppState, Changed, SessionResults, UnusedFolder};
 use crate::lift_choice::lift_label;
 use crate::save_error::{SaveError, SaveProblem};
@@ -35,7 +36,7 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
         saving(state),
         (state.shown_lift() == LiftType::Unknown).then(setup::which_lift),
         no_reps(state, results),
-        lost_and_found(state),
+        lost(state, results),
         state.counted_from().map(|f| setup::starts_late(state, f)),
         no_scale(state),
         out_of_date(state),
@@ -147,26 +148,35 @@ fn no_reps(state: &AppState, results: &SessionResults) -> Option<Guidance> {
     Some(card)
 }
 
-fn lost_and_found(state: &AppState) -> Option<Guidance> {
-    let times = state.times_lost();
-    if times == 0 {
-        return None;
-    }
-    let marked = state.lost_moments().len() as u64;
-    let times = times.max(marked);
-    let unit = if times == 1 { "moment" } else { "moments" };
-    let text = if state.ended_lost() {
-        "The bar was lost there. Tracking ended at the last one. Is the line still on your bar?"
-    } else {
-        "The bar was lost there and found again. Is the line still on your bar?"
+fn lost(state: &AppState, results: &SessionResults) -> Option<Guidance> {
+    let times = state.lost_moments().len();
+    let title = match times {
+        0 => return None,
+        1 => "Look at 1 moment".to_string(),
+        _ => format!("Look at {times} moments"),
     };
-    let card = Guidance::new(Kind::CheckThis, format!("Look at {times} {unit}"), text);
-    // A bar clicked on the very picture that lost it leaves no gap to go to.
-    Some(if marked == 0 {
-        card
+    let card = |text| {
+        Guidance::new(Kind::CheckThis, title, text)
+            .button("Go to the first one", GuidanceAction::FirstLostMoment)
+    };
+    if !results.bar_path.ends_lost() {
+        return Some(card(
+            "The bar was lost there and found again. Is the line still on your bar?",
+        ));
+    }
+    let mut card = card(if times == 1 {
+        "The bar was lost there and not found again. Reps after that are not counted."
     } else {
-        card.button("Go to the first one", GuidanceAction::FirstLostMoment)
-    })
+        "The bar was lost there, and not found again after the last one. \
+         Reps after that are not counted."
+    });
+    if state.settings().auto_resume_on_loss {
+        let step = format!("Turn off \"{AUTO_RESUME_LABEL}\" in the tracking settings.");
+        card.steps.push(step);
+    }
+    let step = "Track again. When the app loses the bar, click on it.";
+    card.steps.push(step.to_string());
+    Some(card.button("Track again", GuidanceAction::Track))
 }
 
 fn no_scale(state: &AppState) -> Option<Guidance> {

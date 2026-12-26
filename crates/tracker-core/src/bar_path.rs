@@ -136,6 +136,13 @@ impl BarPath {
         &self.gaps
     }
 
+    /// Whether the object was lost at the end, and not found again: the path
+    /// stops before its last gap does.
+    pub fn ends_lost(&self) -> bool {
+        let last_gap = self.gaps.last().map(|gap| self.start_frame + gap.end);
+        last_gap > self.points.last().map(|p| p.frame_index)
+    }
+
     /// Total duration spanned by the path, in seconds: the timestamp of
     /// the last point minus the timestamp of the first. `0.0` for an empty
     /// or single-point path.
@@ -258,6 +265,23 @@ mod tests {
         let gaps = vec![Gap { start: 1, end: 3 }];
         let path = BarPath::new(&samples, &gaps, tb, 0);
         assert_eq!(path.gaps(), &[Gap { start: 1, end: 3 }]);
+    }
+
+    #[test]
+    fn a_path_ends_lost_when_nothing_follows_its_last_gap() {
+        let tb = Timebase::new(30, 1).unwrap();
+        let ends_lost = |frames: &[u64], gaps: &[Gap]| {
+            let seen = |&f: &u64| sample(f, 0.0, 0.0, Source::Tracked);
+            let samples: Vec<Sample> = frames.iter().map(seen).collect();
+            BarPath::new(&samples, gaps, tb, 100).ends_lost()
+        };
+        let [short, long] = [Gap { start: 1, end: 1 }, Gap { start: 3, end: 9 }];
+        assert!(!ends_lost(&[], &[]));
+        assert!(!ends_lost(&[0, 1, 2], &[]));
+        assert!(!ends_lost(&[0, 2], &[short]));
+        assert!(ends_lost(&[0, 2], &[short, long]));
+        assert!(!ends_lost(&[0, 2, 10], &[short, long]));
+        assert!(ends_lost(&[0], &[short]), "one lost picture at the end");
     }
 
     #[test]
