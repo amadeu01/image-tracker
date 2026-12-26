@@ -44,8 +44,8 @@ impl Drop for TempVideo {
 
 pub(in crate::app) fn meta(frame_count: Option<u64>) -> VideoMetadata {
     VideoMetadata {
-        width: 4,
-        height: 4,
+        width: 160,
+        height: 160,
         fps_num: 30,
         fps_den: 1,
         frame_count,

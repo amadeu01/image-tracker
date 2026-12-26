@@ -146,6 +146,9 @@ pub struct TrackingRunState {
     /// from `session_state`, which the UI clears optimistically as soon as it
     /// sends a command.
     awaiting_reseed: bool,
+    /// The last click on the lost bar was no use to the tracker, and the run
+    /// still waits for one.
+    pub click_too_close_to_the_edge: bool,
     pub error: Option<String>,
     pub bar_path: Option<BarPath>,
     /// Every sample reported so far this run (task 10.8), mirroring what the
@@ -187,6 +190,7 @@ impl TrackingRunState {
                 } else if std::mem::take(&mut self.awaiting_reseed) {
                     self.reseed_count += 1;
                 }
+                self.click_too_close_to_the_edge = false;
                 self.last_frame_index = Some(video_frame_index);
                 self.last_position = Some(position);
                 self.last_source = Some(source);
@@ -492,15 +496,15 @@ impl TrackingHandle {
         });
     }
 
-    /// Task 10.4: pause the worker (stops frame consumption at the next
-    /// checkpoint) / resume a paused worker / stop the run early, keeping
-    /// whatever samples have been collected so far. Silently dropped if the
-    /// worker has already exited, same rationale as `reseed`.
     /// Lets a paused worker look on for the bar without a click.
     pub fn search_on(&self) {
         let _ = self.reseed_tx.send(ReseedCommand::SearchOn);
     }
 
+    /// Task 10.4: pause the worker (stops frame consumption at the next
+    /// checkpoint) / resume a paused worker / stop the run early, keeping
+    /// whatever samples have been collected so far. Silently dropped if the
+    /// worker has already exited, same rationale as `reseed`.
     pub fn pause(&self) {
         let _ = self.control_tx.send(ControlCommand::Pause);
     }

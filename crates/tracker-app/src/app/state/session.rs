@@ -324,16 +324,33 @@ impl AppState {
     }
 
     /// The click that a lost run waits for. The run goes on after the picture
-    /// it stopped at, so a click on another picture only shows that one.
+    /// it stopped at, so a click on another picture only shows that one. The
+    /// tracker cannot learn from one that is too close to the edge.
     fn reseed(&mut self, position: tracker_core::Point) -> bool {
         let lost_at = self.tracking_run.last_frame_index;
         if let Some(lost_at) = lost_at.filter(|&f| f != self.current_frame) {
             self.set_frame(lost_at as i64);
             return false;
         }
+        if self.is_too_close_to_the_edge(position) {
+            self.tracking_run.click_too_close_to_the_edge = true;
+            return false;
+        }
         self.set_seed_at_current_frame(position);
         self.resume_tracking();
         true
+    }
+
+    /// Whether the Template Tracker's patch around `position` would stick out of
+    /// the picture. The others need no patch.
+    fn is_too_close_to_the_edge(&self, position: tracker_core::Point) -> bool {
+        use crate::tracking::TrackerSelection as T;
+        let radius = f64::from(super::effective_patch_radius(&self.settings));
+        let inside =
+            |at: f64, size: u32| (radius..=f64::from(size) - 1.0 - radius).contains(&at.round());
+        matches!(self.settings.tracker_selection, T::Auto | T::Template)
+            && !(inside(position.x, self.metadata.display_width())
+                && inside(position.y, self.metadata.display_height()))
     }
 
     fn set_seed_at_current_frame(&mut self, position: tracker_core::Point) {

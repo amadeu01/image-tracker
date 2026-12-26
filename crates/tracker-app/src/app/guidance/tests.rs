@@ -560,6 +560,73 @@ fn bar_lost() {
     );
 }
 
+/// The tracker cannot learn what the bar looks like where the picture ends, so
+/// the run still waits, and says why.
+#[test]
+fn a_click_on_the_lost_bar_too_close_to_the_edge() {
+    let mut app = with_bar(0);
+    let _tx = lose_the_bar(&mut app, 230);
+    let mut click = |x: f64, y: f64| {
+        state(&mut app).set_mode(Mode::PlacingSeed);
+        state(&mut app).place_seed(Point::new(x, y))
+    };
+    // The picture is 160 pixels wide, and the patch reaches 12 to each side.
+    for (x, y) in [(11.4, 30.0), (30.0, 11.4), (147.6, 30.0), (30.0, 147.6)] {
+        assert!(!click(x, y), "{x} {y}");
+    }
+    says(
+        &app,
+        Kind::CheckThis,
+        "The bar is lost at 0:07.7",
+        "That was too close to the edge of the picture. The app can't follow the bar from there.",
+        &["Search on", "Finish here"],
+    );
+    assert!(state(&mut app).is_awaiting_reseed());
+
+    for (x, y) in [(11.6, 30.0), (30.0, 11.6), (147.4, 30.0), (30.0, 147.4)] {
+        let mut app = with_bar(0);
+        let _tx = lose_the_bar(&mut app, 230);
+        state(&mut app).set_mode(Mode::PlacingSeed);
+        assert!(state(&mut app).place_seed(Point::new(x, y)), "{x} {y}");
+        assert!(state(&mut app).is_actively_tracking());
+    }
+}
+
+/// Only the Template Tracker cuts a patch out of the picture.
+#[test]
+fn a_tracker_without_a_patch_takes_a_click_at_the_edge() {
+    use crate::tracking::TrackerSelection as T;
+    for (tracker, taken) in [(T::Template, false), (T::Color, true), (T::Circle, true)] {
+        let mut app = with_bar(0);
+        let _tx = lose_the_bar(&mut app, 230);
+        let state = state(&mut app);
+        state.settings_mut().tracker_selection = tracker;
+        state.set_mode(Mode::PlacingSeed);
+        assert_eq!(state.place_seed(Point::new(1.0, 1.0)), taken, "{tracker:?}");
+    }
+}
+
+/// What was said about a click is over when the run goes on.
+#[test]
+fn the_next_loss_does_not_speak_of_the_last_click() {
+    let mut app = with_bar(0);
+    let tx = lose_the_bar(&mut app, 230);
+    state(&mut app).set_mode(Mode::PlacingSeed);
+    assert!(!state(&mut app).place_seed(Point::new(1.0, 1.0)));
+    state(&mut app).search_on();
+    tx.send(progress(240, Source::Tracked, SessionState::Tracking))
+        .unwrap();
+    tx.send(progress(
+        260,
+        Source::Interpolated,
+        SessionState::NeedsReseed,
+    ))
+    .unwrap();
+    state(&mut app).poll_tracking();
+    let card = guidance(&app);
+    assert!(card.text.contains("can't see the plate"), "{}", card.text);
+}
+
 #[test]
 fn the_card_and_the_timeline_name_the_same_moment_of_a_loss() {
     let mut app = with_bar(0);

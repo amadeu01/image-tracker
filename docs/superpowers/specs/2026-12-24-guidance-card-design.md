@@ -51,7 +51,8 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | Bar set, no scale | Your turn | Set the scale or start tracking | Without a scale, speeds are in pixels. | Set the scale; Track the set |
 | Tracking | Working | 3 reps so far | The app follows the bar to the end of the video and saves the files by itself. | Pause; Finish here |
 | Paused by the person | Your turn | Tracking is paused | Everything so far is kept. | Go on; Finish here |
-| Bar lost | Check this | The bar is lost at 0:07.6 | The app can't see the plate any more. Everything before 0:07.6 is kept. Steps: click the end of the bar, tracking goes on from there; can't see the bar? let the app search on. | Search on; Finish here |
+| Bar lost | Check this | The bar is lost at 0:07.6 | The app can't see the plate any more. Everything before 0:07.6 is kept. Steps: click the end of the bar, tracking goes on from there; can't see the bar? let the app search on, it asks again only after it has found it. | Search on; Finish here |
+| Bar lost, clicked too close to the edge | Check this | The bar is lost at 0:07.6 | That was too close to the edge of the picture. The app can't follow the bar from there. The same steps. | Search on; Finish here |
 | Tracking failed | Stopped | Tracking stopped at 0:07.6 | The video could not be read any further. | Track again |
 | Files being written | Working | Saving your files | Your results are ready below. | |
 | Chosen folder has files of the same names | Check this | This folder already has files with these names | The names, one on each line; after six "and 3 more" | Keep them; Replace them |

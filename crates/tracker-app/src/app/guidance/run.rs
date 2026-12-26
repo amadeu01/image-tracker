@@ -53,6 +53,11 @@ fn lost(state: &AppState) -> Guidance {
         format!("The bar is lost at {time}"),
         format!("The app can't see the plate any more. Everything before {time} is kept."),
     );
+    if state.tracking_run().click_too_close_to_the_edge {
+        card.text = "That was too close to the edge of the picture. \
+                     The app can't follow the bar from there."
+            .to_string();
+    }
     card.steps = vec![
         "Click the end of the bar in this picture. Tracking goes on from there.".to_string(),
         "Can't see the bar? Let the app search on. It asks again only after it has found it."

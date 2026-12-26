@@ -238,7 +238,9 @@ pub trait Tracker {
 
     /// A person clicked on the object at `position` in `frame`. It is what that
     /// place shows now, whatever it looked like before. A tracker that cannot
-    /// start from there goes on with what it knows.
+    /// start from there goes on with what it knows, and may not find the object
+    /// there: the Template Tracker needs a whole patch, so it learns nothing from
+    /// a click closer to the edge of the picture than its patch radius.
     fn clicked(&mut self, _frame: &Frame, _position: Point) {}
 
     /// The last `Found` was not taken for the object, so nothing may be learned

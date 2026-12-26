@@ -79,7 +79,10 @@ the background; the window stays responsive.
 
 While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
-tracker loses the bar (the reseed prompt) a click is accepted as before.
+tracker loses the bar (the reseed prompt) a click is accepted as before, but not
+closer to the edge of the picture than the patch reaches (12 px by default): the
+tracker can't learn from less than a whole patch, so the card says so and waits
+for another click.
 
 **Yes, that's my bar** is offered only while the proposed bar is in view; after scrubbing,
 zooming or panning away, **Show the bar** brings it back.
@@ -469,9 +472,12 @@ result.
    *Expected*: the events list logs "auto-resumed" and the run goes on. Then
    untick "Auto-resume on brief loss" (Tracking settings) and track again.
    *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
-   click on the bar in that picture goes on at once; "Search on" goes on
-   without a click, "Finish here" keeps what there is. The timeline marks the
-   place with "Bar lost".
+   click on the bar in that picture goes on at once, unless it is too close to
+   the edge of the picture, which the card then says. "Search on" goes on without
+   a click, and does not ask again until the bar was found; "Finish here" keeps
+   what there is. The timeline marks the place with "Bar lost". A click tells the
+   tracker what the bar looks like now, but it can lose it again. If the bar was
+   not found again after the last loss, the card about the results says so.
 7. **CLI track** — run the headless command from a terminal, e.g.:
 
    ```bash
