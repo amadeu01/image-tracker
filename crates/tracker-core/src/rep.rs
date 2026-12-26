@@ -27,11 +27,14 @@
 //! 3. **Idle is free-form** — `Idle` runs of any length/position are
 //!    allowed between and inside reps (rest between reps, or a pause at
 //!    the bottom of a squat); they never need to meet a minimum duration.
-//!    A bar that is held still creeps by a few pixels, so in a squat or a bench press
-//!    a run that travels less than `min_displacement` does not stand between the way down and the way up.
+//!    In a squat or a bench press this has two more sides. A bar that is held
+//!    still creeps by a few pixels, so a run that travels less than
+//!    `min_displacement` does not stand between the way down and the way up.
 //!    It belongs to the way up when the bar does not come back to the bottom
 //!    after it (within a tenth of the way down): a rep that gets stuck early is
-//!    measured from its lowest point, the time it was stuck included.
+//!    measured from its lowest point, the time it was stuck included. And a
+//!    pause of over 10 s ends the rep: nobody holds a loaded bar down there for
+//!    that long and then lifts it.
 //! 4. **Minimum displacement** — each phase of a candidate rep must cover
 //!    at least `min_displacement` of vertical travel (integrated from the
 //!    velocity series); slow sustained drift (walkout/unrack shuffling)
@@ -415,12 +418,19 @@ pub(crate) fn label_lift_runs(
     group_runs(&labels)
 }
 
+/// The longest pause at the bottom of a squat or a bench press. Nobody holds
+/// a loaded bar down there for longer and then lifts it: pauses of up to 5 s
+/// are trained, and the longest one recorded took about 4 s. A bar that stays
+/// down for longer lies on the pins or in the rack.
+const LONGEST_PAUSE_SECONDS: f64 = 10.0;
+
 /// The bar is at the bottom while it is within this share of the way down from
 /// its lowest point. A bar that is held there creeps by less (up to 4% in the
 /// recorded sets); a way up that gets stuck does so higher up.
 const BOTTOM_SHARE: f64 = 0.10;
 
-/// The reps of a squat or a bench press: a way down, a pause and a way up. Smaller movements between the two are part of the pause
+/// The reps of a squat or a bench press: a way down, a pause that is not too
+/// long, and a way up. Smaller movements between the two are part of the pause
 /// or of the way up (module docs, rule 3).
 fn squat_or_bench_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
     let runs = label_lift_runs(velocity, config);
@@ -439,8 +449,10 @@ fn squat_or_bench_reps(velocity: &[VelocitySample], config: RepSegmentationConfi
             // the descent started.
             let unfinished = runs[up].end == velocity.len() - 1
                 && height[runs[down].start] - height[runs[up].end] >= config.min_displacement;
+            let pause = velocity[runs[up].start].t_seconds - velocity[runs[down].end].t_seconds;
             runs[down].phase == Phase::Descending
                 && runs[up].phase == Phase::Ascending
+                && pause <= LONGEST_PAUSE_SECONDS
                 && !unfinished
         })
         .map(|(down, up)| {
@@ -488,8 +500,8 @@ fn turn_and_rise(height: &[f64], runs: &[Run]) -> (usize, usize) {
 /// it rests there, so a touch-and-go set counts one rep per pull and each
 /// rep's `concentric_span()` is that pull alone. Squat and bench press are
 /// segmented like `segment_reps` (EccentricFirst), but a short slip of the
-/// tracked point does not end a phase, and a bar that creeps at the bottom does not
-/// lose the rep (module docs, rules 2 and 3).
+/// tracked point does not end a phase, a bar that creeps at the bottom does not
+/// lose the rep, and the pause there has a limit (module docs, rules 2 and 3).
 /// `Unknown` is exactly `segment_reps`.
 ///
 /// Definitions for the deadlift (heights are measured from where the pull
@@ -873,6 +885,25 @@ mod tests {
             (speed - after_a_still_pause()).abs() < 3.0,
             "{speed}, {rep:?}"
         );
+    }
+
+    /// The bar on the pins, or a clip that goes on after a failed rep.
+    #[test]
+    fn a_bar_that_stays_down_for_long_and_then_goes_up_is_no_rep() {
+        let down_for_long = |down_at: f64, wobble: f64, times: usize| {
+            let wobbles = [(1.0, down_at), (0.4, down_at + wobble), (0.4, down_at)];
+            let moves = [
+                &[(0.7, down_at)],
+                &wobbles.repeat(times)[..],
+                &[(0.7, 200.0), (1.0, 200.0)],
+            ];
+            from_height_to_height(&moves.concat())
+        };
+        assert_eq!(squats(&down_for_long(260.0, 15.0, 40)), []);
+        assert_eq!(squats(&down_for_long(500.0, 10.0, 100)), []);
+        assert_eq!(squats(&down_for_long(500.0, 0.0, 100)), []);
+        // 9 s, longer than any pause that is trained.
+        assert_eq!(squats(&down_for_long(500.0, 10.0, 5)).len(), 1);
     }
 
     /// Live counting sees the set while it grows.
