@@ -75,7 +75,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC with anchor veto + motion-prediction gate, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
+Core tracking (dual-template ZNCC + motion model, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. After 0.9.0, not yet in a release: a bar that gets lost is a gap in the path, and no longer replaced by the spot that looks most like it ([PLAN 17.7](PLAN.md)); the mean error is now 3.4 px on `v3` and 1.6 px on `v4`, at the same labels. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
@@ -182,9 +182,19 @@ score, mean jitter — measure its *self-confidence*, not whether it's
 actually on the bar; a confident false lock onto rack steel maximises every
 one of them. The `grade` CLI subcommand instead scores an exported run
 against hand-labelled ground truth (see [groundtruth/README.md](groundtruth/README.md)
-and [PLAN 17.1](PLAN.md)). The image below is from the milestone 17 audit:
-left is pre-veto drift walking the tracker onto the rack; right is the same
-clip after the 17.3 anchor-veto fix holding the bar through the whole set.
+and [PLAN 17.1](PLAN.md)).
+
+On the two labelled clips the tracker is within 0.1 plate diameters (45 mm) of
+the bar at 11 of 13 labels on `v3`, with a mean error of 3.4 px over the 12 labels
+the run covers, and at 10 of 10 on `v4`, with 1.6 px. A match counts only if it was
+at the bar in the last picture and if its place looked different before the bar
+came. Otherwise the bar is missing: that is a gap in the path, and after a longer
+one the app goes on only with a strong match or with a click on the bar.
+
+The image below shows an earlier step, task 17.3 of the milestone 17 audit: left,
+the tracker walks off the bar towards the rack; right, the same clip with the
+anchor veto of 17.3 holds the bar through the whole set. The veto is off by
+default since task 17.7, because it could also reject the bar itself.
 
 <p align="center">
   <img src="docs/design/17.3-veto-before-after.png" alt="Before/after the 17.3 anchor-veto fix: left drifts onto the rack, right holds the bar" width="720"/>
