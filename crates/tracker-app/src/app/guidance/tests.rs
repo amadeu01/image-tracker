@@ -526,6 +526,37 @@ fn tracking() {
     assert!(card.progress > Some(0.1));
 }
 
+/// By default nobody is asked for a lost bar. The card must not say then that the
+/// app follows it. A short miss is coasted over, and is no loss to speak of.
+#[test]
+fn a_run_that_looks_for_the_bar_by_itself_says_since_when() {
+    use SessionState::{NeedsReseed, Tracking};
+    let follows = "The app follows the bar to the end of the video and saves the files by itself.";
+    let first = "The bar has been lost since 0:01.0. The app is looking for it.";
+    let second = "The bar has been lost since 0:04.0. The app is looking for it.";
+    let mut app = with_bar(0);
+    let tx = start_run(state(&mut app));
+    for (frames, source, session, text) in [
+        (1..=29, Source::Tracked, Tracking, follows),
+        (30..=34, Source::Interpolated, Tracking, follows),
+        (35..=35, Source::Interpolated, NeedsReseed, first),
+        (36..=90, Source::Interpolated, Tracking, first),
+        (91..=119, Source::Tracked, Tracking, follows),
+        (120..=124, Source::Interpolated, Tracking, follows),
+        (125..=125, Source::Interpolated, Tracking, second),
+        (126..=126, Source::Tracked, Tracking, follows),
+    ] {
+        for frame in frames {
+            tx.send(progress(frame, source, session)).unwrap();
+            state(&mut app).poll_tracking();
+            let card = guidance(&app);
+            assert_eq!(card.text, text, "frame {frame}");
+            assert_eq!(card.kind, Kind::Working, "frame {frame}");
+            assert_eq!(labels(&card), ["Pause", "Finish here"], "frame {frame}");
+        }
+    }
+}
+
 #[test]
 fn paused_by_the_person() {
     let mut app = with_bar(0);

@@ -70,13 +70,17 @@ fn lost(state: &AppState) -> Guidance {
 
 fn under_way(state: &AppState) -> Guidance {
     let count = state.live_reps().unwrap_or(0);
-    let mut card = Guidance::new(
-        Kind::Working,
-        format!("{} so far", reps(count)),
-        "The app follows the bar to the end of the video and saves the files by itself.",
-    )
-    .button("Pause", GuidanceAction::Pause)
-    .button("Finish here", GuidanceAction::Finish);
+    let doing = match state.searching_since() {
+        Some(lost_at) => format!(
+            "The bar has been lost since {}. The app is looking for it.",
+            time_of(state, lost_at)
+        ),
+        None => "The app follows the bar to the end of the video and saves the files by itself."
+            .to_string(),
+    };
+    let mut card = Guidance::new(Kind::Working, format!("{} so far", reps(count)), doing)
+        .button("Pause", GuidanceAction::Pause)
+        .button("Finish here", GuidanceAction::Finish);
     if let Phase::TrackingPath { frame, total } = state.phase() {
         if total > 0 {
             card.progress = Some((frame as f32 / total as f32).min(1.0));

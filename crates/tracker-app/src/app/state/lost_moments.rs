@@ -21,6 +21,18 @@ impl AppState {
         }
     }
 
+    /// The first frame of the loss that the run is searching on from right now.
+    /// `None` too for a few missed frames in a row, which it coasts over.
+    pub fn searching_since(&self) -> Option<u64> {
+        let run = &self.tracking_run;
+        if run.last_source != Some(Source::Interpolated) {
+            return None;
+        }
+        let since = self.lost_so_far().last().copied()?;
+        let missed = (run.last_frame_index? + 1).saturating_sub(since);
+        (missed > u64::from(self.settings.coast_limit)).then_some(since)
+    }
+
     /// While a run is under way only its samples tell: a loss is a stretch of
     /// guessed positions.
     fn lost_so_far(&self) -> Vec<u64> {
