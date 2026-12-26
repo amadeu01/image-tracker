@@ -10,17 +10,20 @@ use super::side_panel::{section_card, section_label};
 use super::state::AppState;
 use crate::lift_choice::{lift_label, lift_question, BENCH_NOTE, LIFTS};
 
-/// The side panel's "Lift" card.
-pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState) {
+/// The side panel's "Lift" card. `asked` is whether the card at the top asks for
+/// the lift already: then the question is not repeated here.
+pub(super) fn card(ui: &mut egui::Ui, state: &mut AppState, asked: bool) {
     section_card(ui, |ui| {
         section_label(ui, "Lift");
         ui.horizontal_wrapped(|ui| radios(ui, state));
         if state.shown_lift() == LiftType::Unknown {
             ui.label(lift_label(LiftType::Unknown));
-            ui.colored_label(
-                palette::status_color(ui.visuals().dark_mode, StatusKind::Warn),
-                lift_question(state.lift_hint()),
-            );
+            if !asked {
+                ui.colored_label(
+                    palette::status_color(ui.visuals().dark_mode, StatusKind::Warn),
+                    lift_question(state.lift_hint()),
+                );
+            }
         }
         let warn = palette::status_color(ui.visuals().dark_mode, StatusKind::Warn);
         bench_note(ui, state, warn);
@@ -76,7 +79,7 @@ mod tests {
 
     fn draw(ctx: &egui::Context, state: &mut AppState, events: Vec<egui::Event>) -> Painted {
         let mut frame = |ctx: &egui::Context| {
-            egui::CentralPanel::default().show(ctx, |ui| card(ui, state));
+            egui::CentralPanel::default().show(ctx, |ui| card(ui, state, false));
         };
         paint(ctx, &mut frame, events)
     }
