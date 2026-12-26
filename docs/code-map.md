@@ -155,7 +155,7 @@ So, answering the obvious question directly:
 
 There are two ways out of `NeedsReseed`. `TrackingSession::reseed` is a click: a
 person says where the bar is, so it closes the gap and adds a `Tracked` sample.
-`TrackingSession::search_on` is not: the CLI, the window with auto-resume and its
+`TrackingSession::search_on` is not: the CLI, the window by itself and its
 "Search on" button only let the session look on around the last place. Nobody has
 seen the bar, so it adds no sample, and the gap stays the same one until the bar is
 found or the video ends, without another pause. A gap that was too long to coast over

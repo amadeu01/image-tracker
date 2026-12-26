@@ -310,7 +310,7 @@ fn a_bar_that_was_not_found_again_is_not_said_to_be_found() {
     assert_eq!(
         card.steps,
         [
-            "Turn off \"Auto-resume on brief loss\" in the tracking settings.",
+            "Turn off \"Search on by itself after a loss\" in the tracking settings.",
             "Track again. When the app loses the bar, click on it.",
         ]
     );

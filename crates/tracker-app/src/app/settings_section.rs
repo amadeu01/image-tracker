@@ -19,7 +19,7 @@ use super::theme;
 use crate::tracking::TrackerSelection;
 
 /// What the box is called that lets a run go on without asking for the lost bar.
-pub(super) const AUTO_RESUME_LABEL: &str = "Auto-resume on brief loss";
+pub(super) const AUTO_RESUME_LABEL: &str = "Search on by itself after a loss";
 
 /// User-facing education copy (task 14.2). Tooltips are one or two clauses;
 /// the `EXPLAIN_*` paragraphs (1–3 sentences) back the "What do these do?"
@@ -65,8 +65,8 @@ pub mod education {
          stopping the set (5–40%, default 20%).";
     pub const TIP_AUTO_RESUME: &str =
         "When the bar is lost, look for it around the last place it was \
-         seen at until it is found (same as the CLI), instead of pausing \
-         for a click on it.";
+         seen at until it is found or the video ends (same as the CLI), \
+         instead of pausing for a click on it.";
 
     // -- Tooltips: benchmark -------------------------------------------
     pub fn tip_test_strategies() -> String {

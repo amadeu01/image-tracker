@@ -470,8 +470,9 @@ result.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default
    the app searches on by itself around the last tracked position.
    *Expected*: the events list logs "bar lost, searching on" once for each loss
-   and the run goes on. Then untick "Auto-resume on brief loss" (Tracking
-   settings) and track again.
+   and the run goes on. Until the bar is found again the card says "The bar has
+   been lost since M:SS.s. The app is looking for it." Then untick "Search on by
+   itself after a loss" (Tracking settings) and track again.
    *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
    click on the bar in that picture goes on at once, unless it is too close to
    the edge of the picture, which the card then says. "Search on" goes on without
