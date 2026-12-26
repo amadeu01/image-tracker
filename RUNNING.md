@@ -130,9 +130,13 @@ Flags:
 When calibration is given, velocity/rep output is in m/s and meters instead
 of px/s and pixels.
 
-Headless runs have no UI to place a new seed if the tracker loses the bar, so
-`track` auto-resumes from the last known tracked position on every `NeedsReseed`
-pause and counts the reseed events, rather than stopping the run.
+Headless runs have no UI to click on the bar if the tracker loses it, so on a
+`NeedsReseed` pause `track` searches on around the last known tracked position,
+until it finds the bar or the video ends, rather than stopping the run. The
+pictures in between have no row in the files. The summary counts every such loss
+once, however long it is: "N gap(s), M reseed event(s) needed" are N losses, of
+which M were too long to fill in. For a run without `--seed` it also says how
+often the bar was lost, and whether it was found again after the last time.
 
 Output written to `--out/<video-stem>.{csv,json,overlay.mp4}`,
 `--out/<video-stem>.reps.{csv,json}` and `--out/<video-stem>.run.json`.
@@ -457,7 +461,7 @@ result.
 5. **Track** — click "Track the set" on the card, or "Track".
    *Expected*: a live crosshair follows the bar frame by frame and the card
    counts the reps so far; the events under "Technical details" get entries
-   (tracking started, any reseed pauses/resumes). At the end the card gives the
+   (tracking started, the bar lost). At the end the card gives the
    number of reps and the time, or the first thing to check. If the files can't
    be written it says so and offers another folder.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default

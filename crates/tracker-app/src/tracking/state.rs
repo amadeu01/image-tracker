@@ -82,15 +82,17 @@ impl TrackingMessage {
     }
 }
 
-/// A command sent from the UI to a paused worker thread: go on from `position`
-/// on `video_frame_index` (the frame the session paused on).
-#[derive(Debug, Clone, Copy)]
-pub struct ReseedCommand {
-    pub video_frame_index: u64,
-    pub position: Point,
-    /// Whether a person clicked there. Then that is the bar, whatever it looks
-    /// like by now; else it is only the last place the bar was seen at.
-    pub clicked: bool,
+/// What a worker that lost the bar and waits is told to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReseedCommand {
+    /// A person clicked on the bar at `position` on `video_frame_index` (the
+    /// frame the session paused on). It is the bar, whatever it looks like by now.
+    Click {
+        video_frame_index: u64,
+        position: Point,
+    },
+    /// Nobody has: look for it until it is found or the video ends.
+    SearchOn,
 }
 
 /// A lifecycle command sent from the UI to a running/paused worker thread
@@ -137,11 +139,12 @@ pub struct TrackingRunState {
     /// run; the side panel's tracking status and the live footer show this.
     /// Replaced by the `BarPath`'s own count at `Done`.
     pub gap_count: u64,
-    /// Pauses (`SessionState::NeedsReseed`) the run has been reseeded out of.
+    /// Pauses (`SessionState::NeedsReseed`) the run went on from, with a click
+    /// or searching on: the gaps that were too long to coast over.
     pub reseed_count: u64,
-    /// The worker paused and has not yet answered with a reseeded frame.
-    /// Kept apart from `session_state`, which the UI clears optimistically
-    /// as soon as it sends a reseed.
+    /// The worker paused and has not yet answered that it goes on. Kept apart
+    /// from `session_state`, which the UI clears optimistically as soon as it
+    /// sends a command.
     awaiting_reseed: bool,
     pub error: Option<String>,
     pub bar_path: Option<BarPath>,
@@ -478,31 +481,26 @@ impl TrackingHandle {
         messages
     }
 
-    /// Lets a paused worker go on from `position`, the last place the bar was
-    /// seen at. If the worker has already exited (e.g. after an error), the
-    /// command is silently dropped — the UI will already be showing that error
-    /// from the last `TrackingMessage`.
-    pub fn resume(&self, video_frame_index: u64, position: Point) {
-        self.go_on(video_frame_index, position, false);
-    }
-
-    /// Like `resume`, from a new Seed: the user clicked on the bar.
+    /// Lets a paused worker go on from a new Seed: the user clicked on the bar.
+    /// If the worker has already exited (e.g. after an error), the command is
+    /// silently dropped — the UI will already be showing that error from the
+    /// last `TrackingMessage`.
     pub fn reseed(&self, video_frame_index: u64, position: Point) {
-        self.go_on(video_frame_index, position, true);
-    }
-
-    fn go_on(&self, video_frame_index: u64, position: Point, clicked: bool) {
-        let _ = self.reseed_tx.send(ReseedCommand {
+        let _ = self.reseed_tx.send(ReseedCommand::Click {
             video_frame_index,
             position,
-            clicked,
         });
     }
 
     /// Task 10.4: pause the worker (stops frame consumption at the next
     /// checkpoint) / resume a paused worker / stop the run early, keeping
     /// whatever samples have been collected so far. Silently dropped if the
-    /// worker has already exited, same rationale as `resume`.
+    /// worker has already exited, same rationale as `reseed`.
+    /// Lets a paused worker look on for the bar without a click.
+    pub fn search_on(&self) {
+        let _ = self.reseed_tx.send(ReseedCommand::SearchOn);
+    }
+
     pub fn pause(&self) {
         let _ = self.control_tx.send(ControlCommand::Pause);
     }

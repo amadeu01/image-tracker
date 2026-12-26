@@ -51,7 +51,7 @@ impl TrackerApp {
             GuidanceAction::StartAgain | GuidanceAction::StartEarlier | GuidanceAction::MoveBar => {
                 state.can_place_seed()
             }
-            GuidanceAction::SearchOn => state.can_continue_from_last_position(),
+            GuidanceAction::SearchOn => state.is_awaiting_reseed(),
             GuidanceAction::SaveAgain
             | GuidanceAction::ChooseFolder
             | GuidanceAction::ReplaceFiles => state.is_idle(),
@@ -89,7 +89,7 @@ fn carry_out_on(state: &mut AppState, action: GuidanceAction) {
         GuidanceAction::Track => state.start_tracking(),
         GuidanceAction::Pause => state.pause_tracking(),
         GuidanceAction::GoOn => state.unpause_tracking(),
-        GuidanceAction::SearchOn => state.continue_tracking_from_last_position(),
+        GuidanceAction::SearchOn => state.search_on(),
         GuidanceAction::Finish => state.stop_tracking(),
         GuidanceAction::ReplaceFiles => state.replace_files(),
         GuidanceAction::LeaveFolder => state.leave_folder(),

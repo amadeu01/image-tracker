@@ -61,9 +61,9 @@ pub mod education {
         "Velocity loss (vs rep 1) at which the Results header recommends \
          stopping the set (5–40%, default 20%).";
     pub const TIP_AUTO_RESUME: &str =
-        "Automatically recover from brief tracking losses using the last \
-         tracked position (same as the CLI), instead of pausing for a manual \
-         reseed click.";
+        "When the bar is lost, look for it around the last place it was \
+         seen at until it is found (same as the CLI), instead of pausing \
+         for a click on it.";
 
     // -- Tooltips: benchmark -------------------------------------------
     pub fn tip_test_strategies() -> String {

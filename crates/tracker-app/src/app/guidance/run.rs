@@ -55,7 +55,8 @@ fn lost(state: &AppState) -> Guidance {
     );
     card.steps = vec![
         "Click the end of the bar in this picture. Tracking goes on from there.".to_string(),
-        "Can't see the bar? Let the app search on.".to_string(),
+        "Can't see the bar? Let the app search on. It asks again only after it has found it."
+            .to_string(),
     ];
     card.button("Search on", GuidanceAction::SearchOn)
         .button("Finish here", GuidanceAction::Finish)

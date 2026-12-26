@@ -555,7 +555,7 @@ fn bar_lost() {
         card.steps,
         [
             "Click the end of the bar in this picture. Tracking goes on from there.",
-            "Can't see the bar? Let the app search on.",
+            "Can't see the bar? Let the app search on. It asks again only after it has found it.",
         ]
     );
 }

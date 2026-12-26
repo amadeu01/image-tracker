@@ -121,7 +121,8 @@ stateDiagram-v2
     Tracking --> Tracking: Found accepted
     Tracking --> Tracking: Miss - short gap, coast + interpolate
     Tracking --> NeedsReseed: gap exceeds coast_limit - bar MISSING
-    NeedsReseed --> Tracking: reseed - new position supplied
+    NeedsReseed --> Tracking: reseed - a click on the bar
+    NeedsReseed --> Tracking: search on - same gap, no new position
     NeedsReseed --> [*]: user Stop - Done with partial BarPath
     Tracking --> [*]: Lost - sustained low confidence, bar WRONG, opt-in
     Tracking --> [*]: video EOF - Done with full BarPath
@@ -137,7 +138,7 @@ most common point of confusion (PLAN 17.4b):
 | **What went wrong** | bar is **missing** (occlusion, blur, left frame) | bar is **wrong** (tracker confidently on the rack/mirror) |
 | **Tracker has a position?** | no — the search found nothing | yes — but its anchor confidence is untrustworthy |
 | **Trigger** | `miss_count > coast_limit` (a gap outlasts the coast budget) | `identity_confidence < lost_confidence` for `sustained_suspect_limit` frames in a row |
-| **What it does** | **pauses**, waits for a reseed, run continues | **terminates** the run, emits the partial `BarPath` |
+| **What it does** | **pauses**, waits for a click or to search on, run continues | **terminates** the run, emits the partial `BarPath` |
 | **Ends the run?** | **no** (recoverable) | **yes** (terminal) |
 | **Default** | always on | **OFF** (opt-in) |
 
@@ -150,6 +151,14 @@ So, answering the obvious question directly:
 - **`NeedsReseed` is the one that pauses and asks**, and never terminates on its
   own — it waits on the reseed channel (a user Stop is the only thing that ends
   it, via the same partial-`Done` path).
+
+There are two ways out of `NeedsReseed`. `TrackingSession::reseed` is a click: a
+person says where the bar is, so it closes the gap and adds a `Tracked` sample.
+`TrackingSession::search_on` is not: the CLI, the window with auto-resume and its
+"Search on" button only let the session look on around the last place. Nobody has
+seen the bar, so it adds no sample, and the gap stays the same one until the bar is
+found or the video ends, without another pause. A gap that was too long to coast over
+is never filled in; its frames have no point.
 
 ### What "Lost is default OFF" actually means for a run
 
@@ -559,18 +568,17 @@ them from the outcome sequence:
 FrameOutcome::Miss => {
     misses += 1;
     if consecutive_miss == 0 { gaps += 1; }         // a gap = the START of a miss-streak
-    consecutive_miss += 1;
-    if consecutive_miss > coast_limit {             // streak outlasts the coast budget
-        reseeds += 1;                               //   → would force a reseed
-        consecutive_miss = 0;                       //   → reset; a longer loss = a fresh gap
+    if consecutive_miss == coast_limit {            // streak outlasts the coast budget
+        reseeds += 1;                               //   → a click would be asked for, once
     }
 }
 FrameOutcome::Found { .. } => { consecutive_miss = 0; }   // streak broken
 ```
 
 **Checked:** `gaps` counts *streaks*, not raw misses (one 40-frame occlusion =
-1 gap, not 40); `reseeds` mirrors the CLI's headless auto-resume so the benchmark
-number matches real behavior. Both are honest *descriptions* of what the tracker
+1 gap, not 40); `reseeds` counts the streaks that were too long to coast over, as the
+CLI does, which searches on without a click. One loss is one gap and at most one
+reseed. Both are honest *descriptions* of what the tracker
 did — never a verdict on whether it was right.
 
 ---
@@ -586,6 +594,7 @@ did — never a verdict on whether it was right.
 | Seed / calibration / frame position (accessors `seed()`, `calibration()`, ...) | `crates/tracker-app/src/app/state/session.rs` | `place_seed`, `can_place_seed`, `set_frame` |
 | decode + orchestration | `crates/tracker-app/src/tracking/{worker,run_loop}.rs` | `run_tracking_worker`, `run_tracking_loop` |
 | tracking run state / messages | `crates/tracker-app/src/tracking/{state,config}.rs` | `TrackingMessage`, `TrackingRunState` |
+    consecutive_miss += 1;
 | strategy shootout (`compare`) | `crates/tracker-app/src/bench/{strategy,runner,report,command}.rs` | `compare` command |
 | tuning -> config mapping | `crates/tracker-core/src/tuning.rs` | `session_config`, `tracker_config`, `rep_segmentation_config` |
 | find plates in a frame (no seed) | `crates/tracker-core/src/plate_finder.rs` | `find_plates` |

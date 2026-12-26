@@ -708,7 +708,8 @@ Central differencing is second-order accurate (error `O(dt²)`) versus
 first-order (`O(dt)`) for a one-sided difference, which is why it's
 preferred everywhere it's available.
 
-**Holes in the path.** A reseed leaves frames with no point at all, so two
+**Holes in the path.** A loss longer than the coast limit leaves frames with no
+point at all, whether a click or the search ends it, so two
 neighbouring points in the series can be far apart in time. Averaging or
 differencing by array position across such a hole mixes positions from
 different moments: a steady 180 px/s bar with a 5-frame hole used to read

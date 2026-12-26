@@ -220,7 +220,8 @@ anemic data holder: it owns the `SessionState` transitions — `Tracking` →
 `NeedsReseed` (recoverable pause) → `Lost` (terminal, and **opt-in, default
 off**) — plus gap coasting, interpolation and reseed. The distinction between
 those two failure states is a hard-won domain insight, documented at PLAN 17.4b:
-a *recoverable* pause asks the human for a new seed and continues; a *terminal*
+a *recoverable* pause asks the human for a new seed and continues, or searches on
+without one, which is still the same gap; a *terminal*
 state throws the rest of the set away. Confidence is not a reliable enough
 signal to drive the terminal one, so by default it does not.
 

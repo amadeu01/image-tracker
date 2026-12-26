@@ -203,14 +203,14 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp) {
                         "Reseed:",
                     )
                     .on_hover_text("tracking paused: click the bar and tracking goes on from there");
-                    let can_continue = state.can_continue_from_last_position();
-                    if greyable(ui, can_continue, egui::Button::new("Continue"))
+                    if ui
+                        .button("Continue")
                         .on_hover_text(
-                            "continue tracking from the last known position without placing a new seed",
+                            "search on for the bar around the last place it was seen at, without a click",
                         )
                         .clicked()
                     {
-                        state.continue_tracking_from_last_position();
+                        state.search_on();
                     }
                     // Task 15.4: the user must be able to end the run from
                     // the reseed pause too — this is exactly where a real

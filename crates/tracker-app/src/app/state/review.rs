@@ -25,7 +25,8 @@ pub enum DisplayMode {
 
 /// Gap/interpolation/reseed summary shown in the Results section's quality
 /// line (10.3). `gap_count` is every Gap in the `BarPath`, including the ones
-/// coasted over; `reseed_count` is how often the run paused and was reseeded.
+/// coasted over; `reseed_count` is how many of them were too long for that, so
+/// that the run went on with a click or searched on.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ResultsQuality {
     pub gap_count: u64,
@@ -81,7 +82,7 @@ pub struct SessionResults {
 
 impl SessionResults {
     /// Builds results from a finished run's `bar_path`, the calibration (if
-    /// any) in effect, and how many times the run was reseeded
+    /// any) in effect, and how many times it was lost for long
     /// (`TrackingRunState::reseed_count`). Smoothing window (5) and the
     /// calibrated/uncalibrated rep dead-band match the CLI's `run_track`
     /// (`cli.rs`) exactly (`tracking::rep_config`), so GUI and

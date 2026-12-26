@@ -4,7 +4,7 @@
 //!
 //! See CONTEXT.md's "Gap" term: short gaps are coasted over and flagged;
 //! a gap longer than the coast limit pauses tracking until the user
-//! re-places the Seed.
+//! re-places the Seed or lets the session search on.
 
 use crate::geometry::{Frame, Point};
 use crate::motion::Track;
@@ -246,6 +246,9 @@ pub struct Sample {
 /// before reacquisition. For a trailing gap that never closes (video ends,
 /// or the session is paused awaiting reseed), `end` is the last frame that
 /// was actually processed.
+///
+/// Only a gap that was coasted over has samples, `Interpolated` ones. In a longer
+/// one nobody knows where the object was, and its frames have none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gap {
     pub start: u64,
@@ -286,7 +289,7 @@ pub enum SessionState {
 /// last known position) and, once reacquired, the intervening frames are
 /// linearly interpolated. A run of misses longer than `coast_limit` pauses
 /// the session (`SessionState::NeedsReseed`) until the caller calls
-/// `reseed`.
+/// `reseed` or `search_on`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackingSession<T: Tracker> {
     tracker: T,
@@ -305,9 +308,10 @@ pub struct TrackingSession<T: Tracker> {
     track: Track,
     frame_index: u64,
     samples: Vec<Sample>,
+    /// Every gap that was closed, and an open one from the moment it is longer
+    /// than `coast_limit`.
     gaps: Vec<Gap>,
-    /// Frame index the current open gap started at, if any.
-    open_gap_start: Option<u64>,
+    /// Misses in a row up to this frame. A gap is open while there are any.
     miss_count: u32,
     /// Repeated pictures in a row (`Tracker::has_seen`).
     repeats: u32,
@@ -346,7 +350,6 @@ impl<T: Tracker> TrackingSession<T> {
                 confidence: None,
             }],
             gaps: Vec::new(),
-            open_gap_start: None,
             miss_count: 0,
             repeats: 0,
             suspect_streak: 0,
@@ -399,7 +402,7 @@ impl<T: Tracker> TrackingSession<T> {
         let next_index = self.frame_index + 1;
         // A picture that is shown for longer than the session would coast is not
         // a repeat any more: the video stands still, and so does the bar in it.
-        if self.open_gap_start.is_none()
+        if self.miss_count == 0
             && self.repeats < self.config.coast_limit
             && self.tracker.has_seen(frame)
         {
@@ -416,8 +419,7 @@ impl<T: Tracker> TrackingSession<T> {
         // gap keeps coasting instead of locking onto a marginal match
         // (rack, mirror, whatever else scores just above the tracker's own
         // `min_score`). Normal (non-gap) stepping is untouched: this only
-        // applies while `open_gap_start` is set, i.e. we're already in a
-        // miss streak.
+        // applies while we're already in a miss streak.
         // Distance guard (10.2b): mid-gap, a `Found` far from the last
         // tracked position is demoted to `Miss` regardless of score — a
         // second, independent check alongside `reacquire_min_score` that
@@ -425,7 +427,7 @@ impl<T: Tracker> TrackingSession<T> {
         // elsewhere in frame.
         let outcome = match found {
             StepOutcome::Found { position, .. }
-                if self.open_gap_start.is_some()
+                if self.miss_count > 0
                     && self
                         .config
                         .max_reacquire_distance
@@ -438,7 +440,7 @@ impl<T: Tracker> TrackingSession<T> {
 
         let outcome = match outcome {
             StepOutcome::Found { score, .. }
-                if self.open_gap_start.is_some()
+                if self.miss_count > 0
                     && self
                         .config
                         .reacquire_min_score
@@ -458,12 +460,10 @@ impl<T: Tracker> TrackingSession<T> {
                 identity_confidence,
                 ..
             } => {
-                if let Some(gap_start) = self.open_gap_start.take() {
-                    self.gaps.push(Gap {
-                        start: gap_start,
-                        end: next_index - 1,
-                    });
-                    self.interpolate_gap(gap_start, next_index - 1, self.last_pos, position);
+                if (1..=self.config.coast_limit).contains(&self.miss_count) {
+                    let gap = self.open_gap();
+                    self.gaps.push(gap);
+                    self.interpolate_gap(gap.start, gap.end, self.last_pos, position);
                 }
                 self.miss_count = 0;
                 self.track = self.track.observed(position, dt);
@@ -495,9 +495,6 @@ impl<T: Tracker> TrackingSession<T> {
                 }
             }
             StepOutcome::Miss => {
-                if self.open_gap_start.is_none() {
-                    self.open_gap_start = Some(next_index);
-                }
                 self.miss_count += 1;
                 self.suspect_streak = 0;
                 // Coast: predict forward along the velocity estimate rather
@@ -506,20 +503,28 @@ impl<T: Tracker> TrackingSession<T> {
                 self.track = self.track.coasted(dt, self.config.coast_uncertainty_growth);
                 self.frame_index = next_index;
 
-                if self.miss_count > self.config.coast_limit {
-                    self.state = SessionState::NeedsReseed;
-                    // Record the still-open gap as a trailing (unresolved)
-                    // span ending at the last processed frame; it will be
-                    // replaced (closed properly) if `reseed` succeeds.
-                    // open_gap_start is set above on the first miss of the
-                    // run, but fall back to next_index rather than panic.
-                    let start = self.open_gap_start.take().unwrap_or(next_index);
-                    self.gaps.push(Gap {
-                        start,
-                        end: next_index,
-                    });
+                match self.miss_count.saturating_sub(self.config.coast_limit) {
+                    0 => {}
+                    1 => {
+                        self.state = SessionState::NeedsReseed;
+                        self.gaps.push(self.open_gap());
+                    }
+                    // Searching on: the same gap, one frame longer.
+                    _ => {
+                        if let Some(gap) = self.gaps.last_mut() {
+                            gap.end = next_index;
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// The frames of the misses in a row up to this one.
+    fn open_gap(&self) -> Gap {
+        Gap {
+            start: self.frame_index + 1 - u64::from(self.miss_count),
+            end: self.frame_index,
         }
     }
 
@@ -553,18 +558,30 @@ impl<T: Tracker> TrackingSession<T> {
         }
     }
 
-    /// Resumes a paused session with a Seed: a person clicked on the object at
-    /// `point` in `frame`, the picture the session paused at. The tracker learns
-    /// what was clicked, and the path goes on as with `reseed`.
-    pub fn reseed_with_click(&mut self, frame: &Frame, frame_index: u64, point: Point) {
-        self.tracker.clicked(frame, point);
-        self.reseed(frame_index, point);
+    /// Resumes a paused session without a Seed. Nobody has looked where the object
+    /// is, so there is no sample to add and the gap stays open: until the tracker
+    /// finds the object around the place it was last seen at, or for good. The
+    /// session does not pause again for the same gap.
+    ///
+    /// Does nothing unless the session waits for a Seed (`NeedsReseed`).
+    pub fn search_on(&mut self) {
+        if self.state != SessionState::NeedsReseed {
+            return;
+        }
+        self.state = SessionState::Tracking;
+        // By now the way it moved before says nothing about where it is.
+        self.track = Track {
+            position: self.last_pos,
+            velocity: Point::new(0.0, 0.0),
+            ..self.track
+        };
     }
 
-    /// Resumes a paused session: the caller has re-placed the seed at
-    /// `point` on `frame_index`. If a gap was pending (trailing,
-    /// unresolved), it is replaced with one closed at `frame_index - 1`.
-    /// Records a `Tracked` sample for the reseed point itself.
+    /// Resumes a paused session with a Seed: a person clicked on the object at
+    /// `point` in `frame`, the picture `frame_index` that the session paused at.
+    /// The tracker learns what was clicked (`Tracker::clicked`). If a gap was
+    /// pending (trailing, unresolved), it is closed at `frame_index - 1`. Records
+    /// a `Tracked` sample for the reseed point itself.
     ///
     /// ## Monotonic-samples guarantee (10.9)
     /// `samples()` must stay strictly increasing by `frame_index` — a
@@ -580,13 +597,13 @@ impl<T: Tracker> TrackingSession<T> {
     /// rather than appending a new (duplicate-or-regressing) one. This
     /// happens in practice when a caller re-reseeds using a stale frame
     /// index (e.g. re-deriving "current frame" from the last *sample*
-    /// instead of `Self::frame_index`, as the CLI's headless auto-resume
-    /// did before this fix) — treating it as "the seed I already placed is
-    /// still the best guess for this frame" is more honest than crashing or
-    /// silently corrupting the series, and it self-heals: the very next
-    /// `step` resumes strictly forward from the (now-corrected) last
-    /// sample.
-    pub fn reseed(&mut self, frame_index: u64, point: Point) {
+    /// instead of `Self::frame_index`) — treating it as "the seed I
+    /// already placed is still the best guess for this frame" is more
+    /// honest than crashing or silently corrupting the series, and it
+    /// self-heals: the very next `step` resumes strictly forward from the
+    /// (now-corrected) last sample.
+    pub fn reseed(&mut self, frame: &Frame, frame_index: u64, point: Point) {
+        self.tracker.clicked(frame, point);
         let last_recorded = self.samples.last().map(|s| s.frame_index);
         let effective_frame_index = match last_recorded {
             Some(last) if frame_index <= last => last,
@@ -594,13 +611,13 @@ impl<T: Tracker> TrackingSession<T> {
         };
         let replacing = last_recorded.is_some_and(|last| frame_index <= last);
 
-        // Replace the trailing (unresolved) gap recorded when we paused,
-        // if any, with one closed right before the (effective) reseed
-        // frame. `Lost` (17.4b) has no gap to close (it was reached via
-        // `Found`s, not misses), but a manual reseed out of it is still
-        // allowed — e.g. a GUI user re-placing the seed after the run
-        // stopped itself — same as `NeedsReseed`.
-        if self.state == SessionState::NeedsReseed {
+        // Close the trailing (unresolved) gap recorded when we paused, if
+        // any, right before the (effective) reseed frame. `Lost` (17.4b)
+        // has no gap to close (it was reached via `Found`s, not misses),
+        // but a manual reseed out of it is still allowed — e.g. a GUI user
+        // re-placing the seed after the run stopped itself — same as
+        // `NeedsReseed`.
+        if self.miss_count > self.config.coast_limit {
             if let Some(last) = self.gaps.last_mut() {
                 last.end = effective_frame_index.saturating_sub(1);
             }
@@ -608,11 +625,10 @@ impl<T: Tracker> TrackingSession<T> {
 
         self.state = SessionState::Tracking;
         self.last_pos = point;
-        // A reseed is a fresh human/auto-placed point, with no velocity
+        // A reseed is a fresh human-placed point, with no velocity
         // history to trust (17.2) — same reasoning as the initial seed.
         self.track = Track::new(point);
         self.frame_index = effective_frame_index;
-        self.open_gap_start = None;
         self.miss_count = 0;
         self.suspect_streak = 0;
         if replacing {
@@ -622,8 +638,8 @@ impl<T: Tracker> TrackingSession<T> {
             frame_index: effective_frame_index,
             position: point,
             source: Source::Tracked,
-            // A reseed is a (human or auto) re-placed point, like the seed:
-            // no anchor score of its own.
+            // A reseed is a human-placed point, like the seed: no anchor
+            // score of its own.
             confidence: None,
         });
     }
@@ -828,7 +844,8 @@ mod tests {
         assert_eq!(session.state(), SessionState::NeedsReseed);
         assert_eq!(session.gaps(), &[Gap { start: 1, end: 2 }]);
 
-        session.reseed(5, Point::new(30.0, 20.0));
+        let frame = frame_with_square(W, H, 28, 18, 4);
+        session.reseed(&frame, 5, Point::new(30.0, 20.0));
         assert_eq!(session.state(), SessionState::Tracking);
         // Trailing gap closed right before the reseed frame.
         assert_eq!(session.gaps(), &[Gap { start: 1, end: 4 }]);
@@ -840,7 +857,6 @@ mod tests {
         assert_eq!(last.position, Point::new(30.0, 20.0));
 
         // Tracking continues from the reseeded position.
-        let frame = frame_with_square(W, H, 28, 18, 4);
         session.step(&frame, 1.0);
         assert_eq!(session.state(), SessionState::Tracking);
         assert_eq!(session.samples().last().unwrap().frame_index, 6);
@@ -856,14 +872,14 @@ mod tests {
         session.step(&blank_frame(W, H), 1.0); // frame 2: miss > limit(1) -> pause
         assert_eq!(session.state(), SessionState::NeedsReseed);
 
-        session.reseed(5, Point::new(30.0, 20.0));
+        session.reseed(&blank_frame(W, H), 5, Point::new(30.0, 20.0));
         assert_eq!(session.state(), SessionState::Tracking);
         assert_eq!(session.samples().last().unwrap().frame_index, 5);
 
         // Reseeding again at the *same* frame index (e.g. a caller retrying
         // with a stale "current frame" reading) must not duplicate frame 5
         // -- it replaces the sample already recorded there instead.
-        session.reseed(5, Point::new(31.0, 21.0));
+        session.reseed(&blank_frame(W, H), 5, Point::new(31.0, 21.0));
         assert_eq!(session.state(), SessionState::Tracking);
         let samples = session.samples();
         assert_eq!(samples.last().unwrap().frame_index, 5);
@@ -881,7 +897,7 @@ mod tests {
         // Reseeding at an even earlier (regressing) frame index behaves the
         // same way: clamps to the last recorded index rather than going
         // backwards.
-        session.reseed(2, Point::new(1.0, 1.0));
+        session.reseed(&blank_frame(W, H), 2, Point::new(1.0, 1.0));
         let samples = session.samples();
         assert_eq!(samples.last().unwrap().frame_index, 5);
         assert_eq!(samples.last().unwrap().position, Point::new(1.0, 1.0));
@@ -890,7 +906,7 @@ mod tests {
         }
 
         // A genuinely later reseed still records a new sample as normal.
-        session.reseed(7, Point::new(2.0, 2.0));
+        session.reseed(&blank_frame(W, H), 7, Point::new(2.0, 2.0));
         let samples = session.samples();
         assert_eq!(samples.last().unwrap().frame_index, 7);
         assert_eq!(samples.len(), samples.len()); // sanity
@@ -1004,23 +1020,188 @@ mod tests {
         assert_eq!(session.gaps(), &[Gap { start: 2, end: 4 }]);
     }
 
-    /// Only a click shows the tracker something new. To go on from the last place
-    /// does not: nobody has looked whether the bar is there.
+    /// Only a click shows the tracker something new. To search on does not:
+    /// nobody has looked whether the bar is there.
     #[test]
     fn the_tracker_is_shown_what_was_clicked() {
-        let mut session = make_scripted_session(0, None, vec![StepOutcome::Miss]);
+        let mut session = make_scripted_session(0, None, vec![StepOutcome::Miss, seen_at(5.0)]);
         session.step(&blank_frame(W, H), 1.0);
-        session.reseed(1, Point::new(5.0, 5.0));
+        session.search_on();
+        session.step(&blank_frame(W, H), 1.0);
         assert_eq!(session.tracker.clicks, []);
 
+        let mut session = make_scripted_session(0, None, vec![StepOutcome::Miss]);
         session.step(&blank_frame(W, H), 1.0);
         let picture = frame_with_square(W, H, 28, 18, 4);
         let click = Point::new(30.0, 20.0);
-        session.reseed_with_click(&picture, 2, click);
+        session.reseed(&picture, 1, click);
         assert_eq!(session.tracker.clicks, [(picture, click)]);
         assert_eq!(session.state(), SessionState::Tracking);
         let last = session.samples().last().unwrap();
-        assert_eq!((last.frame_index, last.position), (2, click));
+        assert_eq!((last.frame_index, last.position), (1, click));
+    }
+
+    // -- Searching on without a click ------------------------------------
+
+    fn seen_at(x: f64) -> StepOutcome {
+        StepOutcome::Found {
+            position: Point::new(x, 5.0),
+            score: 1.0,
+            identity_confidence: 1.0,
+        }
+    }
+
+    /// Lost from frame 1 on and never clicked: the session pauses on frame 3 and
+    /// searches on. `after` is what the tracker says from frame 4 on.
+    fn searching_on(after: &[StepOutcome]) -> TrackingSession<ScriptedTracker> {
+        let outcomes = [&[StepOutcome::Miss; 3], after].concat();
+        let config = TrackingSessionConfig::builder()
+            .coast_limit(2)
+            .reacquire_min_score(0.5)
+            .max_reacquire_distance(50.0)
+            .build();
+        let seed = Point::new(5.0, 5.0);
+        let mut session = TrackingSession::new(ScriptedTracker::new(outcomes), 0, seed, config);
+        for _ in 0..3 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        assert_eq!(session.state(), SessionState::NeedsReseed);
+        session.search_on();
+        assert_eq!(session.state(), SessionState::Tracking);
+        for _ in after {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        session
+    }
+
+    fn frames_of(session: &TrackingSession<ScriptedTracker>) -> Vec<(u64, Source)> {
+        let samples = session.samples().iter();
+        samples.map(|s| (s.frame_index, s.source)).collect()
+    }
+
+    /// Nobody has seen the bar, so there is no point to add, and it is still the
+    /// same loss: one Gap, up to the picture before the bar is seen again. Where it
+    /// was all that time is not known, so nothing is filled in.
+    #[test]
+    fn searching_on_goes_on_with_the_same_gap_until_the_bar_is_found() {
+        let lost = [StepOutcome::Miss; 9];
+        let mut session = searching_on(&lost);
+        assert_eq!(session.state(), SessionState::Tracking, "asked again");
+        assert_eq!(session.frame_index(), 12);
+        assert_eq!(frames_of(&session), [(0, Source::Tracked)]);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 12 }]);
+
+        session.tracker.last = seen_at(8.0);
+        session.step(&blank_frame(W, H), 1.0);
+        let expected = [(0, Source::Tracked), (13, Source::Tracked)];
+        assert_eq!(frames_of(&session), expected);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 12 }]);
+    }
+
+    #[test]
+    fn a_bar_found_on_the_next_picture_ends_the_search() {
+        let session = searching_on(&[seen_at(8.0)]);
+        let expected = [(0, Source::Tracked), (4, Source::Tracked)];
+        assert_eq!(frames_of(&session), expected);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 3 }]);
+    }
+
+    /// The next loss is one of its own: filled in when short, asked about when
+    /// long.
+    #[test]
+    fn a_loss_after_the_search_is_a_new_gap() {
+        let miss = StepOutcome::Miss;
+        let mut session = searching_on(&[miss, seen_at(6.0), miss, miss, seen_at(9.0)]);
+        let gaps = [Gap { start: 1, end: 4 }, Gap { start: 6, end: 7 }];
+        assert_eq!(session.gaps(), &gaps);
+        let expected = [
+            (0, Source::Tracked),
+            (5, Source::Tracked),
+            (6, Source::Interpolated),
+            (7, Source::Interpolated),
+            (8, Source::Tracked),
+        ];
+        assert_eq!(frames_of(&session), expected);
+
+        session.tracker.last = miss;
+        for _ in 0..3 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        assert_eq!(session.state(), SessionState::NeedsReseed);
+        assert_eq!(session.gaps()[2..], [Gap { start: 9, end: 11 }]);
+        let click = Point::new(20.0, 5.0);
+        session.reseed(&blank_frame(W, H), 11, click);
+        assert_eq!(session.gaps()[2..], [Gap { start: 9, end: 10 }]);
+        assert_eq!(session.samples().last().unwrap().frame_index, 11);
+    }
+
+    /// The Gap is still open, so a match still has to be a good one near the last
+    /// place, however long it takes.
+    #[test]
+    fn a_doubtful_match_does_not_end_the_search() {
+        let weak = StepOutcome::Found {
+            position: Point::new(5.0, 5.0),
+            score: 0.4,
+            identity_confidence: 0.4,
+        };
+        let session = searching_on(&[weak, seen_at(90.0), weak]);
+        assert_eq!(session.tracker.refused_steps, [4, 5, 6]);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 6 }]);
+    }
+
+    /// How the bar moved before it was lost says nothing about where it is by now.
+    /// How long ago it was seen still counts, for its speed when it is back.
+    #[test]
+    fn the_search_stands_where_the_bar_was_last_seen() {
+        let miss = StepOutcome::Miss;
+        let outcomes = vec![seen_at(15.0), miss, miss, miss, seen_at(25.0)];
+        let mut session = make_scripted_session(1, None, outcomes);
+        for _ in 0..3 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        assert_eq!(session.state(), SessionState::NeedsReseed);
+        assert_eq!(session.track().position, Point::new(35.0, 5.0));
+        session.search_on();
+        for _ in 0..2 {
+            assert_eq!(session.track().position, Point::new(15.0, 5.0));
+            assert_eq!(session.track().velocity, Point::new(0.0, 0.0));
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        // 10 px in the four seconds since it was last seen.
+        assert_eq!(session.track().velocity, Point::new(2.5, 0.0));
+    }
+
+    /// The very picture the bar was last seen in is a repeated one only while it
+    /// is followed.
+    #[test]
+    fn the_last_seen_picture_ends_the_search_too() {
+        let mut session = make_session(1);
+        for _ in 0..2 {
+            session.step(&blank_frame(W, H), 1.0);
+        }
+        session.search_on();
+        session.step(&blank_frame(W, H), 1.0);
+        session.step(&frame_with_square(W, H, 10, 10, 4), 1.0);
+        assert_eq!(session.gaps(), &[Gap { start: 1, end: 3 }]);
+        let frames: Vec<u64> = session.samples().iter().map(|s| s.frame_index).collect();
+        assert_eq!(frames, [0, 4]);
+    }
+
+    /// Only a loss that asks for the bar can be answered this way.
+    #[test]
+    fn searching_on_changes_nothing_while_the_bar_is_followed_or_given_up() {
+        let mut session = make_scripted_session(5, None, vec![seen_at(15.0), StepOutcome::Miss]);
+        for _ in 0..2 {
+            session.step(&blank_frame(W, H), 1.0);
+            let before = session.track();
+            session.search_on();
+            assert_eq!(session.track(), before);
+        }
+        let mut session =
+            make_scripted_session_with_suspect_limit(1, vec![low_confidence_found(10.0, 10.0)]);
+        session.step(&blank_frame(W, H), 1.0);
+        session.search_on();
+        assert_eq!(session.state(), SessionState::Lost);
     }
 
     fn make_scripted_session(
@@ -1415,7 +1596,7 @@ mod tests {
         session.step(&blank_frame(W, H), 1.0);
         assert_eq!(session.state(), SessionState::Lost);
 
-        session.reseed(5, Point::new(30.0, 20.0));
+        session.reseed(&blank_frame(W, H), 5, Point::new(30.0, 20.0));
         assert_eq!(session.state(), SessionState::Tracking);
         let last = session.samples().last().unwrap();
         assert_eq!(last.frame_index, 5);

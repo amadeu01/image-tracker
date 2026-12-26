@@ -246,7 +246,7 @@ fn a_plate_that_was_clicked_again_elsewhere_is_followed_from_there() {
     let path: Vec<Plate> = jump.collect();
     let mut session = track(&path[..10], 30.0);
     assert_eq!(session.state(), SessionState::NeedsReseed);
-    session.reseed_with_click(&picture(path[9]), 9, Point::new(path[9].x, path[9].y));
+    session.reseed(&picture(path[9]), 9, Point::new(path[9].x, path[9].y));
     for &place in &path[10..] {
         session.step(&picture(place), 1.0 / 30.0);
     }
@@ -270,7 +270,7 @@ fn a_plate_that_looks_different_is_followed_after_a_click() {
             let shown = picture(place);
             session.step(&shown, 1.0 / 30.0);
             if session.state() == SessionState::NeedsReseed {
-                session.reseed_with_click(&shown, i as u64, Point::new(place.x, place.y));
+                session.reseed(&shown, i as u64, Point::new(place.x, place.y));
             }
         }
         let errors = errors(&session, &path);

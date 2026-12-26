@@ -356,13 +356,12 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         color_tracker_config: tracking::color_tracker_config(args.tuning.clone()),
     });
 
-    // Headless: no UI to place a new seed on NeedsReseed. Best-effort
-    // auto-recovery instead of giving up: resume from the last known
-    // position at the frame the session paused on. This is a worse seed
-    // than a human would pick (no re-examination of the frame), but it lets
-    // a single CLI run produce a full path + honest reseed-event count for
-    // judging tracker quality end-to-end, rather than truncating the run at
-    // the first loss.
+    // Headless: no UI to click on the bar on NeedsReseed. Instead of giving
+    // up, let the worker search on around the last place the bar was seen
+    // at. A human would often have found it earlier, but this way a single
+    // CLI run covers the whole video, with an honest count of the losses a
+    // click would have been needed for, rather than truncating the run at
+    // the first one.
     let mut run_state = tracking::TrackingRunState::started();
     let mut reseed_events: u64 = 0;
     // recv() Err means the worker thread exited without sending Done/Error.
@@ -379,34 +378,13 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
             break;
         }
         if needs_reseed {
-            // 10.9: resume at the *current* paused frame
-            // (`last_frame_index`, now sourced from
-            // `TrackingSession::frame_index()` rather than the last
-            // recorded sample) using the last *tracked* (not
-            // coasted/interpolated) position -- `last_tracked_position`
-            // (10.2) -- rather than `last_position`, which during a gap is
-            // wherever the linear interpolation toward coasted-garbage last
-            // landed (e.g. the rack, y=12). Reseeding onto interpolated
-            // garbage was silently producing a worse-than-nothing new seed;
-            // reseeding at a stale frame index was worse still: it fed the
-            // same already-recorded frame back into `reseed` on every
-            // iteration, which (before the `TrackingSession::reseed`
-            // monotonic-samples fix) minted duplicate/regressing samples
-            // and effectively never advanced past that frame.
-            let (Some(idx), Some(pos)) =
-                (run_state.last_frame_index, run_state.last_tracked_position)
-            else {
-                break; // shouldn't happen: Progress always sets both once tracking has started
-            };
             reseed_events += 1;
             tracing::warn!(
-                video_frame_index = idx,
-                x = pos.x,
-                y = pos.y,
+                video_frame_index = run_state.last_frame_index,
                 reseed_events,
-                "headless auto-resume: reseeding from last *tracked* position"
+                "bar lost: searching on without a click"
             );
-            handle.resume(idx, pos);
+            handle.search_on();
         }
     }
 
