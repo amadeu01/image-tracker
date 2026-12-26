@@ -80,9 +80,9 @@ the background; the window stays responsive.
 While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
 tracker loses the bar (the reseed prompt) a click is accepted as before, but not
-closer to the edge of the picture than the patch reaches (12 px by default): the
-tracker can't learn from less than a whole patch, so the card says so and waits
-for another click.
+closer to the edge of the picture than the patch reaches (12 px by default, 5 px
+when the run follows a colour marker): the tracker can't learn from less than a
+whole patch, so the card says so and waits for another click.
 
 **Yes, that's my bar** is offered only while the proposed bar is in view; after scrubbing,
 zooming or panning away, **Show the bar** brings it back.
@@ -470,8 +470,9 @@ result.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default
    the app searches on by itself around the last tracked position.
    *Expected*: the events list logs "bar lost, searching on" once for each loss
-   and the run goes on. Then untick "Auto-resume on brief loss" (Tracking
-   settings) and track again.
+   and the run goes on. Until the bar is found again the card says "The bar has
+   been lost since M:SS.s. The app is looking for it." Then untick "Search on by
+   itself after a loss" (Tracking settings) and track again.
    *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
    click on the bar in that picture goes on at once, unless it is too close to
    the edge of the picture, which the card then says. "Search on" goes on without

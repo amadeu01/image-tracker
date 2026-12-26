@@ -115,7 +115,7 @@ pub fn show(ctx: &egui::Context, app: &mut TrackerApp, card: &Guidance) -> Vec<G
                     return;
                 };
                 ui.add_space(12.0);
-                super::lift_control::card(ui, state);
+                super::lift_control::card(ui, state, card.asks_for_the_lift());
                 ui.add_space(12.0);
                 match state.display_mode() {
                     DisplayMode::Live => live_panel::show_side_panel(ui, state),

@@ -76,8 +76,9 @@ struct AppConfig {
     /// Last-saved window inner size `[width, height]` in logical points (U1.3).
     #[serde(default)]
     window_size: Option<[f32; 2]>,
-    /// Whether GUI tracking auto-resumes from the last tracked position on
-    /// brief `NeedsReseed` pauses (CLI parity). `None` defaults to `true`.
+    /// Whether GUI tracking searches on by itself after a loss, a long one too
+    /// (CLI parity). `None` defaults to `true`. The name is what people have in
+    /// their files, so it stays.
     #[serde(default)]
     auto_resume_on_loss: Option<bool>,
 }
@@ -251,7 +252,7 @@ pub fn save_burn_overlay_in_rep_clips(burn: bool) {
     update_config_async(move |cfg| cfg.burn_overlay_in_rep_clips = Some(burn));
 }
 
-/// Persists the "auto-resume on brief loss" choice off-thread.
+/// Persists the choice to search on by itself after a loss off-thread.
 pub fn save_auto_resume_on_loss(auto_resume: bool) {
     update_config_async(move |cfg| cfg.auto_resume_on_loss = Some(auto_resume));
 }
@@ -303,6 +304,15 @@ mod tests {
         assert_eq!(back.burn_overlay_in_rep_clips, Some(true));
         assert_eq!(back.window_size, Some([1280.0, 820.0]));
         assert_eq!(back.auto_resume_on_loss, Some(false));
+    }
+
+    /// What the box is called may change, what is saved under may not: people
+    /// have files that say so.
+    #[test]
+    fn a_saved_choice_not_to_search_on_is_kept() {
+        let saved = r#"{"auto_resume_on_loss": false}"#;
+        let cfg: AppConfig = serde_json::from_str(saved).unwrap();
+        assert_eq!(cfg.auto_resume_on_loss, Some(false));
     }
 
     #[test]

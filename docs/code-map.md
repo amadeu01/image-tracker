@@ -35,7 +35,7 @@ graph LR
         W["decode -> track -> emit"]
     end
     A -->|spawn + TrackingJob| W
-    W -->|"channel: Progress / Done / Error"| P
+    W -->|"channel: TrackerChosen / Progress / Done / Error"| P
     P --> BP["BarPath"]
     BP --> Der["velocity + reps + export"]
 ```
@@ -54,10 +54,11 @@ egui panels  ─read/write─►  AppState  ─spawns─►  worker thread  ─c
 - **The GUI never calls `Tracker::step` or `TrackingSession::step` directly.**
   It calls `AppState::start_tracking()`, which spawns the worker and returns a
   `TrackingHandle` (a channel sender + receiver).
-- Communication is **one channel, three message types** (`tracking/state.rs`, `TrackingMessage`):
+- Communication is **one channel, four message types** (`tracking/state.rs`, `TrackingMessage`):
 
 ```rust
 pub enum TrackingMessage {
+    TrackerChosen(TrackerSelection),                          // what `Auto` stands for, once
     Progress { video_frame_index, position, source, state },  // one per frame
     Done(BarPath),                                            // run finished, here's the result
     Error(String),                                            // ffmpeg/decode failure
@@ -154,7 +155,7 @@ So, answering the obvious question directly:
 
 There are two ways out of `NeedsReseed`. `TrackingSession::reseed` is a click: a
 person says where the bar is, so it closes the gap and adds a `Tracked` sample.
-`TrackingSession::search_on` is not: the CLI, the window with auto-resume and its
+`TrackingSession::search_on` is not: the CLI, the window by itself and its
 "Search on" button only let the session look on around the last place. Nobody has
 seen the bar, so it adds no sample, and the gap stays the same one until the bar is
 found or the video ends, without another pause. A gap that was too long to coast over
@@ -485,9 +486,11 @@ nothing about the bar any more. How it goes on depends on who says where the bar
 
 - A click is a new Seed. The tracker starts afresh with what is there now
   (`Tracker::clicked`), whatever the bar looked like before. It needs a whole patch
-  for that. Closer to the edge of the picture than `patch_radius` it keeps what it
-  knows, so the window refuses such a click and says why.
-- Without one (auto-resume, "Search on") the gap stays open, and only a strong match
+  for that: `patch_radius` for the Template Tracker, 5 px for the Color Tracker.
+  Closer to the edge of the picture it keeps what it knows, so the window refuses
+  such a click and says why. Which tracker `Auto` stands for the worker says first
+  (`TrackingMessage::TrackerChosen`).
+- Without one (the app by itself, "Search on") the gap stays open, and only a strong match
   ends it, one of `update_threshold` or more, that still looks a little like the
   Seed: `min_score` against the anchor. Anything less is as likely another part of
   the plate or something else, and a path on something else is worse than a gap.

@@ -25,8 +25,9 @@ pub enum DisplayMode {
 
 /// Gap/interpolation/reseed summary shown in the Results section's quality
 /// line (10.3). `gap_count` is every Gap in the `BarPath`, including the ones
-/// coasted over; `reseed_count` is how many of them were too long for that, so
-/// that the run went on with a click or searched on.
+/// coasted over; `reseed_count` is how many were too long for that, so that the run
+/// went on with a click or searched on. A click in the first missed picture leaves
+/// no Gap, but it was asked for and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ResultsQuality {
     pub gap_count: u64,

@@ -580,8 +580,9 @@ impl<T: Tracker> TrackingSession<T> {
     /// Resumes a paused session with a Seed: a person clicked on the object at
     /// `point` in `frame`, the picture `frame_index` that the session paused at.
     /// The tracker learns what was clicked (`Tracker::clicked`). If a gap was
-    /// pending (trailing, unresolved), it is closed at `frame_index - 1`. Records
-    /// a `Tracked` sample for the reseed point itself.
+    /// pending (trailing, unresolved), it is closed at `frame_index - 1`, or taken
+    /// back if that is before it starts. Records a `Tracked` sample for the reseed
+    /// point itself.
     ///
     /// ## Monotonic-samples guarantee (10.9)
     /// `samples()` must stay strictly increasing by `frame_index` — a
@@ -618,8 +619,15 @@ impl<T: Tracker> TrackingSession<T> {
         // re-placing the seed after the run stopped itself — same as
         // `NeedsReseed`.
         if self.miss_count > self.config.coast_limit {
-            if let Some(last) = self.gaps.last_mut() {
-                last.end = effective_frame_index.saturating_sub(1);
+            match self.gaps.last_mut() {
+                Some(gap) if gap.start < effective_frame_index => {
+                    gap.end = effective_frame_index - 1;
+                }
+                // The click is in the first picture without the object, so
+                // there is none left.
+                _ => {
+                    self.gaps.pop();
+                }
             }
         }
 
@@ -863,6 +871,28 @@ mod tests {
         assert_eq!(session.samples().last().unwrap().source, Source::Tracked);
     }
 
+    /// With a coast limit of 0 the session asks at the first missed frame. A click
+    /// in that very picture leaves no frame without the object.
+    #[test]
+    fn a_click_in_the_only_missed_picture_leaves_no_gap() {
+        let click = Point::new(30.0, 20.0);
+        let mut session = make_session(0);
+        session.step(&frame_with_square(W, H, 10, 10, 4), 1.0); // frame 1: found
+        session.step(&blank_frame(W, H), 1.0); // frame 2: miss 1 > limit(0) -> pause
+        assert_eq!(session.state(), SessionState::NeedsReseed);
+        assert_eq!(session.gaps(), &[Gap { start: 2, end: 2 }]);
+        session.reseed(&frame_with_square(W, H, 28, 18, 4), 2, click);
+        assert_eq!(session.gaps(), &[]);
+        assert_eq!(frames_of(&session), [0, 1, 2].map(|f| (f, Source::Tracked)));
+
+        // One more missed picture before the click is a gap of one frame.
+        session.step(&blank_frame(W, H), 1.0); // frame 3
+        session.search_on();
+        session.step(&blank_frame(W, H), 1.0); // frame 4
+        session.reseed(&frame_with_square(W, H, 28, 18, 4), 4, click);
+        assert_eq!(session.gaps(), &[Gap { start: 3, end: 3 }]);
+    }
+
     // -- 10.9: reseed must never duplicate/regress a sample frame index ---
 
     #[test]
@@ -1074,7 +1104,7 @@ mod tests {
         session
     }
 
-    fn frames_of(session: &TrackingSession<ScriptedTracker>) -> Vec<(u64, Source)> {
+    fn frames_of<T: Tracker>(session: &TrackingSession<T>) -> Vec<(u64, Source)> {
         let samples = session.samples().iter();
         samples.map(|s| (s.frame_index, s.source)).collect()
     }

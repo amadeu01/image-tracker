@@ -206,6 +206,12 @@ impl Guidance {
         first.into_iter().chain(also).cloned().collect()
     }
 
+    /// Whether the lift can be chosen on the card itself.
+    pub(super) fn asks_for_the_lift(&self) -> bool {
+        let mut actions = self.buttons.iter().map(|(_, action)| action);
+        actions.any(|action| matches!(action, GuidanceAction::ChooseLift(_)))
+    }
+
     /// A problem is never dropped for a more important one.
     fn is_a_problem(&self) -> bool {
         matches!(self.kind, Kind::CheckThis | Kind::Stopped)

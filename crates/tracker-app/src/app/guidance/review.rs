@@ -34,7 +34,7 @@ pub(super) fn cards(state: &AppState) -> Vec<Guidance> {
             GuidanceAction::ExportRepClips,
         ),
         saving(state),
-        (state.shown_lift() == LiftType::Unknown).then(setup::which_lift),
+        (state.shown_lift() == LiftType::Unknown).then(|| setup::which_lift(state)),
         no_reps(state, results),
         lost(state, results),
         state.counted_from().map(|f| setup::starts_late(state, f)),

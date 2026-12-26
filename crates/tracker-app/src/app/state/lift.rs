@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_run_from_a_late_proposal_says_when_counting_starts() {
-        let note = "Reps before 0:03.0 are missing";
+        let note = "Reps before 0:03.0 may be missing";
         let says = |state: &mut AppState| {
             let mut also = card(state).also.into_iter().map(|c| c.title);
             also.any(|title| title == note)
@@ -486,6 +486,47 @@ mod tests {
             says(&open, "Which lift is this? Please choose."),
             "{open:?}"
         );
+    }
+
+    /// How often the page asks for the lift, on the card or in the box below it.
+    fn times_asked(page: &[String]) -> usize {
+        let asks = |t: &&String| t.contains("Which lift is this?") || t.contains("please choose");
+        page.iter().filter(asks).count()
+    }
+
+    /// The box still says that no lift is chosen. What the app does know is on the
+    /// card then.
+    #[test]
+    fn the_box_does_not_repeat_the_question_on_the_card() {
+        let one_of_two = "The bar went down and came back up. That is a squat or a bench press.";
+        let open = "Squat and bench press go down first, a deadlift goes up first.";
+        for (hint, why) in [(Some(LiftHint::SquatOrBench), one_of_two), (None, open)] {
+            let mut state = state_with(LiftType::Unknown, hint);
+            state.confirm_proposal().unwrap();
+            assert_eq!(card(&mut state).title, "Which lift is this?");
+            let page = rendered_text(&mut state);
+            assert_eq!(times_asked(&page), 1, "{page:?}");
+            for said in [why, "Not chosen"] {
+                assert!(page.iter().any(|t| t == said), "{said}: {page:?}");
+            }
+        }
+    }
+
+    /// With something more important on the card, the box asks.
+    #[test]
+    fn results_of_an_unknown_lift_ask_for_it_once() {
+        let video = TempVideo::new("lift-asked-once");
+        let mut state = AppState::new(video.path.clone(), meta(Some(30)));
+        search(&mut state, proposal(LiftType::Unknown, None));
+        state.confirm_proposal().unwrap();
+        finish_run(&mut state);
+        state.results.as_mut().unwrap().lift = LiftType::Unknown;
+        for title in ["Saving your files", "Which lift is this?"] {
+            assert_eq!(card(&mut state).title, title);
+            let page = rendered_text(&mut state);
+            assert_eq!(times_asked(&page), 1, "{title}: {page:?}");
+            state.job = Job::Idle; // the export has ended
+        }
     }
 
     #[test]

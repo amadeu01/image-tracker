@@ -341,16 +341,21 @@ impl AppState {
         true
     }
 
-    /// Whether the Template Tracker's patch around `position` would stick out of
-    /// the picture. The others need no patch.
+    /// Whether the patch around `position` that the running tracker would learn
+    /// from sticks out of the picture. The Circle Tracker needs none.
     fn is_too_close_to_the_edge(&self, position: tracker_core::Point) -> bool {
         use crate::tracking::TrackerSelection as T;
-        let radius = f64::from(super::effective_patch_radius(&self.settings));
+        let running = self.tracking_run.tracker;
+        let radius = match running.unwrap_or(self.settings.tracker_selection) {
+            T::Auto | T::Template => super::effective_patch_radius(&self.settings),
+            T::Color => tracker_core::ColorTracker::seed_patch_radius(),
+            T::Circle => return false,
+        };
+        let radius = f64::from(radius);
         let inside =
             |at: f64, size: u32| (radius..=f64::from(size) - 1.0 - radius).contains(&at.round());
-        matches!(self.settings.tracker_selection, T::Auto | T::Template)
-            && !(inside(position.x, self.metadata.display_width())
-                && inside(position.y, self.metadata.display_height()))
+        !(inside(position.x, self.metadata.display_width())
+            && inside(position.y, self.metadata.display_height()))
     }
 
     fn set_seed_at_current_frame(&mut self, position: tracker_core::Point) {

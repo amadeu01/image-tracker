@@ -266,14 +266,19 @@ impl ColorTracker {
         seed: Point,
         config: ColorTrackerConfig,
     ) -> Result<Self, crate::color::ColorModelError> {
-        let judged = TrackerSuggestionConfig::default();
         Self::learn_and_new(
             frame,
             seed,
-            judged.patch_radius(),
-            judged.color_config(),
+            Self::seed_patch_radius(),
+            TrackerSuggestionConfig::default().color_config(),
             config,
         )
+    }
+
+    /// How far the patch `at_seed` learns from reaches around the Seed. It has to
+    /// be in the picture as a whole.
+    pub fn seed_patch_radius() -> u32 {
+        TrackerSuggestionConfig::default().patch_radius()
     }
 
     /// Scans the search window centered on `last_pos` in `frame`, collecting
@@ -597,6 +602,23 @@ mod tests {
                 assert!((position.y - 11.5).abs() < 1e-6);
             }
             StepOutcome::Miss => panic!("expected Found"),
+        }
+    }
+
+    /// A click helps up to where the small patch still fits in the picture.
+    #[test]
+    fn a_click_near_the_edge_teaches_the_marker_that_is_there_now() {
+        let gray = [128, 128, 128];
+        let red = frame_with_blob(80, 60, gray, Some((33, 23, 15, [220, 30, 30])));
+        assert_eq!(ColorTracker::seed_patch_radius(), 5);
+        for (x, learned) in [(5_i64, true), (4, false)] {
+            let click = Point::new(x as f64, 30.0);
+            let green = frame_with_blob(80, 60, gray, Some((x - 7, 23, 15, [30, 200, 30])));
+            let mut tracker = ColorTracker::at_seed(&red, Point::new(40.0, 30.0), plain_config())
+                .expect("the red marker is well inside");
+            tracker.clicked(&green, click);
+            let seen = tracker.step(&green, &Track::new(click), 1.0 / 30.0);
+            assert_eq!(seen != StepOutcome::Miss, learned, "{x} px from the edge");
         }
     }
 

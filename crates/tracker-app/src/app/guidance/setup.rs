@@ -1,6 +1,6 @@
 //! The cards before a run: the bar, the lift and the scale.
 
-use tracker_core::LiftType;
+use tracker_core::{LiftHint, LiftType};
 
 use super::{Guidance, GuidanceAction, Kind, Plate};
 use crate::app::state::{format_clip_time, AppState, Mode};
@@ -88,7 +88,7 @@ pub(super) fn starts_late(state: &AppState, from: u64) -> Guidance {
     let time = format_clip_time(from, meta.fps_num, meta.fps_den);
     Guidance::new(
         Kind::CheckThis,
-        format!("Reps before {time} are missing"),
+        format!("Reps before {time} may be missing"),
         "The app first saw the bar there.",
     )
     .button("Start earlier", GuidanceAction::StartEarlier)
@@ -137,7 +137,7 @@ fn ready_to_track(state: &AppState) -> Guidance {
 
 fn next_before_tracking(state: &AppState) -> Guidance {
     if state.shown_lift() == LiftType::Unknown {
-        return which_lift();
+        return which_lift(state);
     }
     if let Some((meters, px)) = state.scale() {
         let mut card = Guidance::new(
@@ -162,12 +162,14 @@ fn next_before_tracking(state: &AppState) -> Guidance {
     .button("Track the set", GuidanceAction::Track)
 }
 
-pub(super) fn which_lift() -> Guidance {
-    let card = Guidance::new(
-        Kind::YourTurn,
-        "Which lift is this?",
-        "Squat and bench press go down first, a deadlift goes up first.",
-    );
+pub(super) fn which_lift(state: &AppState) -> Guidance {
+    let why = match state.lift_hint() {
+        Some(LiftHint::SquatOrBench) => {
+            "The bar went down and came back up. That is a squat or a bench press."
+        }
+        None => "Squat and bench press go down first, a deadlift goes up first.",
+    };
+    let card = Guidance::new(Kind::YourTurn, "Which lift is this?", why);
     LIFTS.into_iter().fold(card, |card, lift| {
         card.button(lift_label(lift), GuidanceAction::ChooseLift(lift))
     })

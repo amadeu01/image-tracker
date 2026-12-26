@@ -45,7 +45,7 @@ main / UI thread (eframe update)          background threads
                                     │
                     channels (Sender/Receiver)
         UI → worker: "decode frame N", "start tracking", "stop"
-        worker → UI: "here is frame N", Progress, Done, Error
+        worker → UI: "here is frame N", TrackerChosen, Progress, Done, Error
 ```
 
 Rules that fall out of the model:
