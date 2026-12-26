@@ -892,8 +892,9 @@ mod tests {
     fn a_bar_that_stays_down_for_long_and_then_goes_up_is_no_rep() {
         let down_for_long = |down_at: f64, wobble: f64, times: usize| {
             let wobbles = [(1.0, down_at), (0.4, down_at + wobble), (0.4, down_at)];
+            // A minute of rest first: the limit is for the pause alone.
             let moves = [
-                &[(0.7, down_at)],
+                &[(60.0, 200.0), (0.7, down_at)],
                 &wobbles.repeat(times)[..],
                 &[(0.7, 200.0), (1.0, 200.0)],
             ];
@@ -904,6 +905,42 @@ mod tests {
         assert_eq!(squats(&down_for_long(500.0, 0.0, 100)), []);
         // 9 s, longer than any pause that is trained.
         assert_eq!(squats(&down_for_long(500.0, 10.0, 5)).len(), 1);
+    }
+
+    #[test]
+    fn a_bar_at_rest_at_the_bottom_turns_in_the_middle_of_the_rest() {
+        for (rest, turn) in [(0, 40), (1, 41), (21, 51)] {
+            let phases = [(0.0, 10), (300.0, 31), (0.0, rest), (-300.0, 31), (0.0, 10)];
+            let vys = phases.map(|(vy, n)| vec![vy; n]).concat();
+            let config = RepSegmentationConfig::default_config();
+            let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+            assert_eq!(reps.len(), 1, "{reps:?}");
+            assert_eq!(reps[0].turn_index(), turn, "{reps:?}");
+            assert_eq!(reps[0].concentric_start, 41 + rest, "{reps:?}");
+        }
+    }
+
+    /// Down 305, so the bar is at the bottom up to 30.5 above its lowest point.
+    #[test]
+    fn a_rise_is_part_of_the_way_up_when_it_takes_the_bar_off_the_bottom() {
+        // It ends 30.0 and 32.0 above, and slows down for one more.
+        for (samples, starts_with_it) in [(15, false), (16, true)] {
+            let phases = [
+                (0.0, 10),
+                (300.0, 31),
+                (0.0, 10),
+                (-62.0, samples),
+                (0.0, 10),
+                (-300.0, 31),
+                (0.0, 10),
+            ];
+            let vys = phases.map(|(vy, n)| vec![vy; n]).concat();
+            let config = RepSegmentationConfig::default_config();
+            let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+            assert_eq!(reps.len(), 1, "{reps:?}");
+            let start = if starts_with_it { 51 } else { 61 + samples };
+            assert_eq!(reps[0].concentric_start, start, "{reps:?}");
+        }
     }
 
     /// Live counting sees the set while it grows.
