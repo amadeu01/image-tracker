@@ -575,9 +575,9 @@ graph LR
   not ascent time. A pull still under way at the last sample is held back
   like any unfinished ascent (`rep.rs`, rule 5). With `Unknown` the reps are
   exactly those of `segment_reps`; only a known lift bridges a short slip of
-  the tracked point (rule 2), and only a squat or a bench press takes a
-  movement under `min_displacement` for rest, so that a bar creeping during
-  the pause at the bottom does not lose the rep (rule 3).
+  the tracked point (rule 2). Only a squat or a bench press keeps a rep in
+  which the bar creeps during the pause at the bottom, and measures a way up
+  that gets stuck early from its lowest point (rule 3).
 - **`tuning`** - the pure tuning-to-config mapping (`default_tracker_config`,
   `session_config`, `rep_segmentation_config`, ...), moved out of the app so
   the CLI, GUI and bench build configs through one place.

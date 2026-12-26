@@ -2,7 +2,7 @@
 //! `rep.rs` for the shared phase labelling).
 
 use crate::rep::{
-    label_lift_runs, run_displacement, Phase, PhaseOrder, Rep, RepSegmentationConfig, Run,
+    heights, label_lift_runs, run_displacement, Phase, PhaseOrder, Rep, RepSegmentationConfig, Run,
 };
 use crate::velocity::VelocitySample;
 use std::ops::RangeInclusive;
@@ -170,18 +170,6 @@ const SMALL_RISE: f64 = 0.25;
 /// A rest longer than this after a small rise ends that rise: it belongs to
 /// no pull.
 const START_REST_SECONDS: f64 = 2.0;
-
-/// How far the bar is above the first sample, at every sample, by trapezoidal
-/// integration of `vy` (positive up, in the samples' position units).
-fn heights(velocity: &[VelocitySample]) -> Vec<f64> {
-    let mut height = vec![0.0];
-    for w in velocity.windows(2) {
-        let dt = (w[1].t_seconds - w[0].t_seconds).max(0.0);
-        let last = height[height.len() - 1];
-        height.push(last - 0.5 * (w[0].vy + w[1].vy) * dt);
-    }
-    height
-}
 
 fn seconds(velocity: &[VelocitySample], run: &Run) -> f64 {
     velocity[run.end].t_seconds - velocity[run.start].t_seconds
