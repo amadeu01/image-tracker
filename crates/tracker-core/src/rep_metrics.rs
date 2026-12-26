@@ -23,7 +23,8 @@
 //! phase-order neutral, so eccentric-first lifts (squat, bench) and
 //! concentric-first lifts (deadlift) are measured the same way. Time the bar
 //! rests at the bottom of a squat or at the lockout of a deadlift is not
-//! ascent time and is outside that range. A deadlift rep is exactly one pull
+//! ascent time and is outside that range. Time it is stuck higher up is ascent
+//! time. A deadlift rep is exactly one pull
 //! (touch-and-go sets give one rep per pull), so its concentric motion is
 //! that pull alone and velocity loss across a set is meaningful. Per the
 //! documented axis convention (image y grows downward), ascent has negative `vy`, so "upward speed" is `vy.abs()`.

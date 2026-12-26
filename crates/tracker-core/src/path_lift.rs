@@ -138,6 +138,13 @@ mod tests {
         lift_from_path(path, PLATE)
     }
 
+    #[test]
+    fn a_bar_that_wobbles_for_over_a_minute_before_it_goes_up_names_no_lift() {
+        let wobbles = [(1.0, 260.0), (0.4, 275.0), (0.4, 260.0)];
+        let moves = [&[(0.7, 260.0)], &wobbles.repeat(40)[..], &[(0.7, 200.0)]];
+        assert_eq!(answer(&path(200.0, &moves.concat())), None);
+    }
+
     fn lift(path: &[PathPoint]) -> Option<LiftType> {
         answer(path).map(|l| l.lift)
     }

@@ -27,6 +27,14 @@
 //! 3. **Idle is free-form** — `Idle` runs of any length/position are
 //!    allowed between and inside reps (rest between reps, or a pause at
 //!    the bottom of a squat); they never need to meet a minimum duration.
+//!    In a squat or a bench press this has two more sides. A bar that is held
+//!    still creeps by a few pixels, so a run that travels less than
+//!    `min_displacement` does not stand between the way down and the way up.
+//!    It belongs to the way up when the bar does not come back to the bottom
+//!    after it (within a tenth of the way down): a rep that gets stuck early is
+//!    measured from its lowest point, the time it was stuck included. And a
+//!    pause of over 10 s ends the rep: nobody holds a loaded bar down there for
+//!    that long and then lifts it.
 //! 4. **Minimum displacement** — each phase of a candidate rep must cover
 //!    at least `min_displacement` of vertical travel (integrated from the
 //!    velocity series); slow sustained drift (walkout/unrack shuffling)
@@ -36,8 +44,8 @@
 //!    with no following concentric phase (e.g. the clip ends mid-descent) is
 //!    not emitted by `segment_reps`, since depth/velocity metrics (5.4) for
 //!    it would be bogus. The same goes for an ascent still under way: when
-//!    the ascending run reaches the last sample and has travelled at least
-//!    `min_displacement` less than the descent, the rep is held back until
+//!    the ascending run reaches the last sample and the way up is at least
+//!    `min_displacement` shorter than the descent, the rep is held back until
 //!    more samples show how far it gets. Live counting segments a partial
 //!    series, so without this a half-finished rep was counted, and graded as
 //!    velocity loss. An ascent that has all but recovered the descent is
@@ -183,16 +191,18 @@ pub struct Rep {
     /// `start_frame_index()`.
     pub eccentric_start: usize,
     /// The turnaround between the two phases, in time order: the bottom of
-    /// the descent (`EccentricFirst`; the last descending sample, or the
-    /// midpoint of an `Idle` pause) or the lockout (`ConcentricFirst`; the
+    /// the descent (`EccentricFirst`; the last descending sample, the midpoint
+    /// of an `Idle` pause, or the lowest sample of a pause in which the bar
+    /// moves) or the lockout (`ConcentricFirst`; the
     /// last pulling sample, or the midpoint of a lockout pause). Use
     /// `turn_index()`; the lowest bar position is `bottom_index()`. This is
     /// where the rep turned around, not where the bar stopped or began
-    /// moving: after a pause it sits mid-pause.
+    /// moving: after a still pause it sits mid-pause.
     pub bottom: usize,
     /// First sample of the concentric (ascent) motion. Any pause before it
     /// (at the bottom of a squat, on the floor) is excluded, so concentric
-    /// velocity is measured from here.
+    /// velocity is measured from here. The time a squat or a bench press is
+    /// stuck above the bottom is part of the motion (module docs, rule 3).
     pub concentric_start: usize,
     /// Last sample of the concentric (ascent) motion. Differs from
     /// `concentric_end` only for `ConcentricFirst`, where it is the end of
@@ -409,14 +419,90 @@ pub(crate) fn label_lift_runs(
     group_runs(&labels)
 }
 
+/// The longest pause at the bottom of a squat or a bench press, from the end of
+/// the way down to the start of the way up. Nobody holds a loaded bar down there
+/// for longer and then lifts it: the longest pause recorded took about 4 s. A
+/// bar that stays down for longer lies on the pins or in the rack.
+const LONGEST_PAUSE_SECONDS: f64 = 10.0;
+
+/// The bar is at the bottom while it is within this share of the way down from
+/// its lowest point. A bar that is held there creeps by less (up to 4% in the
+/// recorded sets); a way up that gets stuck does so higher up.
+const BOTTOM_SHARE: f64 = 0.10;
+
+/// The reps of a squat or a bench press: a way down, a pause that is not too
+/// long, and a way up. Smaller movements between the two are part of the pause
+/// or of the way up (module docs, rule 3).
+fn squat_or_bench_reps(velocity: &[VelocitySample], config: RepSegmentationConfig) -> Vec<Rep> {
+    let runs = label_lift_runs(velocity, config);
+    let height = heights(velocity);
+    let phases: Vec<usize> = (0..runs.len())
+        .filter(|&i| {
+            runs[i].phase != Phase::Idle
+                && run_displacement(velocity, &runs[i]) >= config.min_displacement
+        })
+        .collect();
+    phases
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .filter(|&(down, up)| {
+            runs[down].phase == Phase::Descending && runs[up].phase == Phase::Ascending
+        })
+        .filter_map(|(down, up)| {
+            let (bottom, concentric_start) = turn_and_rise(&height, &runs[down..=up]);
+            let went_down = height[runs[down].start] - height[runs[down].end];
+            let went_up = height[runs[up].end] - height[concentric_start];
+            // Rule 5: still ascending at the last sample, well short of the
+            // way down.
+            let unfinished = runs[up].end == velocity.len() - 1
+                && went_down - went_up >= config.min_displacement;
+            let pause = velocity[concentric_start].t_seconds - velocity[runs[down].end].t_seconds;
+            (pause <= LONGEST_PAUSE_SECONDS && !unfinished).then_some(Rep {
+                order: PhaseOrder::EccentricFirst,
+                eccentric_start: runs[down].start,
+                bottom,
+                concentric_start,
+                concentric_stop: runs[up].end,
+                concentric_end: runs[up].end,
+            })
+        })
+        .collect()
+}
+
+/// Where the bar turns and where its way up starts, in `runs` from a way down
+/// to a way up. A bar at rest between them turns in the middle of the rest.
+/// When it moves there, it turns at its lowest point, and the way up starts
+/// with the first rise after which the bar is not at the bottom again.
+fn turn_and_rise(height: &[f64], runs: &[Run]) -> (usize, usize) {
+    let (down, up) = (&runs[0], &runs[runs.len() - 1]);
+    match &runs[1..runs.len() - 1] {
+        [] => (down.end, up.start),
+        [rest] => ((rest.start + rest.end) / 2, up.start),
+        pause => {
+            let turn = (down.end..=up.start)
+                .min_by(|&a, &b| height[a].total_cmp(&height[b]))
+                .unwrap_or(down.end);
+            let at_bottom = height[turn] + BOTTOM_SHARE * (height[down.start] - height[turn]);
+            let last = (turn..=up.start)
+                .rfind(|&i| height[i] <= at_bottom)
+                .unwrap_or(turn);
+            let rise = pause
+                .iter()
+                .find(|run| run.phase == Phase::Ascending && run.end > last);
+            (turn, rise.map_or(up.start, |run| run.start))
+        }
+    }
+}
+
 /// Like `segment_reps`, but honours the lift's phase order. `Deadlift` is
 /// concentric-then-eccentric and every pull is its own rep (owner ruling
 /// 2026-10-28): a rep ends when the bar returns to the floor, whether or not
 /// it rests there, so a touch-and-go set counts one rep per pull and each
 /// rep's `concentric_span()` is that pull alone. Squat and bench press are
 /// segmented like `segment_reps` (EccentricFirst), but a short slip of the
-/// tracked point does not end a phase (module docs, rule 2). `Unknown` is
-/// exactly `segment_reps`.
+/// tracked point does not end a phase, a bar that creeps at the bottom does not
+/// lose the rep, and the pause there has a limit (module docs, rules 2 and 3).
+/// `Unknown` is exactly `segment_reps`.
 ///
 /// Definitions for the deadlift (heights are measured from where the pull
 /// started, by integrating `vy`):
@@ -457,9 +543,7 @@ pub fn segment_reps_for_lift(
 ) -> Vec<Rep> {
     match lift {
         LiftType::Unknown => segment_reps(velocity, config),
-        LiftType::Squat | LiftType::Bench => {
-            down_first_reps(velocity, &label_lift_runs(velocity, config), config)
-        }
+        LiftType::Squat | LiftType::Bench => squat_or_bench_reps(velocity, config),
         LiftType::Deadlift => crate::deadlift::segment(velocity, config),
     }
 }
@@ -481,6 +565,18 @@ pub(crate) fn run_displacement(velocity: &[VelocitySample], run: &Run) -> f64 {
     };
     let ways = velocity[run.start..=run.end].windows(2).map(way);
     ways.sum::<f64>().abs()
+}
+
+/// How far the bar is above the first sample, at every sample, by trapezoidal
+/// integration of `vy` (positive up, in the samples' position units).
+pub(crate) fn heights(velocity: &[VelocitySample]) -> Vec<f64> {
+    let mut height = vec![0.0];
+    for w in velocity.windows(2) {
+        let dt = (w[1].t_seconds - w[0].t_seconds).max(0.0);
+        let last = height[height.len() - 1];
+        height.push(last - 0.5 * (w[0].vy + w[1].vy) * dt);
+    }
+    height
 }
 
 /// Groups a label sequence into contiguous runs.
@@ -631,6 +727,20 @@ mod tests {
     }
 
     #[test]
+    fn a_slip_half_way_up_does_not_cut_the_way_up_short() {
+        // Each half is long enough for a way up of its own.
+        let mut vys = vec![200.0; 30];
+        vys.extend([-200.0; 15]);
+        vys.extend([60.0; 3]);
+        vys.extend([-200.0; 15]);
+        vys.extend([0.0; 30]);
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        assert_eq!(reps[0].concentric_motion(), 30..=62);
+    }
+
+    #[test]
     fn lifting_the_bar_into_the_rack_after_a_short_stop_is_not_part_of_the_rep() {
         let mut vys = vec![200.0; 30];
         vys.extend([-200.0; 30]);
@@ -643,11 +753,262 @@ mod tests {
         assert_eq!(reps[0].end_index(), 59, "{reps:?}");
     }
 
+    /// Three reps, 300 down and up in 1.5 s each, with a pause at the bottom in
+    /// which the bar moves to the given heights in the given seconds.
+    fn paused_set(pause: &[(f64, f64)]) -> Vec<f64> {
+        let rep = [&[(1.5, 500.0)], pause, &[(1.5, 200.0), (1.0, 200.0)]].concat();
+        from_height_to_height(&rep.repeat(3))
+    }
+
+    /// A second of rest at a height of 200, then on to each height in the
+    /// given seconds.
+    fn from_height_to_height(moves: &[(f64, f64)]) -> Vec<f64> {
+        let mut ys = vec![200.0; 30];
+        for &(seconds, to) in moves {
+            let from = ys[ys.len() - 1];
+            let n = (seconds * 30.0) as usize;
+            ys.extend((1..=n).map(|k| from + (to - from) * k as f64 / n as f64));
+        }
+        ys
+    }
+
+    const CREEPS_DOWN: [(f64, f64); 3] = [(0.3, 500.0), (0.4, 510.0), (0.3, 510.0)];
+
+    #[test]
+    fn a_bar_that_creeps_during_the_pause_at_the_bottom_does_not_lose_the_rep() {
+        let creeps_up = [(0.3, 500.0), (0.4, 490.0), (0.3, 490.0)];
+        let both_ways = [(0.2, 500.0), (0.3, 508.0), (0.3, 498.0), (0.2, 498.0)];
+        let never_still = [(0.5, 510.0), (0.5, 500.0)];
+        for pause in [&CREEPS_DOWN[..], &creeps_up, &both_ways, &never_still] {
+            let ys = paused_set(pause);
+            for lift in [LiftType::Squat, LiftType::Bench] {
+                let config = RepSegmentationConfig::default_config();
+                let reps = segment_reps_for_lift(lift, &at_heights(&ys), config);
+                assert_eq!(reps.len(), 3, "{lift:?}, {pause:?}: {reps:?}");
+                for rep in &reps {
+                    assert!(ys[rep.start_frame_index()] < 215.0, "{rep:?}");
+                    assert!(ys[rep.turn_index()] > 485.0, "{rep:?}");
+                    assert!(ys[rep.end_index()] < 215.0, "{rep:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_creep_during_the_pause_is_no_part_of_the_way_up() {
+        let ys = paused_set(&[(0.3, 500.0), (0.4, 490.0), (0.3, 490.0)]);
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &at_heights(&ys), config);
+        assert_eq!(reps.len(), 3, "{reps:?}");
+        for rep in reps {
+            // 45 steps of the way up and what the smoothing adds at its ends.
+            let up = rep.concentric_motion();
+            assert_eq!(ys[*up.start()], 490.0, "{rep:?}");
+            assert!(up.count() <= 52, "{rep:?}");
+        }
+    }
+
+    /// The one squat in `ys`, with its mean speed up in pixels a second.
+    fn the_squat(ys: &[f64]) -> (Rep, f64) {
+        let reps = squats(ys);
+        assert_eq!(reps.len(), 1, "{reps:?}");
+        let up = reps[0].concentric_motion();
+        let travel = ys[*up.start()] - ys[*up.end()];
+        (reps[0], 30.0 * travel / (up.count() - 1) as f64)
+    }
+
+    fn squats(ys: &[f64]) -> Vec<Rep> {
+        let config = RepSegmentationConfig::default_config();
+        segment_reps_for_lift(LiftType::Squat, &at_heights(ys), config)
+    }
+
+    /// The mean speed of the same way up after a still pause.
+    fn after_a_still_pause() -> f64 {
+        let moves = [(1.5, 500.0), (1.0, 500.0), (1.5, 200.0), (1.0, 200.0)];
+        the_squat(&from_height_to_height(&moves)).1
+    }
+
+    /// The hard rep that velocity loss has to show: it must not read fast.
+    #[test]
+    fn a_way_up_that_stalls_early_is_measured_from_the_bottom() {
+        let ys = from_height_to_height(&[
+            (1.5, 500.0),
+            (0.5, 500.0),
+            (0.6, 465.0),
+            (1.0, 465.0),
+            (1.5, 200.0),
+            (1.0, 200.0),
+        ]);
+        let (rep, speed) = the_squat(&ys);
+        assert_eq!(ys[rep.turn_index()], 500.0, "{rep:?}");
+        assert_eq!(ys[rep.concentric_start], 500.0, "{rep:?}");
+        // 300 in 3.1 s, and two pictures of smoothing at each end.
+        assert!((90.0..97.0).contains(&speed), "{speed}, {rep:?}");
+        // Live, it counts once it is up and not while it is stuck.
+        let lengths = 2..=ys.len();
+        let counted: Vec<usize> = lengths.map(|n| squats(&ys[..n]).len()).collect();
+        assert!(counted.is_sorted(), "{counted:?}");
+        let height = ys[1 + counted.partition_point(|&n| n == 0)];
+        assert!(height < 250.0, "counted at a height of {height}");
+    }
+
+    #[test]
+    fn a_first_try_that_comes_back_down_is_no_part_of_the_way_up() {
+        let ys = from_height_to_height(&[
+            (1.5, 500.0),
+            (0.6, 465.0),
+            (0.6, 500.0),
+            (0.5, 500.0),
+            (1.5, 200.0),
+            (1.0, 200.0),
+        ]);
+        let (rep, speed) = the_squat(&ys);
+        assert_eq!(ys[rep.turn_index()], 500.0, "{rep:?}");
+        assert!(
+            (speed - after_a_still_pause()).abs() < 3.0,
+            "{speed}, {rep:?}"
+        );
+    }
+
+    #[test]
+    fn a_way_down_that_stops_shortly_above_the_bottom_turns_at_the_bottom() {
+        let ys = from_height_to_height(&[
+            (1.5, 465.0),
+            (1.0, 465.0),
+            (0.6, 500.0),
+            (1.5, 200.0),
+            (1.0, 200.0),
+        ]);
+        let (rep, speed) = the_squat(&ys);
+        assert!(ys[rep.turn_index()] > 495.0, "{rep:?}");
+        assert!(
+            (speed - after_a_still_pause()).abs() < 3.0,
+            "{speed}, {rep:?}"
+        );
+    }
+
+    /// The bar on the pins, or a clip that goes on after a failed rep.
+    #[test]
+    fn a_pause_of_just_under_ten_seconds_is_a_rep_and_one_of_just_over_is_not() {
+        let paused_for = |seconds| {
+            let moves = [(1.5, 500.0), (seconds, 500.0), (1.5, 200.0), (1.0, 200.0)];
+            squats(&from_height_to_height(&moves)).len()
+        };
+        assert_eq!(paused_for(9.8), 1);
+        assert_eq!(paused_for(10.4), 0);
+    }
+
+    /// The limit is for the pause, not for a way up that is stuck.
+    #[test]
+    fn the_time_a_way_up_is_stuck_does_not_count_as_pause() {
+        let ys = from_height_to_height(&[
+            (1.5, 500.0),
+            (5.0, 500.0),
+            (0.6, 465.0),
+            (6.0, 465.0),
+            (1.5, 200.0),
+            (1.0, 200.0),
+        ]);
+        let (rep, _) = the_squat(&ys);
+        assert_eq!(ys[rep.concentric_start], 500.0, "{rep:?}");
+    }
+
+    /// A clip that stops at the top keeps its last rep, also when the bar sank
+    /// too slowly for a way down of its own during the pause.
+    #[test]
+    fn a_way_up_as_long_as_the_way_down_is_finished_wherever_it_ends() {
+        let ys = from_height_to_height(&[(1.5, 500.0), (9.5, 542.0), (1.7, 242.0)]);
+        assert_eq!(squats(&ys).len(), 1);
+    }
+
+    #[test]
+    fn a_bar_that_stays_down_for_long_and_then_goes_up_is_no_rep() {
+        let down_for_long = |down_at: f64, wobble: f64, times: usize| {
+            let wobbles = [(1.0, down_at), (0.4, down_at + wobble), (0.4, down_at)];
+            // A minute of rest first: the limit is for the pause alone.
+            let moves = [
+                &[(60.0, 200.0), (0.7, down_at)],
+                &wobbles.repeat(times)[..],
+                &[(0.7, 200.0), (1.0, 200.0)],
+            ];
+            from_height_to_height(&moves.concat())
+        };
+        assert_eq!(squats(&down_for_long(260.0, 15.0, 40)), []);
+        assert_eq!(squats(&down_for_long(500.0, 10.0, 100)), []);
+        assert_eq!(squats(&down_for_long(500.0, 0.0, 100)), []);
+        // 9 s, twice the longest pause recorded.
+        assert_eq!(squats(&down_for_long(500.0, 10.0, 5)).len(), 1);
+    }
+
+    #[test]
+    fn a_bar_at_rest_at_the_bottom_turns_in_the_middle_of_the_rest() {
+        for (rest, turn) in [(0, 40), (1, 41), (21, 51)] {
+            let phases = [(0.0, 10), (300.0, 31), (0.0, rest), (-300.0, 31), (0.0, 10)];
+            let vys = phases.map(|(vy, n)| vec![vy; n]).concat();
+            let config = RepSegmentationConfig::default_config();
+            let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+            assert_eq!(reps.len(), 1, "{reps:?}");
+            assert_eq!(reps[0].turn_index(), turn, "{reps:?}");
+            assert_eq!(reps[0].concentric_start, 41 + rest, "{reps:?}");
+        }
+    }
+
+    /// Down 305, so the bar is at the bottom up to 30.5 above its lowest point.
+    #[test]
+    fn a_rise_is_part_of_the_way_up_when_it_takes_the_bar_off_the_bottom() {
+        // It ends 30.0 and 32.0 above, and slows down for one more.
+        for (samples, starts_with_it) in [(15, false), (16, true)] {
+            let phases = [
+                (0.0, 10),
+                (300.0, 31),
+                (0.0, 10),
+                (-62.0, samples),
+                (0.0, 10),
+                (-300.0, 31),
+                (0.0, 10),
+            ];
+            let vys = phases.map(|(vy, n)| vec![vy; n]).concat();
+            let config = RepSegmentationConfig::default_config();
+            let reps = segment_reps_for_lift(LiftType::Squat, &series(&vys), config);
+            assert_eq!(reps.len(), 1, "{reps:?}");
+            let start = if starts_with_it { 51 } else { 61 + samples };
+            assert_eq!(reps[0].concentric_start, start, "{reps:?}");
+        }
+    }
+
+    /// Live counting sees the set while it grows.
+    #[test]
+    fn a_paused_rep_is_counted_once_it_is_up_and_stays_counted() {
+        let ys = paused_set(&CREEPS_DOWN);
+        let velocity = at_heights(&ys);
+        let config = RepSegmentationConfig::default_config();
+        let mut counted = 0;
+        for n in 1..=ys.len() {
+            let now = segment_reps_for_lift(LiftType::Squat, &velocity[..n], config).len();
+            assert!(now >= counted, "{counted} reps, then {now} at sample {n}");
+            if now > counted {
+                assert!(ys[n - 1] < 250.0, "counted at a height of {}", ys[n - 1]);
+            }
+            counted = now;
+        }
+        assert_eq!(counted, 3);
+    }
+
     /// While no lift is chosen or named the results stay as they were before
     /// there were lifts, lost reps included.
     #[test]
     fn a_slip_still_loses_the_rep_while_no_lift_is_known() {
         let velocity = at_heights(&rep_with_a_slip());
+        let config = RepSegmentationConfig::default_config();
+        assert_eq!(segment_reps(&velocity, config), []);
+        let unknown = segment_reps_for_lift(LiftType::Unknown, &velocity, config);
+        assert_eq!(unknown, []);
+    }
+
+    /// The same for a creep during the pause at the bottom.
+    #[test]
+    fn a_creep_still_loses_the_rep_while_no_lift_is_known() {
+        let velocity = at_heights(&paused_set(&CREEPS_DOWN));
         let config = RepSegmentationConfig::default_config();
         assert_eq!(segment_reps(&velocity, config), []);
         let unknown = segment_reps_for_lift(LiftType::Unknown, &velocity, config);
@@ -854,6 +1215,23 @@ mod tests {
             .min_displacement(30.0 + 1e-9)
             .build();
         assert_eq!(segment_reps(&velocity, above).len(), 0);
+    }
+
+    /// The same boundary for a named lift, where a shorter phase is rest.
+    #[test]
+    fn a_squat_phase_exactly_at_the_smallest_displacement_is_no_creep() {
+        let mut vys = vec![0.0; 10];
+        vys.extend(vec![30.0; 31]); // 30.0 px, as above
+        vys.extend(vec![-30.0; 31]);
+        vys.extend(vec![0.0; 10]);
+        let reps = |min_displacement| {
+            let config = RepSegmentationConfig::builder()
+                .min_displacement(min_displacement)
+                .build();
+            segment_reps_for_lift(LiftType::Squat, &series(&vys), config).len()
+        };
+        assert_eq!(reps(30.0), 1);
+        assert_eq!(reps(30.0 + 1e-9), 0);
     }
 
     /// Calibrated (meter-unit) variant: a 0.5 m rep passes a 0.15 m
