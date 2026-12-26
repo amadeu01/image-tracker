@@ -73,7 +73,7 @@
 <a href="#track"><img src="assets/video/guide-track.jpg" width="1280" height="820" alt=""><span>Track</span></a>
 <a href="#results-screen"><img src="assets/video/guide-results.jpg" width="1280" height="820" alt=""><span>Results</span></a>
 </nav>
-<div class="callout-box"><strong>Which version this describes.</strong> This guide describes version 0.9.0. The app prints its version in the terminal when it starts. Version 0.8.0 does the same work in an older window:
+<div class="callout-box"><strong>Which version this describes.</strong> This guide describes version 0.9.1. The app prints its version in the terminal when it starts. Version 0.9.0 looks almost the same, but it misses squats with a pause at the bottom, counts more movements that are no reps, and can follow the background after it lost the bar. Version 0.8.0 also has an older window:
 <ul>
 <li>It has no card and no step strip. A line of text above the video says what a click will do, and a list in the side panel shows the steps.</li>
 <li>Some buttons have other names: <strong>Confirm</strong> for &ldquo;Yes, that&rsquo;s my bar&rdquo;, and <strong>Rewrite CSV/JSON</strong> for &ldquo;Update the files&rdquo;. After a lost bar you click it and then press <strong>Resume</strong>.</li>
@@ -91,8 +91,8 @@ Versions before 0.8.0 do not have the deadlift, bench press, bar finding, Live p
 <h3 id="install">Install the app <a class="anchor" href="#install" aria-label="Link to section: Install the app">#</a></h3>
 <p>There are ready-made downloads for two kinds of computer only: <strong>Linux x86_64</strong> and <strong>macOS on Apple Silicon</strong>. On anything else, build from source. We have not tested Windows.</p>
 <p><strong>Download.</strong> Get the <code>.tar.gz</code> for your computer from the <a href="https://github.com/amadeu01/image-tracker/releases/latest" target="_blank" rel="noopener">latest release</a>. In a terminal, unpack it and go into the folder. On a Mac:</p>
-<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.9.0-aarch64-apple-darwin.tar.gz
-cd image-tracker-v0.9.0-aarch64-apple-darwin
+<div class="code-block-wrap"><pre tabindex="0"><code>tar xzf image-tracker-v0.9.1-aarch64-apple-darwin.tar.gz
+cd image-tracker-v0.9.1-aarch64-apple-darwin
 xattr -d com.apple.quarantine ./tracker-app
 ./tracker-app</code></pre></div>
 <p>On Linux the file name ends in <code>x86_64-unknown-linux-gnu</code>, and you skip the <code>xattr</code> line. If <code>xattr</code> says there is no such attribute, that is fine: carry on. The program is not on your <code>PATH</code>, so type <code>./tracker-app</code> in that folder.</p>
@@ -122,9 +122,10 @@ cargo build --release
 <p>The app counts reps for three lifts. A squat and a bench press rep is <strong>down, then up</strong>. A deadlift rep is <strong>up, then down</strong>. So the app has to know which lift it is looking at.</p>
 <div class="callout-box" id="counts"><strong>Before you rely on the counts.</strong> We counted the reps in ten new videos by eye and compared:
 <ul>
-<li><strong>The app alone</strong> got the number right in three of the ten. In five it found the bar after the first reps, or did not know the lift. In one it took the background for the plate, because the camera zoomed. In one it missed squats with a pause at the bottom.</li>
-<li><strong>With help,</strong> so a click on the bar where the app was wrong or late, and the lift chosen by hand, both bench press sets were right (10 and 8 reps), and three of the five deadlift sets.</li>
-<li><strong>None of the three squat sets was right,</strong> even with help. In all three the lifter pauses at the bottom, and then reps can be missing. Picking up the phone or stepping back from the rack added false ones.</li>
+<li><strong>The app alone</strong> got the number right in four of the ten. In five it found the bar after the first reps, or did not know the lift. In one it took the background for the plate, because the camera zoomed.</li>
+<li><strong>With help,</strong> so a click on the bar where the app was wrong or late, and the lift chosen by hand, nine of the ten were right: both bench press sets (10 and 8 reps), all five deadlift sets and two of the three squat sets.</li>
+<li><strong>In the third squat set</strong> the plate leaves the picture at the top. The app loses the bar there and does not find it again.</li>
+<li><strong>We used these same videos to improve the app.</strong> Expect it to do worse on yours.</li>
 </ul>
 So look at the video, click the bar yourself if the app starts late, choose the lift, and compare the number.</div>
 <p>The app can find the bar and name a squat or a deadlift by itself. It can be wrong. Check what it says before you use the numbers, and choose the lift yourself when it matters. Your choice always wins.</p>
@@ -183,9 +184,10 @@ So look at the video, click the bar yourself if the app starts late, choose the 
 <h3 id="lift-squat">Squat <a class="anchor" href="#lift-squat" aria-label="Link to section: Squat">#</a></h3>
 <p><strong>Film it:</strong> keep the camera still. The whole plate stays in the picture from the lowest point to the highest, standing tall included.</p>
 <p><strong>The app by itself:</strong> finds the bar. It names a squat when the bar goes down and comes back up by at least one plate width. With less travel it asks: squat or bench press.</p>
-<p><strong>A rep:</strong> down, then up, at least 15 cm each way (40 pixels when no scale is set).</p>
+<p><strong>A rep:</strong> down, then up, at least 15 cm each way (40 pixels when no scale is set). A pause at the bottom is fine.</p>
 <p><strong>What can go wrong:</strong></p>
 <ul>
+<li>You step back from the rack and go straight down, without standing still. The first rep can be missing.</li>
 <li>The plate is cut off at the top. The tracker can lose the bar, and reps go missing. Film again with the whole plate in the picture, or click the bar yourself and check the path.</li>
 <li>The video first shows you still at the bottom for a second or more. It can read as a deadlift. Choose <strong>Squat</strong>.</li>
 <li>The app starts counting after your first rep. See <a href="#t-start">Counting starts late</a>.</li>
@@ -342,7 +344,7 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p>When all is well, the card is green: <strong>8 reps in 31.0 s</strong>. It compares the last rep with the first, says where the files are, and has <strong>Show the files</strong> and <strong>Export rep clips</strong>.</p>
 <p>When there is something to look at, you see that first:</p>
 <ul>
-<li><strong>Look at 3 moments.</strong> The bar was lost there and found again. <strong>Go to the first one</strong> takes you to the picture. Check that the line is still on your bar.</li>
+<li><strong>Look at 3 moments.</strong> The bar was lost there and found again. <strong>Go to the first one</strong> takes you to the picture. Check that the line is still on your bar. If the card says that the bar was <strong>not found again</strong>, reps after that moment are not counted. See <a href="#auto-resume">Automatic resume</a>.</li>
 <li><strong>Reps before 0:07.6 are missing.</strong> See <a href="#t-start">Counting starts late</a>.</li>
 <li><strong>No reps found</strong>, or <strong>No squats found.</strong> See <a href="#t-noreps">No reps</a>.</li>
 <li><strong>Speeds are in pixels.</strong> Press <strong>Set the scale</strong>. You do not have to track again.</li>
@@ -390,37 +392,39 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <p>m/s is only as good as your two clicks and your plate size. If the plate is really 400 mm and the plate size says 0.450, every speed is too high. The peak speed moves in small steps, because the app works in whole frames and pixels. Do not read much into tiny differences.</p>
 <h3 id="quality">Gaps and reseeds <a class="anchor" href="#quality" aria-label="Link to section: Gaps and reseeds">#</a></h3>
 <ul>
-<li><strong>Gap:</strong> a stretch of frames where the app could not find the bar. A very short one (up to 5 frames) is filled in with a straight line. Those points are marked as <em>interpolated</em>, and they are orange in the overlay video. They are left out of the peak speed.</li>
-<li><strong>Reseed:</strong> the bar stayed lost for longer, and tracking had to start again from a new point, chosen by you or by the app.</li>
+<li><strong>Gap:</strong> a stretch of frames where the app could not find the bar. A very short one (up to 5 frames) is filled in with a straight line. Those points are marked as <em>interpolated</em>, and they are orange in the overlay video. They are left out of the peak speed. In a longer one the path has no points at all, so a rep in that time is missing or cut short.</li>
+<li><strong>Reseed:</strong> the bar stayed lost for longer than that. Tracking went on when the app found the bar again, or when you clicked it.</li>
 <li><strong>Interpolated:</strong> how many points of the path were filled in. The number turns to a warning colour above 20%.</li>
 </ul>
 <p>No gaps does not prove the path is right. The app can follow the wrong thing and be sure of it.</p>
 <h3 id="check">Check the results against the video <a class="anchor" href="#check" aria-label="Link to section: Check the results against the video">#</a></h3>
 <p>Always watch the overlay, or loop each rep. Here is a real example. It is a set we filmed for testing, not the one in the results video above, where all 8 reps are real.</p>
 <div class="callout-box">
-<p>The app reports <strong>8 reps</strong>. The set was really <strong>7 full reps and a try at an 8th</strong>.</p>
+<p>With no lift chosen, the app reports <strong>8 reps</strong>. The set was really <strong>7 full reps and a try at an 8th</strong>.</p>
 <ul>
 <li>At 0:41 the lifter goes for an 8th. The bar comes up only a little (about 33 pixels of a 260 pixel rep) and then settles on the safety bars. That is what safety bars are for, and it is a good way to end a hard set. The app does not report it.</li>
 <li>The &ldquo;rep 8&rdquo; in the table, at 1:01, is the camera being picked up.</li>
 </ul>
 </div>
-<p>The numbers give it away. The first seven reps are about 0.86 to 0.92 m deep. &ldquo;Rep 8&rdquo; is 0.23 m deep, much faster than the rest, and 25 seconds after rep 7. These are the figures from that run:</p>
+<p>The numbers give it away. The first seven reps are about 0.87 to 0.92 m deep. &ldquo;Rep 8&rdquo; is 0.24 m deep, much faster than the rest, and 25 seconds after rep 7. These are the figures from that run:</p>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Rep</th><th scope="col">Depth (m)</th><th scope="col">Mean V (m/s)</th><th scope="col">Loss vs rep 1</th></tr></thead><tbody>
-<tr><td>1</td><td>0.86</td><td>0.62</td><td>&mdash;</td></tr>
-<tr><td>2</td><td>0.86</td><td>0.67</td><td>+7.6%</td></tr>
-<tr><td>3</td><td>0.92</td><td>0.66</td><td>+6.0%</td></tr>
-<tr><td>4</td><td>0.87</td><td>0.61</td><td>&minus;1.3%</td></tr>
-<tr><td>5</td><td>0.90</td><td>0.64</td><td>+2.5%</td></tr>
-<tr><td>6</td><td>0.88</td><td>0.58</td><td>&minus;6.8%</td></tr>
-<tr><td>7</td><td>0.88</td><td>0.57</td><td>&minus;8.5%</td></tr>
-<tr><td>8 (camera)</td><td>0.23</td><td>0.99</td><td>+58.6%</td></tr>
+<tr><td>1</td><td>0.88</td><td>0.64</td><td>&mdash;</td></tr>
+<tr><td>2</td><td>0.87</td><td>0.67</td><td>+5.4%</td></tr>
+<tr><td>3</td><td>0.92</td><td>0.66</td><td>+3.5%</td></tr>
+<tr><td>4</td><td>0.88</td><td>0.63</td><td>&minus;1.4%</td></tr>
+<tr><td>5</td><td>0.92</td><td>0.64</td><td>&minus;0.3%</td></tr>
+<tr><td>6</td><td>0.90</td><td>0.59</td><td>&minus;6.9%</td></tr>
+<tr><td>7</td><td>0.89</td><td>0.58</td><td>&minus;9.6%</td></tr>
+<tr><td>8 (camera)</td><td>0.24</td><td>0.99</td><td>+54.9%</td></tr>
 </tbody></table></div>
-<p>Set time is wrong too, because it runs to the end of &ldquo;rep 8&rdquo;. <a href="#t-extra">How to remove a false rep</a>.</p>
+<p>Set time is wrong too, because it runs to the end of &ldquo;rep 8&rdquo;.</p>
+<p>With <strong>Squat</strong> chosen, the app reports the 7 real reps. It leaves out &ldquo;rep 8&rdquo; because the picture moved further sideways than up and down. It cannot always tell, so look at the numbers. <a href="#t-extra">How to remove a false rep</a>.</p>
 <h2 id="lost">When the bar is lost <a class="anchor" href="#lost" aria-label="Link to section: When the bar is lost">#</a></h2>
 <p>Someone walks past, the plate leaves the picture, or the picture blurs. The Phase box says <strong>Searching&hellip;</strong> while the app looks for the bar. If it finds the bar within a few frames, it carries on and fills the gap.</p>
 <h3 id="auto-resume">Automatic resume (on by default) <a class="anchor" href="#auto-resume" aria-label="Link to section: Automatic resume (on by default)">#</a></h3>
-<p>If the bar stays lost, the app restarts from the last place where it saw the bar. It does not stop to ask. After tracking, the card says <strong>Look at 3 moments</strong> (with your own number), and the timeline has a <strong>Bar lost</strong> mark at each place. Click a mark to go there.</p>
-<p>This is handy for a short block. It can also restart on the wrong thing. Go to each moment and check that the line is still on your bar.</p>
+<p>If the bar stays lost, the app goes on looking for it around the last place where it saw it. It does not stop to ask. The path has no points until the bar is found again. After tracking, the card says <strong>Look at 3 moments</strong> (with your own number), and the timeline has a <strong>Bar lost</strong> mark at each place. Click a mark to go there.</p>
+<p>The app can also find the wrong thing. Go to each moment and check that the line is still on your bar.</p>
+<p>If the bar was not found again, the card says so. Reps after that moment are not counted. Untick the setting below, press <strong>Track again</strong>, and click the bar when the app loses it.</p>
 <p>To be asked instead, open <strong>Tracking settings</strong> in the side panel before you track, and untick <strong>Auto-resume on brief loss</strong>. The app remembers this choice.</p>
 <h3 id="pause">Pause, finish, discard <a class="anchor" href="#pause" aria-label="Link to section: Pause, finish, discard">#</a></h3>
 <div class="table-wrap" tabindex="0"><table class="guide-table"><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody>
@@ -431,8 +435,8 @@ tracker-app path/to/squat.mp4</code></pre></div>
 <h3 id="reseed">Click the bar again <a class="anchor" href="#reseed" aria-label="Link to section: Click the bar again">#</a></h3>
 <p>With automatic resume off, tracking waits when the bar is lost. The card says <strong>The bar is lost at 0:17.1</strong> (with your own time). Everything before that is kept.</p>
 <ul>
-<li><strong>You can see the bar:</strong> click the end of it in this picture, at the same spot as the first time. Tracking goes on at once.</li>
-<li><strong>You cannot see the bar:</strong> press <strong>Search on</strong>. The app carries on from the last place where it saw the bar. In the toolbar this button is called <strong>Continue</strong>.</li>
+<li><strong>You can see the bar:</strong> click the end of it in this picture, at the same spot as the first time. Tracking goes on at once. A click at the very edge of the picture does not work, and the card says so.</li>
+<li><strong>You cannot see the bar:</strong> press <strong>Search on</strong>. The app goes on looking by itself, and asks again only after it has found the bar. In the toolbar this button is called <strong>Continue</strong>.</li>
 <li><strong>The set is over anyway:</strong> press <strong>Finish here</strong>.</li>
 </ul>
 <!-- VIDEO: reseed -->
@@ -476,12 +480,12 @@ cd try</code></pre></div>
 <tr><td><code>--search-radius</code></td><td>30 Template, 25 Color</td><td>How far around the predicted position to look, in pixels. Circle ignores it.</td></tr>
 <tr><td><code>--min-score</code></td><td>0.4</td><td>Lowest match score that counts as found.</td></tr>
 <tr><td><code>--update-threshold</code></td><td>0.7</td><td>Above this score the adaptive template is refreshed.</td></tr>
-<tr><td><code>--anchor-floor</code></td><td>0.3</td><td>Lowest score against the original Seed patch. Stops slow drift.</td></tr>
-<tr><td><code>--coast-limit</code></td><td>5</td><td>Missed frames tolerated before a reseed.</td></tr>
+<tr><td><code>--anchor-floor</code></td><td>-1 (off)</td><td>Lowest score against the original Seed patch. Off, because it also rejects a bar that has turned.</td></tr>
+<tr><td><code>--coast-limit</code></td><td>5</td><td>Missed frames that are filled in. After more than that the bar counts as lost.</td></tr>
 <tr><td><code>--reacquire-min-score</code></td><td>0.5</td><td>Score needed to close a Gap. Template tracker only.</td></tr>
 <tr><td><code>--cal</code>, <code>--cal-length-m</code></td><td>off</td><td>Two points and the real distance between them in metres. If only one of the two flags is given, the run stays in pixels and does not warn.</td></tr>
 </tbody></table></div>
-<p><code>track</code> has no window to ask you, so it always resumes by itself from the last tracked position and counts the reseeds.</p>
+<p><code>track</code> has no window to ask you, so it goes on looking by itself until it finds the bar or the video ends. The last lines count every loss once as a gap, and a long one also as a reseed.</p>
 <h4>Without a Seed</h4>
 <p>Leave out both Seed flags and the app looks for the bar itself.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track deadlift.mp4 --out out/deadlift</code></pre></div>
@@ -489,15 +493,16 @@ cd try</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>seed proposal: frame 228 at (439.9, 708.6), plate 147.7 px, confidence 0.68
 UNVERIFIED: seed was auto-proposed; confirm or pass --seed-frame/--seed
 Counting starts at 0:07.6. Earlier reps are not included.
-lift: Deadlift (starts at its lowest point and rises 1.88 plate diameters)
+lift: Deadlift (starts at its lowest point and rises 1.96 plate diameters)
 run info (UNVERIFIED) -&gt; out/deadlift/deadlift.run.json
-deadlift.mp4: 177 points (177 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/deadlift/deadlift.csv / out/deadlift/deadlift.json / out/deadlift/deadlift.overlay.mp4
-rep 0: depth=324.000px peak=300.000px/s mean=149.538px/s (0 interpolated sample(s) excluded)
+deadlift.mp4: 177 points (176 tracked, 1 interpolated), 1 gap(s), 0 reseed event(s) needed -&gt; out/deadlift/deadlift.csv / out/deadlift/deadlift.json / out/deadlift/deadlift.overlay.mp4
+The bar was lost 1 time. Check the path against the video.
+rep 0: depth=327.000px peak=304.500px/s mean=139.714px/s (2 interpolated sample(s) excluded)
 reps -&gt; out/deadlift/deadlift.reps.csv / out/deadlift/deadlift.reps.json</code></pre></div>
 <ul>
 <li><code>seed proposal</code> and <code>UNVERIFIED</code>: nobody has checked this Seed. Watch the overlay video. If the Seed is wrong, give <code>--seed-frame</code> and <code>--seed</code>.</li>
 <li><code>Counting starts at</code>: printed when the Seed is 2 seconds or more into the clip.</li>
-<li>After the line with the number of points, and before the reps, it may warn <code>The bar was lost 3 times. Check the path against the video.</code> or, with <code>--lift</code> and no reps, <code>No reps found as Squat. The path looks like a Deadlift.</code></li>
+<li>After the line with the number of points, and before the reps, it may warn <code>The bar was lost 1 time. Check the path against the video.</code>, as here. If the bar was not found again, it adds that reps after that are not counted. With <code>--lift</code> and no reps it says <code>No reps found as Squat. The path looks like a Deadlift.</code></li>
 <li><code>lift:</code> the lift and why. It can say <code>Not chosen</code> and ask you to use <code>--lift</code>. With your own Seed and no <code>--lift</code>, no lift line is printed and reps are counted down, then up.</li>
 <li>If no moving plate is found, the run stops with <code>error: no bar could be found automatically</code> and exit code 1.</li>
 </ul>
@@ -511,30 +516,30 @@ reps -&gt; out/deadlift/deadlift.reps.csv / out/deadlift/deadlift.reps.json</cod
   --cal 234,88,234,222 --cal-length-m 0.45 \
   --out out/squat</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat/squat.run.json
-squat.mp4: 3453 points (3450 tracked, 3 interpolated), 8 gap(s), 5 reseed event(s) needed -&gt; out/squat/squat.csv / out/squat/squat.json / out/squat/squat.overlay.mp4
-rep 0: depth=0.860m peak=0.966m/s mean=0.622m/s (0 interpolated sample(s) excluded)
-rep 1: depth=0.860m peak=1.006m/s mean=0.669m/s (0 interpolated sample(s) excluded)
-rep 2: depth=0.924m peak=1.006m/s mean=0.659m/s (0 interpolated sample(s) excluded)
-rep 3: depth=0.870m peak=1.006m/s mean=0.613m/s (0 interpolated sample(s) excluded)
-rep 4: depth=0.897m peak=1.006m/s mean=0.637m/s (0 interpolated sample(s) excluded)
-rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
-rep 6: depth=0.883m peak=0.805m/s mean=0.569m/s (0 interpolated sample(s) excluded)
-rep 7: depth=0.228m peak=1.449m/s mean=0.986m/s (0 interpolated sample(s) excluded)
+squat.mp4: 3400 points (3400 tracked, 0 interpolated), 1 gap(s), 1 reseed event(s) needed -&gt; out/squat/squat.csv / out/squat/squat.json / out/squat/squat.overlay.mp4
+rep 0: depth=0.876m peak=0.946m/s mean=0.637m/s (0 interpolated sample(s) excluded)
+rep 1: depth=0.873m peak=1.027m/s mean=0.671m/s (0 interpolated sample(s) excluded)
+rep 2: depth=0.924m peak=1.047m/s mean=0.659m/s (0 interpolated sample(s) excluded)
+rep 3: depth=0.880m peak=1.006m/s mean=0.628m/s (0 interpolated sample(s) excluded)
+rep 4: depth=0.920m peak=1.047m/s mean=0.635m/s (0 interpolated sample(s) excluded)
+rep 5: depth=0.900m peak=1.047m/s mean=0.593m/s (0 interpolated sample(s) excluded)
+rep 6: depth=0.887m peak=0.845m/s mean=0.575m/s (0 interpolated sample(s) excluded)
+rep 7: depth=0.235m peak=1.369m/s mean=0.986m/s (0 interpolated sample(s) excluded)
 reps -&gt; out/squat/squat.reps.csv / out/squat/squat.reps.json</code></pre></div>
-<p>Reps are numbered from 0 here and from 1 in the app. <code>rep 7</code> is not a lift: see <a href="#check">check the results</a>.</p>
+<p>Reps are numbered from 0 here and from 1 in the app. <code>rep 7</code> is not a lift: see <a href="#check">check the results</a>. Add <code>--lift squat</code> and it is gone.</p>
 <h4>Example without Calibration (pixels)</h4>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app track squat-2.mp4 \
   --seed-frame 300 --seed 296,66 --out out/squat-2</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat-2/squat-2.run.json
-squat-2.mp4: 2828 points (2827 tracked, 1 interpolated), 12 gap(s), 11 reseed event(s) needed -&gt; out/squat-2/squat-2.csv / out/squat-2/squat-2.json / out/squat-2/squat-2.overlay.mp4
-rep 0: depth=257.000px peak=360.000px/s mean=211.233px/s (0 interpolated sample(s) excluded)
-rep 1: depth=276.000px peak=360.000px/s mean=219.452px/s (0 interpolated sample(s) excluded)
-rep 2: depth=276.000px peak=354.000px/s mean=212.308px/s (0 interpolated sample(s) excluded)
-rep 3: depth=274.000px peak=336.000px/s mean=225.205px/s (0 interpolated sample(s) excluded)
-rep 4: depth=274.000px peak=336.000px/s mean=202.963px/s (0 interpolated sample(s) excluded)
-rep 5: depth=292.000px peak=300.000px/s mean=185.870px/s (0 interpolated sample(s) excluded)
-rep 6: depth=282.000px peak=324.000px/s mean=181.319px/s (0 interpolated sample(s) excluded)
-rep 7: depth=286.000px peak=348.000px/s mean=178.750px/s (0 interpolated sample(s) excluded)
+squat-2.mp4: 2304 points (2304 tracked, 0 interpolated), 1 gap(s), 1 reseed event(s) needed -&gt; out/squat-2/squat-2.csv / out/squat-2/squat-2.json / out/squat-2/squat-2.overlay.mp4
+rep 0: depth=261.000px peak=372.000px/s mean=214.521px/s (0 interpolated sample(s) excluded)
+rep 1: depth=276.000px peak=360.000px/s mean=221.918px/s (0 interpolated sample(s) excluded)
+rep 2: depth=278.000px peak=342.000px/s mean=213.077px/s (0 interpolated sample(s) excluded)
+rep 3: depth=278.000px peak=348.000px/s mean=227.671px/s (0 interpolated sample(s) excluded)
+rep 4: depth=275.000px peak=330.000px/s mean=201.220px/s (0 interpolated sample(s) excluded)
+rep 5: depth=291.000px peak=312.000px/s mean=187.174px/s (0 interpolated sample(s) excluded)
+rep 6: depth=284.000px peak=324.000px/s mean=185.275px/s (0 interpolated sample(s) excluded)
+rep 7: depth=290.000px peak=336.000px/s mean=179.381px/s (0 interpolated sample(s) excluded)
 reps -&gt; out/squat-2/squat-2.reps.csv / out/squat-2/squat-2.reps.json</code></pre></div>
 <h3 id="cli-outputs">Output files <a class="anchor" href="#cli-outputs" aria-label="Link to section: Output files">#</a></h3>
 <p><code>track</code> and the app write the same six files, named after the video. The app writes them next to the video; <code>track</code> writes them into <code>--out</code>. Existing files with the same name are replaced.</p>
@@ -563,8 +568,8 @@ reps -&gt; out/squat-2/squat-2.reps.csv / out/squat-2/squat-2.reps.json</code></
 299,4.988317,243.000000,120.000000,0.816045,0.402985,false,0.000000,-0.067097,0.067097,m/s,false,
 300,5.005000,243.000000,120.000000,0.816045,0.402985,false,-0.040258,-0.100646,0.108399,m/s,false,0.9233</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>rep_index,start_t,bottom_t,end_t,depth,peak,mean,unit
-0,9.843167,11.311300,12.645967,0.859701,0.966198,0.621710,m/s
-1,12.679333,14.097417,15.398717,0.859701,1.006456,0.669228,m/s</code></pre></div>
+0,9.826483,11.294617,12.645967,0.876493,0.946069,0.636584,m/s
+1,12.679333,14.097417,15.415400,0.873134,1.026585,0.670971,m/s</code></pre></div>
 <h3 id="cli-compare">compare <a class="anchor" href="#cli-compare" aria-label="Link to section: compare">#</a></h3>
 <p>Runs seven filter and tracker combinations from the same Seed and recommends one.</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>tracker-app compare &lt;video&gt; --seed-frame N --seed X,Y
@@ -575,15 +580,15 @@ reps -&gt; out/squat-2/squat-2.reps.csv / out/squat-2/squat-2.reps.json</code></
   --seed-frame 300 --seed 296,66 --out out/compare.json</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>squat-2.mp4: strategy benchmark, seed frame 300 @ (296.0,66.0), 200 frame segment
 strategy             tracked%  misses  gaps  reseeds   mean score jitter(px)
-none/template          100.0%       0     0        0 0.940 (correlation)       0.43
+none/template          100.0%       0     0        0 0.901 (correlation)       0.56
 [GATED] none/color     100.0%       0     0        0 0.663 (fill-fraction)       2.16
   gated: the marker's colour does not stand out from the background
   note: Template is the better choice for this seed; Color was still tested for comparison
-gaussian:1.5/template     100.0%       0     0        0 0.993 (correlation)       0.36 *
+gaussian:1.5/template     100.0%       0     0        0 0.988 (correlation)       0.53 *
 [GATED] gaussian:1.5/color     100.0%       0     0        0 0.750 (fill-fraction)       2.03
   gated: the marker's colour does not stand out from the background
   note: Template is the better choice for this seed; Color was still tested for comparison
-median:3/template      100.0%       0     0        0 0.956 (correlation)       0.42
+median:3/template      100.0%       0     0        0 0.931 (correlation)       0.58
 [GATED] median:3/color     100.0%       0     0        0 0.687 (fill-fraction)       1.69
   gated: the marker's colour does not stand out from the background
   note: Template is the better choice for this seed; Color was still tested for comparison
@@ -602,15 +607,15 @@ wrote out/compare.json</code></pre></div>
   plate_px: 134 (source: default 134)
   scored frames        10
   unmatched labels     0
-  mean error           3.3 px  (0.025 plate-dia)
-  p95 error            8.6 px  (0.064 plate-dia)
-  max error            8.6 px  (0.064 plate-dia)
+  mean error           1.6 px  (0.012 plate-dia)
+  p95 error            4.5 px  (0.033 plate-dia)
+  max error            4.5 px  (0.033 plate-dia)
   within 0.10 plate-dia  100%
   FALSE CONFIDENCE     0  (bar absent, confident position reported)
   suspect while absent 0  (bar absent, low-confidence position)
   coasted while absent 0
   correctly absent     0</code></pre></div>
-<p>Only the labelled frames are scored: 10 here, not all 3453. On the other example (<code>squat-2.mp4</code>), <code>grade</code> alone prints 92% within 0.10 plate-dia. It scores 12 labels and lists 1 as unmatched, because the run has no point for it. Counting that one as a miss gives 11 of 13, or 85%, which is the figure we quote. The mean error there is 7.6 px but the worst is 50.7 px, so a run can be good on average and clearly wrong in places.</p>
+<p>Only the labelled frames are scored: 10 here, not all 3400. On the other example (<code>squat-2.mp4</code>), <code>grade</code> prints 100% within 0.10 plate-dia and a mean error of 0.7 px. But it scores only 11 labels and lists 2 as unmatched, because the run has no point for them: the app had lost the bar. Counting those two as misses gives 11 of 13, or 85%, which is the figure we quote. So always read the unmatched line too.</p>
 <p>To make a labels file for your own video, write a CSV with the columns <code>video,frame_index,x_px,y_px,status,target</code>. <code>status</code> is <code>visible</code>, <code>blurred</code>, <code>occluded</code> or <code>out_of_frame</code>. Leave <code>x_px,y_px</code> empty for the last two.</p>
 <h3 id="cli-advise">advise <a class="anchor" href="#cli-advise" aria-label="Link to section: advise">#</a></h3>
 <p>Samples 10 frames and lists the marker colours that appear least in the scene.</p>
@@ -689,29 +694,29 @@ wrote out/compare.json</code></pre></div>
 </dl>
 <h3 id="t-top">Reps missing because the plate left the picture <a class="anchor" href="#t-top" aria-label="Link to section: Reps missing because the plate left the picture">#</a></h3>
 <dl class="trouble">
-<dt>What you see</dt><dd>Fewer reps than you did, sometimes none. The card may say <strong>Look at 3 moments</strong> (with your own number). On the command line, for a bar the app found: <code>The bar was lost 3 times. Check the path against the video.</code></dd>
-<dt>Why</dt><dd>When the plate goes out of the top of the picture, the tracker loses the bar. On two of our older clips, with the bar found by the app, this gave 0 of 5 and 1 of 5 reps.</dd>
-<dt>What to do</dt><dd>Film again with the whole plate in the picture. For a clip you already have, press <strong>Go to the first one</strong> and check the line there. You can also click the bar yourself, track again and check the path with <strong>Full Path</strong>. That may not bring the reps back.</dd>
+<dt>What you see</dt><dd>Fewer reps than you did, sometimes none. The card may say <strong>Look at 3 moments</strong> (with your own number). On the command line, for a bar the app found: <code>The bar was lost 3 times.</code>, and whether it was found again.</dd>
+<dt>Why</dt><dd>When the plate goes out of the top of the picture, the tracker loses the bar. On one of our older clips, with the bar found by the app, this gave none of the 5 reps.</dd>
+<dt>What to do</dt><dd>Film again with the whole plate in the picture. For a clip you already have, press <strong>Go to the first one</strong> and check the line there. You can also untick automatic resume, click the bar yourself, track again and check the path with <strong>Full Path</strong>. That may not bring the reps back.</dd>
 </dl>
 <h3 id="t-extra">Too many reps <a class="anchor" href="#t-extra" aria-label="Link to section: Too many reps">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>An extra rep at the start or the end, often shallow and fast.</dd>
-<dt>Why</dt><dd>Anything that moves the bar, or the picture, far enough can be counted. That includes picking up the phone. With <strong>Deadlift</strong> chosen or named, moving the phone after the last rep should add nothing, but a movement about as big as the pull that never comes back still counts as a rep. Two of our older clips also get a false rep at the end.</dd>
-<dt>What to do</dt><dd>Cut the clip after your last rep and track the shorter file. Frame numbers at the start stay about the same when you only cut the end. In the app, <strong>Finish here</strong> also stops at the point you press it.</dd>
+<dt>Why</dt><dd>Anything that moves the bar, or the picture, far enough can be counted. That includes picking up the phone. With <strong>Squat</strong> or <strong>Bench press</strong> chosen or named, the app leaves out movements that go too far sideways. With <strong>Deadlift</strong>, moving the phone after the last rep should add nothing, but a movement about as big as the pull that never comes back still counts. One of our older clips still gets a false rep at the end.</dd>
+<dt>What to do</dt><dd>Choose the lift, if you have not. If the rep stays, cut the clip after your last rep and track the shorter file. Frame numbers at the start stay about the same when you only cut the end. In the app, <strong>Finish here</strong> also stops at the point you press it.</dd>
 </dl>
-<p>We checked this on the example clip. Cutting it at 38 seconds gives 7 reps, no gaps and no reseeds:</p>
+<p>We checked both on the example clip. With <code>--lift squat</code> it gives the 7 real reps. Cutting it at 38 seconds does too, and then it needs no lift:</p>
 <div class="code-block-wrap"><pre tabindex="0"><code>ffmpeg -i squat.mp4 -t 38 -an -c:v libx264 -crf 18 squat-trimmed.mp4
 tracker-app track squat-trimmed.mp4 --seed-frame 299 --seed 243,120 \
   --cal 234,88,234,222 --cal-length-m 0.45 --out out/squat-trimmed</code></pre></div>
 <div class="code-block-wrap"><pre tabindex="0"><code>run info -&gt; out/squat-trimmed/squat-trimmed.run.json
 squat-trimmed.mp4: 1979 points (1979 tracked, 0 interpolated), 0 gap(s), 0 reseed event(s) needed -&gt; out/squat-trimmed/squat-trimmed.csv / out/squat-trimmed/squat-trimmed.json / out/squat-trimmed/squat-trimmed.overlay.mp4
-rep 0: depth=0.860m peak=0.926m/s mean=0.614m/s (0 interpolated sample(s) excluded)
-rep 1: depth=0.866m peak=1.006m/s mean=0.666m/s (0 interpolated sample(s) excluded)
-rep 2: depth=0.924m peak=1.006m/s mean=0.644m/s (0 interpolated sample(s) excluded)
-rep 3: depth=0.880m peak=1.006m/s mean=0.628m/s (0 interpolated sample(s) excluded)
-rep 4: depth=0.903m peak=1.006m/s mean=0.640m/s (0 interpolated sample(s) excluded)
-rep 5: depth=0.880m peak=1.006m/s mean=0.580m/s (0 interpolated sample(s) excluded)
-rep 6: depth=0.887m peak=0.805m/s mean=0.571m/s (0 interpolated sample(s) excluded)
+rep 0: depth=0.876m peak=0.926m/s mean=0.642m/s (0 interpolated sample(s) excluded)
+rep 1: depth=0.873m peak=1.006m/s mean=0.662m/s (0 interpolated sample(s) excluded)
+rep 2: depth=0.924m peak=1.006m/s mean=0.657m/s (0 interpolated sample(s) excluded)
+rep 3: depth=0.876m peak=1.006m/s mean=0.618m/s (0 interpolated sample(s) excluded)
+rep 4: depth=0.920m peak=1.027m/s mean=0.645m/s (0 interpolated sample(s) excluded)
+rep 5: depth=0.900m peak=1.047m/s mean=0.586m/s (0 interpolated sample(s) excluded)
+rep 6: depth=0.883m peak=0.825m/s mean=0.567m/s (0 interpolated sample(s) excluded)
 reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-trimmed.reps.json</code></pre></div>
 <h3 id="t-missing">A failed or grinding rep is missing <a class="anchor" href="#t-missing" aria-label="Link to section: A failed or grinding rep is missing">#</a></h3>
 <dl class="trouble">
@@ -722,7 +727,7 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <h3 id="t-wrong">The path is in the wrong place <a class="anchor" href="#t-wrong" aria-label="Link to section: The path is in the wrong place">#</a></h3>
 <dl class="trouble">
 <dt>What you see</dt><dd>The path wanders to the rack, a person or the floor. There may be many reseeds, or none.</dd>
-<dt>Why</dt><dd>The app follows what looks like the patch you clicked. Once the plate leaves the picture or is blocked, something else can look similar. Automatic resume may then restart on it.</dd>
+<dt>Why</dt><dd>The app follows what looks like the patch you clicked. Something that looks the same, for example a second plate, can take its place when the bar passes it or leaves the picture.</dd>
 <dt>What to do</dt><dd>Watch where it first goes wrong. Press <strong>Place Seed</strong> and click a clear part of the bar (sleeve end, plate rim or your marker) in a frame near the start of the set. Untick <strong>Auto-resume on brief loss</strong>. Try <strong>Test strategies</strong>. If the plate leaves the picture, film again.</dd>
 </dl>
 <h3 id="t-paused">Tracking stopped and asks for the bar <a class="anchor" href="#t-paused" aria-label="Link to section: Tracking stopped and asks for the bar">#</a></h3>
@@ -760,21 +765,23 @@ reps -&gt; out/squat-trimmed/squat-trimmed.reps.csv / out/squat-trimmed/squat-tr
 <h2 id="limits">Known limits <a class="anchor" href="#limits" aria-label="Link to section: Known limits">#</a></h2>
 <ul>
 <li><strong>A failed lift is not reported.</strong> Only reps with a full enough way up are listed.</li>
-<li><strong>Camera movement can be counted as a rep.</strong> So can any other large down-and-up move.</li>
+<li><strong>Camera movement can be counted as a rep.</strong> So can any other large down-and-up move. Choose the lift: for a squat and a bench press the app then leaves out what goes too far sideways. Picking up the phone still added a false rep on one of our older clips.</li>
+<li><strong>A deadlift can get a false rep at the end</strong> when the bar or the phone moves about as far as the pull and never comes back.</li>
 <li><strong>What you click matters.</strong> A clear edge or a bright marker is easier to follow than a plain dark surface in front of a dark rack. Colour tracking only helps when the marker colour stands out.</li>
 <li><strong>The app can be confidently wrong.</strong> It does not stop by itself when it is following the wrong thing.</li>
 <li><strong>One side-on view.</strong> It measures movement in the picture only. Movement towards or away from the camera is not measured.</li>
 <li><strong>Finding the bar and naming the lift are guesses.</strong> Check them. The counts are checked only by eye, on 18 clips. See <a href="#counts">what we measured</a>.</li>
 <li><strong>Bench press is never named by the app</strong> and was tried on only two videos.</li>
-<li><strong>A squat with a pause at the bottom can be missed</strong>, even when the path on the video is right.</li>
-<li><strong>A fast way down can lose the bar without a warning.</strong> The path then stays on the background. You see it when you play the video with <strong>Full Path</strong>.</li>
-<li><strong>Phone movement can be a rep.</strong> A movement about as big as a deadlift pull that never comes back is counted, whichever lift is chosen. Picking up the phone added a false rep on two older clips and on one of the ten new videos.</li>
+<li><strong>A stop on the way up can end the rep there.</strong> Depth and speed are then those of the part before the stop.</li>
+<li><strong>Film from the side.</strong> When the phone is turned by more than about 20 degrees, squats can go missing, because the bar then seems to move sideways.</li>
+<li><strong>A step back that runs straight into the first squat</strong> can lose that rep. Stand still for a moment first.</li>
+<li><strong>The app can still leave the bar without a warning.</strong> It happens much less often than in version 0.9.0. You see it when you play the video with <strong>Full Path</strong>.</li>
 <li><strong>A squat first seen paused at the bottom</strong> (still for a second or more, plate inside the picture) reads as a deadlift.</li>
 <li><strong>A deadlift not first seen at rest on the floor</strong>, or with the plate at the top edge, can read as a squat.</li>
 <li><strong>A plate that leaves the picture at the top</strong> loses the bar, and reps can go missing. The card may ask you to look at some moments, but not always.</li>
-<li><strong>Small changes in the video can change the automatic answer.</strong> The search looks at every 4th frame. When we started it a frame or a few later, only two of eight clips always gave the same lift and number of reps. A first squat rep could be missed, a deadlift could get one false rep, and two clips that lose the bar gave other reps or another lift.</li>
+<li><strong>Small changes in the video can change the automatic answer.</strong> The search looks at every 4th frame. When we started an earlier version a frame or a few later, only two of eight clips always gave the same lift and number of reps. A first squat rep could be missed, a deadlift could get one false rep, and two clips that lose the bar gave other reps or another lift.</li>
 <li><strong>Speeds are estimates.</strong> They come from video frames, not from a bar sensor, and depend on the scale you set. Do not treat them as lab measurements.</li>
-<li><strong>Tested on a small set of clips, mostly squats.</strong> Two portrait clips track well (85% and 100% of labelled frames within 45 mm). Two other clips, with the plate cut off at the top, do not.</li>
+<li><strong>Tested on a small set of clips, mostly squats.</strong> Two portrait clips track well (85% and 100% of labelled frames within 45 mm). Of two others, with the plate cut off at the top, one gives no reps.</li>
 </ul>
 
     </main>

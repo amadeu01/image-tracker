@@ -30,7 +30,14 @@ No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
 **[Download the latest release](https://github.com/amadeu01/image-tracker/releases/latest)** (macOS on Apple Silicon, Linux x86_64) · **[App manual with videos](https://amadeu01.github.io/image-tracker/guide.html#first-video)** · **[Command line manual](https://amadeu01.github.io/image-tracker/guide.html#cli)** · **[Troubleshooting](https://amadeu01.github.io/image-tracker/guide.html#troubleshooting)**
 
-## New in 0.9.0
+## New in 0.9.1
+
+- **Squats with a pause count.** A stop at the bottom no longer loses the rep.
+- **Fewer false reps.** Choose squat or bench press, and stepping back from the rack or picking up the phone mostly no longer counts.
+- **A lost bar is noticed.** The path now has a gap where the bar was lost. Before, it could go on along the background. The card says if the bar was found again.
+- **A closer path.** On our two hand-labelled videos the mean error went from 7.6 to 0.7 and from 3.3 to 1.6 pixels.
+
+From 0.9.0:
 
 - **One card says what to do.** It sits beside the video and always shows the next step.
 - **Every problem has a way out.** When the bar is lost, a video does not open or a file cannot be saved, the card says why and which button helps.
@@ -43,7 +50,7 @@ From 0.8.0:
 - **Live panel.** Reps and speed appear while the app follows the bar.
 - **Better results.** Velocity loss, a chart and a clip of each rep.
 
-**Check the count against your video.** The app can start after your first rep, lose the bar, or miss squats with a pause at the bottom. Bench press was tried on only two videos so far. [What we measured](https://amadeu01.github.io/image-tracker/guide.html#counts).
+**Check the count against your video.** The app can start after your first rep or lose the bar. Bench press was tried on only two videos so far. [What we measured](https://amadeu01.github.io/image-tracker/guide.html#counts).
 
 ## The window
 
@@ -75,7 +82,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC + motion model, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. After 0.9.0, not yet in a release: when the bar gets lost, the spot that looks most like it takes its place much less often, and the path has a gap instead ([PLAN 17.7](PLAN.md)). It can still happen, and without a word: check the path against the video. The same 11 and 10 labels are right as in 0.9.0, and the mean error over them went from 3.7 to 0.7 px on `v3` and from 3.3 to 1.6 px on `v4`; the one point on `v3` that was far off its label is now a gap. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
+Core tracking (dual-template ZNCC + motion model, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, the other two not covered by the run; mean error 0.7 px) and 100% on `v4` (10 of 10; mean error 1.6 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.1. New in 0.9.1: a pause at the bottom no longer loses a squat, a movement that goes too far sideways is no squat or bench press rep, and when the bar gets lost, the spot that looks most like it takes its place much less often, and the path has a gap instead ([PLAN 17.7](PLAN.md)). It can still happen, and without a word: check the path against the video. Since 0.9.0 one card says what to do and explains every problem. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
