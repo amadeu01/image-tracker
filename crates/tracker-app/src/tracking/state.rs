@@ -53,6 +53,10 @@ pub struct LiveSummary {
 /// A message sent from the tracking worker thread to the UI thread.
 #[derive(Debug, Clone)]
 pub enum TrackingMessage {
+    /// The tracker that follows the bar in this run, never `Auto`: only the
+    /// worker, with the seed frame at hand, knows what that stands for. Sent once,
+    /// before the first `Progress`.
+    TrackerChosen(TrackerSelection),
     /// A frame was processed: tracked, interpolated, or the (re)seed frame
     /// itself. `video_frame_index` is absolute in the source video.
     Progress {
@@ -122,6 +126,8 @@ pub struct TrackingRunState {
     /// The plate's diameter in pixels when the plate search found it.
     pub plate_px: Option<f64>,
     pub running: bool,
+    /// The tracker that follows the bar, once the worker has said so.
+    pub tracker: Option<TrackerSelection>,
     pub last_frame_index: Option<u64>,
     pub last_position: Option<Point>,
     pub last_source: Option<SampleSource>,
@@ -174,6 +180,10 @@ impl TrackingRunState {
     /// to stop polling and re-enable the Track button.
     pub fn apply(&mut self, msg: TrackingMessage) -> bool {
         match msg {
+            TrackingMessage::TrackerChosen(tracker) => {
+                self.tracker = Some(tracker);
+                false
+            }
             TrackingMessage::Progress {
                 video_frame_index,
                 position,

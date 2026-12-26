@@ -228,6 +228,11 @@ fn finish_tracking_run(
     reseed_rx: &Receiver<ReseedCommand>,
     control_rx: &Receiver<ControlCommand>,
 ) {
+    let _ = tx.send(TrackingMessage::TrackerChosen(match tracker {
+        AnyTracker::Template(_) => TrackerSelection::Template,
+        AnyTracker::Color(_) => TrackerSelection::Color,
+        AnyTracker::Circle(_) => TrackerSelection::Circle,
+    }));
     // The mid-gap score floor is a ZNCC threshold. Color scores the share of
     // its window that matched and Circle its edge support, both far lower, so
     // under that floor they could never close a gap.

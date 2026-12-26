@@ -49,6 +49,30 @@ fn worker_follows_a_small_marker_on_a_coloured_background() {
     }
 }
 
+/// Where a click near the edge helps depends on the tracker, and only the worker
+/// knows what `Auto` stands for.
+#[test]
+fn worker_says_which_tracker_follows_the_bar() {
+    use TrackerSelection::{Auto, Circle, Color, Template};
+    let marker = small_marker_clip("worker-says-marker");
+    let seed = Point::new(120.0, 120.0);
+    let plate = Clip::write("worker-says-plate", 3, |_| {
+        let mut canvas = Canvas::new(240, 240, [200, 200, 200]);
+        canvas.disc(seed, 55, [30, 30, 30]);
+        canvas
+    });
+    for (clip, seed, selected, chosen) in [
+        (&marker, SEED, Auto, Color),
+        (&marker, SEED, Color, Color),
+        (&marker, SEED, Template, Template),
+        (&plate, seed, Auto, Template),
+        (&plate, seed, Circle, Circle),
+    ] {
+        let run = clip.track(seed, selected, TrackerTuning::default());
+        assert_eq!(run.tracker, Some(chosen), "{selected:?}");
+    }
+}
+
 #[test]
 fn compare_follows_a_small_marker_on_a_coloured_background() {
     let clip = small_marker_clip("compare-small-marker");

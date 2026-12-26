@@ -80,9 +80,9 @@ the background; the window stays responsive.
 While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
 tracker loses the bar (the reseed prompt) a click is accepted as before, but not
-closer to the edge of the picture than the patch reaches (12 px by default): the
-tracker can't learn from less than a whole patch, so the card says so and waits
-for another click.
+closer to the edge of the picture than the patch reaches (12 px by default, 5 px
+when the run follows a colour marker): the tracker can't learn from less than a
+whole patch, so the card says so and waits for another click.
 
 **Yes, that's my bar** is offered only while the proposed bar is in view; after scrubbing,
 zooming or panning away, **Show the bar** brings it back.

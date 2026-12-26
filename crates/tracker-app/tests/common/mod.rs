@@ -110,12 +110,14 @@ impl Clip {
             color_tracker_config: color_tracker_config(tuning),
         });
         let mut needed_reseed = false;
+        let mut tracker = None;
         loop {
             let message = handle
                 .messages
                 .recv_timeout(Duration::from_secs(60))
                 .expect("tracking run finishes");
             match message {
+                TrackingMessage::TrackerChosen(chosen) => tracker = Some(chosen),
                 TrackingMessage::Progress { state, .. } => {
                     if state == SessionState::NeedsReseed {
                         needed_reseed = true;
@@ -126,6 +128,7 @@ impl Clip {
                     return Run {
                         bar_path,
                         needed_reseed,
+                        tracker,
                     }
                 }
                 TrackingMessage::Error(e) => panic!("tracking failed: {e}"),
@@ -144,4 +147,6 @@ impl Drop for Clip {
 pub struct Run {
     pub bar_path: BarPath,
     pub needed_reseed: bool,
+    /// The tracker the worker said it uses.
+    pub tracker: Option<TrackerSelection>,
 }

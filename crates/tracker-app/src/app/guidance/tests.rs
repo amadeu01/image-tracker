@@ -614,11 +614,46 @@ fn a_click_on_the_lost_bar_too_close_to_the_edge() {
     }
 }
 
-/// Only the Template Tracker cuts a patch out of the picture.
+/// How near the edge a click may be depends on the tracker that follows the bar.
+/// `Auto` is none: the run says what it stands for.
+#[test]
+fn a_click_near_the_edge_is_refused_only_if_the_tracker_learns_nothing_from_it() {
+    use crate::tracking::TrackerSelection::{Auto, Color, Template};
+    // The picture is 160 pixels wide. Template takes 12 to each side, Color 5.
+    for (selected, runs, reach) in [
+        (Auto, Template, 12.0),
+        (Auto, Color, 5.0),
+        (Color, Color, 5.0),
+    ] {
+        for (from_edge, taken) in [(reach - 0.6, false), (reach - 0.4, true)] {
+            let far = 159.0 - from_edge;
+            for (x, y) in [
+                (from_edge, 80.0),
+                (80.0, from_edge),
+                (far, 80.0),
+                (80.0, far),
+            ] {
+                let mut app = with_bar(0);
+                state(&mut app).settings_mut().tracker_selection = selected;
+                let tx = lose_the_bar(&mut app, 230);
+                tx.send(TrackingMessage::TrackerChosen(runs)).unwrap();
+                state(&mut app).poll_tracking();
+                state(&mut app).set_mode(Mode::PlacingSeed);
+                let click = state(&mut app).place_seed(Point::new(x, y));
+                assert_eq!(click, taken, "{selected:?} is {runs:?}: {x} {y}");
+                assert_eq!(state(&mut app).is_awaiting_reseed(), !taken);
+                let refused = guidance(&app).text.contains("too close to the edge");
+                assert_eq!(refused, !taken, "{selected:?} is {runs:?}: {x} {y}");
+            }
+        }
+    }
+}
+
+/// The Circle Tracker looks for a rim around the click and needs no patch.
 #[test]
 fn a_tracker_without_a_patch_takes_a_click_at_the_edge() {
     use crate::tracking::TrackerSelection as T;
-    for (tracker, taken) in [(T::Template, false), (T::Color, true), (T::Circle, true)] {
+    for (tracker, taken) in [(T::Template, false), (T::Color, false), (T::Circle, true)] {
         let mut app = with_bar(0);
         let _tx = lose_the_bar(&mut app, 230);
         let state = state(&mut app);
