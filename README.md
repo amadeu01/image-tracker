@@ -189,7 +189,8 @@ the bar at 11 of 13 labels on `v3`, with a mean error of 3.4 px over the 12 labe
 the run covers, and at 10 of 10 on `v4`, with 1.6 px. A match counts only if it was
 at the bar in the last picture and if its place looked different before the bar
 came. Otherwise the bar is missing: that is a gap in the path, and after a longer
-one the app goes on only with a strong match or with a click on the bar.
+one the app goes on only with a click on the bar, or with a strong match that still
+looks a little like the Seed.
 
 The image below shows an earlier step, task 17.3 of the milestone 17 audit: left,
 the tracker walks off the bar towards the rack; right, the same clip with the

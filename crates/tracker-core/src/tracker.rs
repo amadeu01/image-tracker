@@ -315,8 +315,9 @@ const SAME_PLACE: f64 = 0.8;
 /// the next.
 ///
 /// Once the bar has been out of sight for a while (`SIGHT_HOLDS`) the last
-/// picture proves nothing. Then a match has to be strong, or the bar has to be
-/// clicked again: a click is a new Seed, whatever is there now is the bar.
+/// picture proves nothing. Then a match has to be strong and look a little like
+/// the seed, or the bar has to be clicked again: a click is a new Seed, whatever
+/// is there now is the bar.
 #[derive(Debug, Clone)]
 pub struct TemplateTracker {
     config: TemplateTrackerConfig,
@@ -439,7 +440,8 @@ impl TemplateTracker {
         }
         let is_strong = score >= self.config.update_threshold;
         let is_the_bar = if self.memory.misses > SIGHT_HOLDS {
-            is_strong
+            let (x, y) = pixel(position);
+            is_strong && region.score(&self.anchor, x, y) >= self.config.min_score
         } else {
             self.comes_from_the_bar(&region, position)
         };
@@ -1625,6 +1627,33 @@ mod tests {
         assert!(finds(&mut tracker, &stripes(0)));
         Tracker::refused(&mut tracker);
         assert!(finds(&mut tracker, &covered));
+    }
+
+    /// What the bar looked like last is a good guide while it is in sight. After
+    /// that something else may look like it, for example another part of the
+    /// plate, so it has to look a little like the Seed as well.
+    #[test]
+    fn a_bar_out_of_sight_for_long_is_only_found_if_it_looks_like_the_seed() {
+        let at = |t| frame_with_blended_pattern(30, 30, 15, 15, 3, t);
+        let seed = Point::new(15.0, 15.0);
+        let mut tracker = TemplateTracker::new(&at(0.0), seed, plain_config()).unwrap();
+        let mut score_at = |t: f64| match tracker.step(&at(t), &Track::new(seed), 1.0) {
+            StepOutcome::Found { score, .. } => Some(score),
+            StepOutcome::Miss => None,
+        };
+        for t in [0.2, 0.4, 0.6, 0.8, 1.0] {
+            assert!(score_at(t).is_some(), "{t}");
+        }
+        assert!(score_at(1.0).unwrap() > 0.99);
+        let gray = Frame::new(30, 30, vec![128; 30 * 30 * 3]).unwrap();
+        for _ in 0..6 {
+            let outcome = tracker.step(&gray, &Track::new(seed), 1.0);
+            assert_eq!(outcome, StepOutcome::Miss);
+        }
+        let outcome = tracker.step(&at(1.0), &Track::new(seed), 1.0);
+        assert_eq!(outcome, StepOutcome::Miss);
+        let outcome = tracker.step(&at(0.0), &Track::new(seed), 1.0);
+        assert!(matches!(outcome, StepOutcome::Found { score, .. } if score > 0.99));
     }
 
     #[test]

@@ -457,9 +457,10 @@ nothing about the bar any more. How it goes on depends on who says where the bar
 
 - A click is a new Seed. The tracker starts afresh with what is there now
   (`Tracker::clicked`), whatever the bar looked like before.
-- Without one (auto-resume, "Continue") only a strong match counts, one of
-  `update_threshold` or more. A weaker one is as likely something else, and a path
-  on something else is worse than a gap.
+- Without one (auto-resume, "Search on") only a strong match counts, one of
+  `update_threshold` or more, that still looks a little like the Seed: `min_score`
+  against the anchor. Anything less is as likely another part of the plate or
+  something else, and a path on something else is worse than a gap.
 
 **Why it's checked this way:** a score says "looks like the bar", and in a busy
 gym something always does. But a rack upright that looks like the bar now was
