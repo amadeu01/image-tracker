@@ -44,8 +44,8 @@
 //!    with no following concentric phase (e.g. the clip ends mid-descent) is
 //!    not emitted by `segment_reps`, since depth/velocity metrics (5.4) for
 //!    it would be bogus. The same goes for an ascent still under way: when
-//!    the ascending run reaches the last sample and has travelled at least
-//!    `min_displacement` less than the descent, the rep is held back until
+//!    the ascending run reaches the last sample and the way up is at least
+//!    `min_displacement` shorter than the descent, the rep is held back until
 //!    more samples show how far it gets. Live counting segments a partial
 //!    series, so without this a half-finished rep was counted, and graded as
 //!    velocity loss. An ascent that has all but recovered the descent is
@@ -197,11 +197,12 @@ pub struct Rep {
     /// last pulling sample, or the midpoint of a lockout pause). Use
     /// `turn_index()`; the lowest bar position is `bottom_index()`. This is
     /// where the rep turned around, not where the bar stopped or began
-    /// moving: after a pause it sits mid-pause.
+    /// moving: after a still pause it sits mid-pause.
     pub bottom: usize,
     /// First sample of the concentric (ascent) motion. Any pause before it
     /// (at the bottom of a squat, on the floor) is excluded, so concentric
-    /// velocity is measured from here.
+    /// velocity is measured from here. The time a squat or a bench press is
+    /// stuck above the bottom is part of the motion (module docs, rule 3).
     pub concentric_start: usize,
     /// Last sample of the concentric (ascent) motion. Differs from
     /// `concentric_end` only for `ConcentricFirst`, where it is the end of
@@ -418,10 +419,10 @@ pub(crate) fn label_lift_runs(
     group_runs(&labels)
 }
 
-/// The longest pause at the bottom of a squat or a bench press. Nobody holds
-/// a loaded bar down there for longer and then lifts it: pauses of up to 5 s
-/// are trained, and the longest one recorded took about 4 s. A bar that stays
-/// down for longer lies on the pins or in the rack.
+/// The longest pause at the bottom of a squat or a bench press, from the end of
+/// the way down to the start of the way up. Nobody holds a loaded bar down there
+/// for longer and then lifts it: the longest pause recorded took about 4 s. A
+/// bar that stays down for longer lies on the pins or in the rack.
 const LONGEST_PAUSE_SECONDS: f64 = 10.0;
 
 /// The bar is at the bottom while it is within this share of the way down from
@@ -445,26 +446,25 @@ fn squat_or_bench_reps(velocity: &[VelocitySample], config: RepSegmentationConfi
         .windows(2)
         .map(|pair| (pair[0], pair[1]))
         .filter(|&(down, up)| {
-            // Rule 5: still ascending at the last sample, well short of where
-            // the descent started.
-            let unfinished = runs[up].end == velocity.len() - 1
-                && height[runs[down].start] - height[runs[up].end] >= config.min_displacement;
-            let pause = velocity[runs[up].start].t_seconds - velocity[runs[down].end].t_seconds;
-            runs[down].phase == Phase::Descending
-                && runs[up].phase == Phase::Ascending
-                && pause <= LONGEST_PAUSE_SECONDS
-                && !unfinished
+            runs[down].phase == Phase::Descending && runs[up].phase == Phase::Ascending
         })
-        .map(|(down, up)| {
+        .filter_map(|(down, up)| {
             let (bottom, concentric_start) = turn_and_rise(&height, &runs[down..=up]);
-            Rep {
+            let went_down = height[runs[down].start] - height[runs[down].end];
+            let went_up = height[runs[up].end] - height[concentric_start];
+            // Rule 5: still ascending at the last sample, well short of the
+            // way down.
+            let unfinished = runs[up].end == velocity.len() - 1
+                && went_down - went_up >= config.min_displacement;
+            let pause = velocity[concentric_start].t_seconds - velocity[runs[down].end].t_seconds;
+            (pause <= LONGEST_PAUSE_SECONDS && !unfinished).then_some(Rep {
                 order: PhaseOrder::EccentricFirst,
                 eccentric_start: runs[down].start,
                 bottom,
                 concentric_start,
                 concentric_stop: runs[up].end,
                 concentric_end: runs[up].end,
-            }
+            })
         })
         .collect()
 }
@@ -889,6 +889,39 @@ mod tests {
 
     /// The bar on the pins, or a clip that goes on after a failed rep.
     #[test]
+    fn a_pause_of_just_under_ten_seconds_is_a_rep_and_one_of_just_over_is_not() {
+        let paused_for = |seconds| {
+            let moves = [(1.5, 500.0), (seconds, 500.0), (1.5, 200.0), (1.0, 200.0)];
+            squats(&from_height_to_height(&moves)).len()
+        };
+        assert_eq!(paused_for(9.8), 1);
+        assert_eq!(paused_for(10.4), 0);
+    }
+
+    /// The limit is for the pause, not for a way up that is stuck.
+    #[test]
+    fn the_time_a_way_up_is_stuck_does_not_count_as_pause() {
+        let ys = from_height_to_height(&[
+            (1.5, 500.0),
+            (5.0, 500.0),
+            (0.6, 465.0),
+            (6.0, 465.0),
+            (1.5, 200.0),
+            (1.0, 200.0),
+        ]);
+        let (rep, _) = the_squat(&ys);
+        assert_eq!(ys[rep.concentric_start], 500.0, "{rep:?}");
+    }
+
+    /// A clip that stops at the top keeps its last rep, also when the bar sank
+    /// too slowly for a way down of its own during the pause.
+    #[test]
+    fn a_way_up_as_long_as_the_way_down_is_finished_wherever_it_ends() {
+        let ys = from_height_to_height(&[(1.5, 500.0), (9.5, 542.0), (1.7, 242.0)]);
+        assert_eq!(squats(&ys).len(), 1);
+    }
+
+    #[test]
     fn a_bar_that_stays_down_for_long_and_then_goes_up_is_no_rep() {
         let down_for_long = |down_at: f64, wobble: f64, times: usize| {
             let wobbles = [(1.0, down_at), (0.4, down_at + wobble), (0.4, down_at)];
@@ -903,7 +936,7 @@ mod tests {
         assert_eq!(squats(&down_for_long(260.0, 15.0, 40)), []);
         assert_eq!(squats(&down_for_long(500.0, 10.0, 100)), []);
         assert_eq!(squats(&down_for_long(500.0, 0.0, 100)), []);
-        // 9 s, longer than any pause that is trained.
+        // 9 s, twice the longest pause recorded.
         assert_eq!(squats(&down_for_long(500.0, 10.0, 5)).len(), 1);
     }
 
