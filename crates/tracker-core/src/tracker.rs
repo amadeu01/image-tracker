@@ -1539,6 +1539,43 @@ mod tests {
         );
     }
 
+    /// The bar may go as fast as `max_velocity` and look as little like itself as
+    /// `min_score`, and no further.
+    #[test]
+    fn a_match_exactly_at_the_limits_is_the_bar() {
+        // The pattern of the test above: its score is 1 without a rounding error.
+        let frame = |left: usize| {
+            let light = |x, y| match (x, y) {
+                (0, 0) | (2, 2) => 128,
+                (2, 0) | (1, 2) => 0,
+                _ => 64,
+            };
+            let at = |x: usize, y: usize| match (x.checked_sub(left), y.checked_sub(4)) {
+                (Some(x), Some(y)) => light(x, y),
+                _ => 64,
+            };
+            let pixels = (0..16 * 11).flat_map(|i| [at(i % 16, i / 16); 3]);
+            Frame::new(16, 11, pixels.collect()).unwrap()
+        };
+        let seed = Point::new(5.0, 5.0);
+        for (max_velocity, found) in [(3.0, true), (2.9, false)] {
+            let config = TemplateTrackerConfig::builder()
+                .patch_radius(1)
+                .search_radius(4)
+                .min_score(1.0)
+                .max_velocity(max_velocity)
+                .build();
+            let mut tracker = TemplateTracker::new(&frame(4), seed, config).unwrap();
+            let expected = StepOutcome::Found {
+                position: Point::new(8.0, 5.0),
+                score: 1.0,
+                identity_confidence: 1.0,
+            };
+            let outcome = tracker.step(&frame(7), &Track::new(seed), 1.0);
+            assert_eq!(outcome == expected, found, "{outcome:?}");
+        }
+    }
+
     /// What is at the place of the bar but hardly looks like it any more is not
     /// enough, wherever it comes from.
     #[test]
