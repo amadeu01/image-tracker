@@ -560,6 +560,28 @@ fn bar_lost() {
     );
 }
 
+/// While the run follows the bar there is nothing to search for, and starting
+/// again would throw it away.
+#[test]
+fn only_a_run_that_waits_can_search_on_or_be_given_another_bar() {
+    use GuidanceAction::{MoveBar, SearchOn, StartAgain, StartEarlier};
+    let until_it_ends = Some("available when the tracking run finishes");
+    let mut app = with_bar(0);
+    let tx = start_run(state(&mut app));
+    for action in [SearchOn, StartAgain, StartEarlier, MoveBar] {
+        assert_eq!(app.why_it_waits(action), until_it_ends, "{action:?}");
+    }
+    let lost = progress(9, Source::Interpolated, SessionState::NeedsReseed);
+    state(&mut app).settings_mut().auto_resume_on_loss = false;
+    tx.send(lost).unwrap();
+    state(&mut app).poll_tracking();
+    for action in [SearchOn, StartAgain, StartEarlier, MoveBar] {
+        assert_eq!(app.why_it_waits(action), None, "{action:?}");
+    }
+    state(&mut app).search_on();
+    assert_eq!(app.why_it_waits(SearchOn), until_it_ends);
+}
+
 /// The tracker cannot learn what the bar looks like where the picture ends, so
 /// the run still waits, and says why.
 #[test]
