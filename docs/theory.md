@@ -747,9 +747,9 @@ ratio `r` of the two:
   rep first counts.
 - **The last three pictures before such a moment are not judged**, because the
   next pictures still change their speeds. So a rep counts at once, also at the
-  end of a clip that stops at lockout. The price is that a quick or shallow
-  movement that goes sideways only near its top can pass, although it is over
-  the limit.
+  end of a clip that stops at lockout. The price is that a movement is judged
+  only up to a point below its top. One that is over the limit can pass, mostly
+  when little of its sideways movement is on the way down.
 - **The live count can still show a rep and drop it again.** The place where a
   rep first counts moves a little with the next pictures. Close to the limit a
   rep may therefore show for a few pictures and go away. A way up that seemed to
