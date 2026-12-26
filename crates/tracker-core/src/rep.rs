@@ -62,9 +62,14 @@
 //!    `MOST_SIDEWAYS_BENCH`) times its range up and down is no rep. Only
 //!    movement that was seen counts here, not what lies across a gap or a
 //!    missing frame. One moment within the limit is enough from where the rep
-//!    first counts (rule 5), so live counting never takes a rep back for what
-//!    the bar does afterwards. A deadlift has no such rule: most false pulls
-//!    that were recorded go more up than sideways.
+//!    first counts (rule 5), so what the bar does afterwards does not take the
+//!    rep back. Newer points still change the last speeds of a growing series,
+//!    so a rep over half the limit counts only four points later, when they no
+//!    longer do (`CLEAR_SHARE`). Two cases are left: a way up that seemed to
+//!    have ended and then goes on is judged again, and so is a rep in which the
+//!    tracked point jumps further than the tracker searches just as it counts.
+//!    A deadlift has no such rule: most false pulls that were recorded go more
+//!    up than sideways.
 //!
 //! ## Indices
 //! `Rep` fields are indices into the `velocity` slice passed to
@@ -441,8 +446,9 @@ const LONGEST_PAUSE_SECONDS: f64 = 10.0;
 const BOTTOM_SHARE: f64 = 0.10;
 
 /// The largest sideways range of a squat, as a share of its way down or up.
-/// Recorded squats stay under 0.3, or 0.5 where the tracked point slipped, and
-/// still pass with the phone turned by 28 degrees (docs/theory.md, section 6).
+/// Recorded squats stay under 0.3 and still pass with the phone turned by 28
+/// degrees. Where the tracked point slipped they reach 0.5, which leaves 18
+/// degrees (docs/theory.md, section 6).
 const MOST_SIDEWAYS_SQUAT: f64 = 1.0;
 
 /// The same for a bench press, where the bar moves in a curve between the
@@ -462,6 +468,9 @@ fn squat_or_bench_reps(
 ) -> Vec<Rep> {
     let runs = label_lift_runs(velocity, config);
     let height = heights(velocity);
+    let seen = without_gaps(velocity);
+    let across = travel(&seen, |sample| sample.vx);
+    let along = travel(&seen, |sample| sample.vy);
     let phases: Vec<usize> = (0..runs.len())
         .filter(|&i| {
             runs[i].phase != Phase::Idle
@@ -485,16 +494,21 @@ fn squat_or_bench_reps(
             };
             let unfinished = up.end == velocity.len() - 1 && short_at(up.end);
             let pause = velocity[concentric_start].t_seconds - velocity[down.end].t_seconds;
-            // Rule 6, from where the rep counts while the bar still goes up.
+            // Rule 6, from where the rep counts while the bar still goes up. The
+            // newest samples may still change, and the one after `now` says
+            // whether the way up ends there: until then only a clear answer
+            // counts.
             let counts_at = |now: usize| {
                 height[now] - height[up.start] >= config.min_displacement && !short_at(now)
             };
-            let moments = (up.start..=up.end).filter(|&now| counts_at(now) || now == up.end);
-            let vertical = goes_up_and_down(
-                &velocity[down.start..=up.end],
-                moments.map(|now| now - down.start),
-                most_sideways,
-            );
+            let vertical = (up.start..=up.end)
+                .filter(|&now| counts_at(now) || now == up.end)
+                .any(|now| {
+                    let settled = now + 1 + SPEED_REACH < velocity.len();
+                    let limit = most_sideways * if settled { 1.0 } else { CLEAR_SHARE };
+                    let rep = down.start..=now;
+                    range(&across[rep.clone()]) <= limit * range(&along[rep])
+                });
             (pause <= LONGEST_PAUSE_SECONDS && !unfinished && vertical).then_some(Rep {
                 order: PhaseOrder::EccentricFirst,
                 eccentric_start: down.start,
@@ -507,28 +521,42 @@ fn squat_or_bench_reps(
         .collect()
 }
 
-/// Whether the bar goes at most `most_sideways` times as far sideways as up and
-/// down, from the first sample of `rep` to any of the `moments` in it.
-fn goes_up_and_down(
-    rep: &[VelocitySample],
-    mut moments: impl Iterator<Item = usize>,
-    most_sideways: f64,
-) -> bool {
-    // Movement that nobody saw is left out.
-    let seen = |sample: &VelocitySample, speed: f64| {
-        if sample.from_interpolated {
-            0.0
-        } else {
-            speed
+/// The share of the sideways limit within which a rep counts at once. The points
+/// that follow change the ratio by less than the rest, unless the tracked point
+/// jumps further than the 50 px that the tracker searches.
+const CLEAR_SHARE: f64 = 0.5;
+
+/// A speed is worked out from this many pictures before and after its own: two
+/// for the smoothing and one for the difference (`velocity_series` with the
+/// window of 5 that every caller here uses).
+const SPEED_REACH: usize = 3;
+
+/// `velocity` without the movement that nobody saw: the step across a gap or a
+/// missing picture, and the samples beside a gap, into which the smoothing mixes
+/// its made-up positions. It stops at a missing picture, so there the samples
+/// beside it are as good as any.
+fn without_gaps(velocity: &[VelocitySample]) -> Vec<VelocitySample> {
+    let picture_missing = |i: usize| {
+        let mut steps = velocity[i.saturating_sub(1)..velocity.len().min(i + 2)].windows(2);
+        steps.any(|step| step[1].frame_index > step[0].frame_index + 1)
+    };
+    let made_up: Vec<bool> = (0..velocity.len())
+        .map(|i| velocity[i].from_interpolated && !picture_missing(i))
+        .collect();
+    let mut seen = velocity.to_vec();
+    for (i, sample) in seen.iter_mut().enumerate() {
+        // The flag already covers one of the pictures that a speed reaches.
+        let beside = i.saturating_sub(SPEED_REACH - 1)..made_up.len().min(i + SPEED_REACH);
+        if sample.from_interpolated || made_up[beside].contains(&true) {
+            (sample.vx, sample.vy) = (0.0, 0.0);
         }
-    };
-    let across = travel(rep, |sample| seen(sample, sample.vx));
-    let along = travel(rep, |sample| seen(sample, sample.vy));
-    let range = |values: &[f64]| {
-        let least = values.iter().copied().fold(f64::INFINITY, f64::min);
-        values.iter().copied().fold(f64::NEG_INFINITY, f64::max) - least
-    };
-    moments.any(|now| range(&across[..=now]) <= most_sideways * range(&along[..=now]))
+    }
+    seen
+}
+
+fn range(values: &[f64]) -> f64 {
+    let least = values.iter().copied().fold(f64::INFINITY, f64::min);
+    values.iter().copied().fold(f64::NEG_INFINITY, f64::max) - least
 }
 
 /// Where the bar turns and where its way up starts, in `runs` from a way down
@@ -639,7 +667,7 @@ pub(crate) fn heights(velocity: &[VelocitySample]) -> Vec<f64> {
 
 /// How far the bar is from the first sample, at every sample, by trapezoidal
 /// integration of `speed`.
-fn travel(velocity: &[VelocitySample], speed: impl Fn(&VelocitySample) -> f64) -> Vec<f64> {
+fn travel(velocity: &[VelocitySample], speed: fn(&VelocitySample) -> f64) -> Vec<f64> {
     let mut at = vec![0.0];
     for w in velocity.windows(2) {
         let dt = (w[1].t_seconds - w[0].t_seconds).max(0.0);
@@ -1234,11 +1262,116 @@ mod tests {
             (1.0, (600.0, 200.0)),
         ];
         let path = places((100.0, 200.0), &moves);
-        let counts: Vec<usize> = (2..=path.len())
-            .map(|n| count(LiftType::Squat, &path[..n]))
-            .collect();
+        assert_eq!(live_count(LiftType::Squat, &path), 1);
+    }
+
+    /// The count at the end of `path`, which never goes down while it grows.
+    fn live_count(lift: LiftType, path: &[crate::bar_path::PathPoint]) -> usize {
+        let counts: Vec<usize> = (2..=path.len()).map(|n| count(lift, &path[..n])).collect();
         assert!(counts.is_sorted(), "{counts:?}");
-        assert_eq!(counts[counts.len() - 1], 1);
+        counts[counts.len() - 1]
+    }
+
+    /// As far sideways as down when it comes up, and then into the rack: the
+    /// speeds at the end of a growing path still change a little, and in the
+    /// second path the way up seems to end one picture too early.
+    #[test]
+    fn a_rep_near_the_limit_is_not_taken_back_by_what_follows() {
+        let slow = [
+            (1.76405, (135.0577, 270.6032)),
+            (1.458545, (163.6140, 228.5189)),
+            (0.106507, (324.6740, 222.3979)),
+            (1.0, (163.6140, 228.5189)),
+        ];
+        let fast = [
+            (0.956764, (114.8760, 325.5698)),
+            (0.406813, (229.6973, 232.7226)),
+            (0.086256, (-61.5114, 241.0182)),
+            (1.0, (229.6973, 232.7226)),
+        ];
+        for moves in [slow, fast] {
+            live_count(LiftType::Squat, &places((100.0, 200.0), &moves));
+        }
+    }
+
+    /// A fast rep at the end of the clip: it counts in the last picture, which
+    /// no later one confirms.
+    #[test]
+    fn a_clip_that_stops_at_lockout_keeps_its_last_rep() {
+        let moves = [(0.334, (100.0, 500.0)), (0.334, (120.0, 200.0))];
+        let path = places((100.0, 200.0), &moves);
+        for lift in [LiftType::Squat, LiftType::Bench] {
+            assert_eq!(count(lift, &path), 1);
+        }
+    }
+
+    /// The bar goes far sideways in pictures that were all there, and only then
+    /// some are missing: that movement was seen.
+    #[test]
+    fn a_movement_beside_a_missing_picture_was_seen() {
+        let mut path = places((100.0, 200.0), &one_rep((100.0, 330.0), (100.0, 200.0)));
+        for (i, point) in path.iter_mut().enumerate().skip(50) {
+            point.position.x += 100.0 * (i - 49).min(4) as f64;
+        }
+        path.drain(56..61);
+        assert_eq!(count(LiftType::Squat, &path), 0);
+    }
+
+    /// Exactly the speeds that a made-up position has a part in are left out,
+    /// and at a missing picture only the step across it.
+    #[test]
+    fn only_what_nobody_saw_is_left_out() {
+        let path = places((0.0, 0.0), &[(1.0, (90.0, 60.0))]);
+        let speeds = |path: &[crate::bar_path::PathPoint]| {
+            crate::velocity::velocity_series(path, 5, None).unwrap()
+        };
+        let left_out = |path: &[crate::bar_path::PathPoint]| -> Vec<u64> {
+            without_gaps(&speeds(path))
+                .iter()
+                .zip(speeds(path))
+                .filter(|(seen, all)| (seen.vx, seen.vy) != (all.vx, all.vy))
+                .map(|(seen, _)| seen.frame_index)
+                .collect()
+        };
+        let mut gap = path.clone();
+        gap[45].source = crate::session::Source::Interpolated;
+        let mut moved = gap.clone();
+        moved[45].position.x += 50.0;
+        let touched: Vec<u64> = speeds(&gap)
+            .iter()
+            .zip(speeds(&moved))
+            .filter(|(before, after)| before.vx != after.vx)
+            .map(|(before, _)| before.frame_index)
+            .collect();
+        assert_eq!(touched.first().zip(touched.last()), Some((&42, &48)));
+        assert_eq!(left_out(&gap), (42..=48).collect::<Vec<u64>>());
+
+        let mut hole = path;
+        hole.remove(45);
+        assert_eq!(left_out(&hole), [44, 46]);
+
+        // The picture that is missing later has no part in the gap.
+        gap.remove(54);
+        let both: Vec<u64> = (42..=48).chain([53, 55]).collect();
+        assert_eq!(left_out(&gap), both);
+    }
+
+    /// While the bar is lost, the app goes on at its last place.
+    #[test]
+    fn a_bar_lost_for_a_moment_and_found_far_away_does_not_lose_the_rep() {
+        let path = places((100.0, 200.0), &one_rep((100.0, 320.0), (100.0, 200.0)));
+        for lost in [40, 60, 72, 90] {
+            let mut path = path.clone();
+            let last = path[lost - 1].position;
+            for point in &mut path[lost..lost + 8] {
+                point.position = last;
+                point.source = crate::session::Source::Interpolated;
+            }
+            for point in &mut path[lost + 8..] {
+                point.position.x += 400.0;
+            }
+            assert_eq!(count(LiftType::Squat, &path), 1, "lost at {lost}");
+        }
     }
 
     /// 30.0 down and up, each in 1 s, and sideways on the way down.

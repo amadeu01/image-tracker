@@ -722,8 +722,8 @@ ratio `r` of the two:
 
 | | Expected in a side view | Limit | Phone may be turned by |
 |---|---|---|---|
-| Squat | recorded: up to 0.3, 0.5 where the point slipped | 1.0 | 28 degrees (18 at 0.5) |
-| Bench press | recorded: up to 0.5; at most 0.95, see below | 1.5 | 30 degrees (12 at 0.95) |
+| Squat | recorded: up to 0.3, 0.5 where the point slipped | 1.0 | 28 degrees at 0.3, 18 at 0.5 |
+| Bench press | recorded: up to 0.5; at most 0.95, see below | 1.5 | 30 degrees at 0.5, 12 at 0.95 |
 
 - **The bench press has the wider limit because its bar moves in a curve**, from
   over the shoulders to the chest. Larsen and others
@@ -739,7 +739,21 @@ ratio `r` of the two:
   sideways movement, so the ratio falls. One that looks down from above sees
   less of the way down: from 30 degrees above, the ratio is 1.15 times as large.
 - **Movement across a gap is left out** of both ranges: when the point is found
-  again somewhere else, the step between says nothing about the bar.
+  again somewhere else, the step between says nothing about the bar. The
+  smoothing spreads that step over the speeds beside the gap, so these are left
+  out too.
+- **A rep that counted while tracking stays counted**, whatever the bar does
+  next. The rule looks for one moment within the limit, from where the rep first
+  counts. The pictures that follow still change the newest speeds a little, so a
+  rep over half the limit waits for four of them, about 0.1 s. Every other rep
+  counts at once, also at the end of a clip that stops at lockout. Two cases are
+  left, in which the rep is judged again: when the way up seemed to have ended
+  and then goes on, for example after a slip of the tracked point, and when the
+  point jumps by more than 50 px between two pictures just as the rep counts.
+- **A long step back that flows into the way down loses the rep.** Without a stop
+  between them the two are one movement, and it goes too far sideways when the
+  step is longer than the squat is deep. Measuring only from a tenth of the way
+  down would keep such a rep, but it let more recorded false reps through.
 - **The deadlift has no such limit.** Of the false pulls in the recorded paths
   only one of five went further sideways than up, so it would remove little.
   The deadlift has rules of its own for them (`segment_reps_for_lift`).
