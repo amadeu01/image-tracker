@@ -280,7 +280,9 @@ const ORIGIN_TOLERANCE: f64 = 0.5;
 const ANCHOR_PULL: u32 = 4;
 
 /// The picture the bar was last seen in says nothing about it any more after
-/// more misses in a row than this: the session has asked for the bar by then.
+/// more misses in a row than this. With the default coast limit the session has
+/// asked for the bar by then. With another one it asks earlier or later, and this
+/// stays the same.
 const SIGHT_HOLDS: u32 = 5;
 
 /// How many earlier pictures are kept to look back at. They span some 150 pixels

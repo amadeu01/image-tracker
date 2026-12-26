@@ -475,13 +475,17 @@ together:
    the bar was last seen in, and has to be found where the bar was. This is
    the forward-backward check of Kalal et al. (below) with a template search
    in place of optical flow. The scores alone cannot tell a turned bar from a
-   piece of rack; where the patch came from can.
+   piece of rack; where the patch came from can. After more than 5 misses in a row
+   that picture is too old to say anything. Then the match has to be strong
+   (`update_threshold`) and look a little like the *original* appearance
+   (`min_score` against the anchor) instead.
 5. **Looking further back** — the place of the match must not look as it did
    when the bar was somewhere else. A bar that disappears slowly behind an
    object out of focus passes the check of step 4 at every picture, because one
    step changes so little. Against a picture from before the bar came, the
    object gives itself away: background scores close to 1 there, and the bar, on
-   real clips, below 0.8.
+   real clips, below 0.8. A second plate of the same look and size in exactly that
+   place does so too, and the bar is then missed while it is in plain sight.
 
 The anchor does *not* decide which candidate wins. It used to: candidates it
 scored below 0.3 were not eligible. A plate that turns by some 30 degrees falls
@@ -823,7 +827,9 @@ the lighting got brighter or dimmer.
 4. The best-scoring candidate wins if its score ≥ `min_score` (default
    0.4), if the same search, for the winning patch in the last picture,
    ends where the bar was, and if its place looked different before the bar
-   came → `Found`.
+   came → `Found`. After more than 5 misses in a row the last picture is not
+   asked any more: the score has to be ≥ `update_threshold` (default 0.7), and
+   the anchor's own score there ≥ `min_score`.
 5. The winner is pulled to the anchor, and the adaptive template is refreshed
    from it only when the score also clears `update_threshold` (default 0.7) —
    the anti-drift gate of §3.

@@ -64,7 +64,7 @@ Velocity-based training tools (GymAware, Vitruve, …) are accurate but expensiv
 1. **Open your video** — a native window (egui) lets you scrub to the frame where the bar is visible.
 2. **Place a seed** — click the bar (or a colored marker on the sleeve, if you filmed with one). Or let the app propose it: it searches the clip for the moving plate, names the lift (squat / deadlift / unknown) and shows a ring for you to accept ("Yes, that's my bar") or reject ("Not the bar").
 3. **Calibrate** — click both edges of a plate; competition plates are 450 mm (or type any known length).
-4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one, tracking resumes by itself from the last position; untick **Auto-resume on brief loss** to be asked to re-seed instead.
+4. **Track** — a template (ZNCC) or color tracker follows the bar; short occlusions are coasted over and flagged. After a longer one the app looks for the bar by itself around the last position, and the path has no points until it finds it; untick **Auto-resume on brief loss** to be asked to click on the bar instead.
 5. **Get results** — overlay video with the traced path + legend, and CSV/JSON of positions & velocities.
 
 Headless: `track <video> --out <dir>` with **no seed** does the same search itself and prints `lift:`, `seed proposal:` and `UNVERIFIED` (nobody confirmed it); it writes `<stem>.run.json` beside the exports, and `grade --manifest groundtruth/clips.json --clip v5` checks the lift type and rep count against hand-entered expectations. Details in [RUNNING.md](RUNNING.md).
@@ -75,7 +75,7 @@ Bonus: the **Marker Color Advisor** analyses your video's palette and tells you 
 
 ## Status
 
-Core tracking (dual-template ZNCC + motion model, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. After 0.9.0, not yet in a release: a bar that gets lost is a gap in the path, and no longer replaced by the spot that looks most like it ([PLAN 17.7](PLAN.md)); the mean error is now 3.4 px on `v3` and 1.6 px on `v4`, at the same labels. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
+Core tracking (dual-template ZNCC + motion model, single-ROI precomputed ZNCC, color & circle trackers), the dark-mode VBT desktop workspace (`egui`/`eframe` with off-thread frame decoding, per-rep clip loop, velocity-loss chart, and burned-in rep-clip overlays), CLI tools (`track`, `compare`, `grade`, `advise`), ground-truth accuracy grading (milestone 17 — graded against `groundtruth/`: within 0.1 plate-dia, 85% on `v3` (11 of 13 labels, one not covered by the run; mean error 7.6 px) and 100% on `v4` (10 of 10; mean error 3.3 px)), and the architecture remediation milestone (20.1–20.5) are in release 0.9.0. New in 0.9.0: one card that says what to do and explains every problem, and saving to another folder. After 0.9.0, not yet in a release: when the bar gets lost, the spot that looks most like it takes its place much less often, and the path has a gap instead ([PLAN 17.7](PLAN.md)). It can still happen, and without a word: check the path against the video. The mean error is now 3.4 px on `v3` and 1.6 px on `v4`, at the same labels. Since 0.8.0 the app also finds the bar without a Seed, names a squat or a deadlift, and counts reps by the rules of the chosen lift ([design spec](docs/superpowers/specs/2026-10-28-auto-lift-detection-design.md)). This is not yet checked against hand labels, and bench press was tried on only two videos.
 
 🌐 **Project website & interactive VBT preview:** [amadeu01.github.io/image-tracker](https://amadeu01.github.io/image-tracker/) (source under [`site/`](site/)). See [docs/design/tracking-audit-2026-07-21.md](docs/design/tracking-audit-2026-07-21.md) for the tracking-correctness audit writeup, [PLAN.md](PLAN.md) for the live task board, and [CONTEXT.md](CONTEXT.md) for the project's ubiquitous language. Manual smoke-test results are logged under [docs/smoke/](docs/smoke/).
 
@@ -191,6 +191,11 @@ at the bar in the last picture and if its place looked different before the bar
 came. Otherwise the bar is missing: that is a gap in the path, and after a longer
 one the app goes on only with a click on the bar, or with a strong match that still
 looks a little like the Seed.
+
+This makes a wrong path much rarer, not impossible. On `v1`, tracked from the label
+on frame 737, the point is later on the rack, on a knee and on the machines behind
+them, without a gap, and a rep is counted that nobody did. So check the path against
+the video.
 
 The image below shows an earlier step, task 17.3 of the milestone 17 audit: left,
 the tracker walks off the bar towards the rack; right, the same clip with the

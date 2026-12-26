@@ -468,9 +468,10 @@ result.
    number of reps and the time, or the first thing to check. If the files can't
    be written it says so and offers another folder.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default
-   tracking continues by itself from the last tracked position.
-   *Expected*: the events list logs "auto-resumed" and the run goes on. Then
-   untick "Auto-resume on brief loss" (Tracking settings) and track again.
+   the app searches on by itself around the last tracked position.
+   *Expected*: the events list logs "bar lost, searching on" once for each loss
+   and the run goes on. Then untick "Auto-resume on brief loss" (Tracking
+   settings) and track again.
    *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
    click on the bar in that picture goes on at once, unless it is too close to
    the edge of the picture, which the card then says. "Search on" goes on without

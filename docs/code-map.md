@@ -224,9 +224,15 @@ best spot really is the bar.
 // The bar may be farther on, or it may have stopped dead on the floor.
 let area = /* between track.last_observed and track.predicted(dt), +/- search_radius */;
 let (position, score) = area.best(|x, y| self.score(&region, x, y)); // max(anchor, adaptive)
-if score < min_score || distance(position, track.last_observed) > reach
-    || !self.comes_from_the_bar(&region, position)
-    || self.was_there_before_the_bar(&region, position) {
+if score < min_score || distance(position, track.last_observed) > reach {
+    return Miss;
+}
+let is_the_bar = if misses > SIGHT_HOLDS {      // out of sight for a while (5)
+    score >= update_threshold && /* anchor score at position */ >= min_score
+} else {
+    self.comes_from_the_bar(&region, position)
+};
+if !is_the_bar || self.was_there_before_the_bar(&region, position) {
     return Miss;
 }
 let position = self.pulled_to_the_anchor(&region, area, position);
@@ -240,17 +246,23 @@ Found { position, .. }
   pulls the match to the spot next to it that it knows best, so small errors do
   not add up.
 - **looking back** = the matched patch is looked for in the picture the bar was
-  last seen in. If it is not found where the bar was, it is something else. It is
-  something else too if its place looked the same when the bar was elsewhere.
+  last seen in. If it is not found where the bar was, it is something else. After
+  more than 5 misses in a row that picture is too old to ask: then the match has to
+  be strong and look a little like the seed instead. Either way it is something else
+  if its place looked the same when the bar was elsewhere.
 
 ```mermaid
 graph LR
     Box["scan between last<br/>and predicted spot"] --> Z["ZNCC each candidate<br/>(metric.rs)"]
     Z --> Best["best score"]
     Best -->|"< min_score or<br/>out of reach"| M["Miss"]
-    Best --> Back{"was it at the bar<br/>in the last picture?"}
+    Best --> Long{"more than 5<br/>misses in a row?"}
+    Long -->|"no"| Back{"was it at the bar<br/>in the last picture?"}
+    Long -->|"yes"| Strong{"strong, and a little<br/>like the seed?"}
     Back -->|"no"| M
+    Strong -->|"no"| M
     Back -->|"yes"| Before{"did the place look like this<br/>before the bar came?"}
+    Strong -->|"yes"| Before
     Before -->|"yes"| M
     Before -->|"no"| Pull["pull to the anchor"]
     Pull --> F["Found(position)"]
@@ -461,15 +473,24 @@ hides a part of the plate from the start on is not noticed this way. This does n
 ask what the bar looks like, so a plate that has turned and rests on the floor is
 no false alarm: the floor looked different before the plate came.
 
+**Its limit: a second plate just like it.** Where a plate of the same look and size
+stood in an earlier picture, exactly where the bar now passes or is set down, the
+place looks as it did before the bar came, and the bar in plain sight is a `Miss`. In a
+drawn scene where the bar is set down where such a plate lay at the start, it is lost
+from there on (release 0.9.0 followed it). Searching on does not find it again: it
+takes a click.
+
 **After a loss.** More than `SIGHT_HOLDS` misses in a row, and the last picture says
 nothing about the bar any more. How it goes on depends on who says where the bar is:
 
 - A click is a new Seed. The tracker starts afresh with what is there now
-  (`Tracker::clicked`), whatever the bar looked like before.
-- Without one (auto-resume, "Search on") only a strong match counts, one of
-  `update_threshold` or more, that still looks a little like the Seed: `min_score`
-  against the anchor. Anything less is as likely another part of the plate or
-  something else, and a path on something else is worse than a gap.
+  (`Tracker::clicked`), whatever the bar looked like before. It needs a whole patch
+  for that. Closer to the edge of the picture than `patch_radius` it keeps what it
+  knows, so the window refuses such a click and says why.
+- Without one (auto-resume, "Search on") the gap stays open, and only a strong match
+  ends it, one of `update_threshold` or more, that still looks a little like the
+  Seed: `min_score` against the anchor. Anything less is as likely another part of
+  the plate or something else, and a path on something else is worse than a gap.
 
 **Why it's checked this way:** a score says "looks like the bar", and in a busy
 gym something always does. But a rack upright that looks like the bar now was
@@ -571,6 +592,7 @@ FrameOutcome::Miss => {
     if consecutive_miss == coast_limit {            // streak outlasts the coast budget
         reseeds += 1;                               //   → a click would be asked for, once
     }
+    consecutive_miss += 1;
 }
 FrameOutcome::Found { .. } => { consecutive_miss = 0; }   // streak broken
 ```
@@ -594,7 +616,6 @@ did — never a verdict on whether it was right.
 | Seed / calibration / frame position (accessors `seed()`, `calibration()`, ...) | `crates/tracker-app/src/app/state/session.rs` | `place_seed`, `can_place_seed`, `set_frame` |
 | decode + orchestration | `crates/tracker-app/src/tracking/{worker,run_loop}.rs` | `run_tracking_worker`, `run_tracking_loop` |
 | tracking run state / messages | `crates/tracker-app/src/tracking/{state,config}.rs` | `TrackingMessage`, `TrackingRunState` |
-    consecutive_miss += 1;
 | strategy shootout (`compare`) | `crates/tracker-app/src/bench/{strategy,runner,report,command}.rs` | `compare` command |
 | tuning -> config mapping | `crates/tracker-core/src/tuning.rs` | `session_config`, `tracker_config`, `rep_segmentation_config` |
 | find plates in a frame (no seed) | `crates/tracker-core/src/plate_finder.rs` | `find_plates` |
@@ -675,8 +696,9 @@ chain.)
 4. **The four vetoes.** The winning candidate becomes `Found` only if
    `score ≥ min_score` (0.4), if it's inside the reachability `gate_radius`
    (`motion.rs`), if it was at the bar in the last picture
-   (`comes_from_the_bar`), **and** if its place looked different before the bar
-   came (`was_there_before_the_bar`): a high score that's too far away, or that
+   (`comes_from_the_bar`; after more than 5 misses in a row, if it is strong and
+   looks a little like the seed instead), **and** if its place looked different
+   before the bar came (`was_there_before_the_bar`): a high score that's too far away, or that
    belongs to the background, still returns `Miss`.
 5. **Trust layer.** Back in `TrackingSession::step` (`session.rs`): if a gap is
    open, the mid-gap guards can *demote* a suspicious `Found` back to `Miss`
