@@ -1,6 +1,7 @@
 //! Geometry primitives: `Point` and `Frame` (owned RGB pixel buffer).
 
 use std::fmt;
+use std::sync::Arc;
 
 /// A 2D point in image-pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,12 +34,14 @@ impl fmt::Display for FrameError {
     }
 }
 
-/// An owned RGB image buffer (8-bit per channel, no padding).
+/// An RGB image buffer (8-bit per channel, no padding). A clone shares the
+/// pixels, so that a tracker can keep the pictures it needs to look back at;
+/// drawing on one of the two copies them first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     width: u32,
     height: u32,
-    rgb: Vec<u8>,
+    rgb: Arc<Vec<u8>>,
 }
 
 impl Frame {
@@ -54,7 +57,11 @@ impl Frame {
                 actual: rgb.len(),
             });
         }
-        Ok(Self { width, height, rgb })
+        Ok(Self {
+            width,
+            height,
+            rgb: Arc::new(rgb),
+        })
     }
 
     /// A frame from one RGB triple per position, `pixel(i)` for position `i`
@@ -68,7 +75,11 @@ impl Frame {
         let rgb = (0..width as usize * height as usize)
             .flat_map(pixel)
             .collect();
-        Self { width, height, rgb }
+        Self {
+            width,
+            height,
+            rgb: Arc::new(rgb),
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -103,9 +114,7 @@ impl Frame {
             return;
         }
         let idx = (y as usize * self.width as usize + x as usize) * 3;
-        self.rgb[idx] = rgb[0];
-        self.rgb[idx + 1] = rgb[1];
-        self.rgb[idx + 2] = rgb[2];
+        Arc::make_mut(&mut self.rgb)[idx..idx + 3].copy_from_slice(&rgb);
     }
 }
 

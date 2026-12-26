@@ -356,13 +356,12 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         color_tracker_config: tracking::color_tracker_config(args.tuning.clone()),
     });
 
-    // Headless: no UI to place a new seed on NeedsReseed. Best-effort
-    // auto-recovery instead of giving up: resume from the last known
-    // position at the frame the session paused on. This is a worse seed
-    // than a human would pick (no re-examination of the frame), but it lets
-    // a single CLI run produce a full path + honest reseed-event count for
-    // judging tracker quality end-to-end, rather than truncating the run at
-    // the first loss.
+    // Headless: no UI to click on the bar on NeedsReseed. Instead of giving
+    // up, let the worker search on around the last place the bar was seen
+    // at. A human would often have found it earlier, but this way a single
+    // CLI run covers the whole video, with an honest count of the losses a
+    // click would have been needed for, rather than truncating the run at
+    // the first one.
     let mut run_state = tracking::TrackingRunState::started();
     let mut reseed_events: u64 = 0;
     // recv() Err means the worker thread exited without sending Done/Error.
@@ -379,34 +378,13 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
             break;
         }
         if needs_reseed {
-            // 10.9: resume at the *current* paused frame
-            // (`last_frame_index`, now sourced from
-            // `TrackingSession::frame_index()` rather than the last
-            // recorded sample) using the last *tracked* (not
-            // coasted/interpolated) position -- `last_tracked_position`
-            // (10.2) -- rather than `last_position`, which during a gap is
-            // wherever the linear interpolation toward coasted-garbage last
-            // landed (e.g. the rack, y=12). Reseeding onto interpolated
-            // garbage was silently producing a worse-than-nothing new seed;
-            // reseeding at a stale frame index was worse still: it fed the
-            // same already-recorded frame back into `reseed` on every
-            // iteration, which (before the `TrackingSession::reseed`
-            // monotonic-samples fix) minted duplicate/regressing samples
-            // and effectively never advanced past that frame.
-            let (Some(idx), Some(pos)) =
-                (run_state.last_frame_index, run_state.last_tracked_position)
-            else {
-                break; // shouldn't happen: Progress always sets both once tracking has started
-            };
             reseed_events += 1;
             tracing::warn!(
-                video_frame_index = idx,
-                x = pos.x,
-                y = pos.y,
+                video_frame_index = run_state.last_frame_index,
                 reseed_events,
-                "headless auto-resume: reseeding from last *tracked* position"
+                "bar lost: searching on without a click"
             );
-            handle.resume(idx, pos);
+            handle.search_on();
         }
     }
 
@@ -417,7 +395,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
     // distinctly from a normal reseed-recovery completion: this is the
     // honest "the run gave up, here's what it saw before that" case the
     // audit asked for (F4/F5), not "tracked cleanly to the end".
-    if run_state.session_state == Some(tracker_core::SessionState::Lost) {
+    if run_state.gave_up() {
         eprintln!(
             "warning: tracking lost the object at frame {} (sustained low identity confidence) \
              and stopped rather than auto-resuming from an untrustworthy position; \
@@ -570,11 +548,7 @@ pub fn run_track(args: TrackArgs) -> Result<(), CliError> {
         overlay_path.display(),
     );
 
-    let gave_up = run_state.session_state == Some(tracker_core::SessionState::Lost);
-    let gaps = bar_path.gaps().len() as u64;
-    let path = bar_path.points();
-    let found_reps = metrics.len();
-    for warning in run_warnings(&seed, path, found_reps, gaps, reseed_events, gave_up) {
+    for warning in run_warnings(&seed, &bar_path, metrics.len(), run_state.gave_up()) {
         println!("{warning}");
     }
 
@@ -1367,12 +1341,21 @@ mod tests {
 
     #[test]
     fn only_an_automatic_run_warns_that_the_bar_was_lost() {
+        use tracker_core::{BarPath, Gap, Sample, Timebase};
+        let seen = Sample {
+            frame_index: 9,
+            position: Point::new(1.0, 1.0),
+            source: Source::Tracked,
+            confidence: None,
+        };
+        let gaps = [Gap { start: 1, end: 2 }, Gap { start: 5, end: 8 }];
+        let path = BarPath::new(&[seen], &gaps, Timebase::new(30, 1).unwrap(), 0);
         assert_eq!(
-            run_warnings(&auto_seed(), &[], 0, 1, 3, false),
-            ["The bar was lost 3 times. Check the path against the video."]
+            run_warnings(&auto_seed(), &path, 0, false),
+            ["The bar was lost 2 times. Check the path against the video."]
         );
         let manual = ResolvedSeed::manual(0, Point::new(1.0, 1.0));
-        assert!(run_warnings(&manual, &[], 0, 1, 3, false).is_empty());
+        assert!(run_warnings(&manual, &path, 0, false).is_empty());
     }
 
     #[test]

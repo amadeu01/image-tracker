@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, Point};
+use tracker_core::{BarPath, LiftClassification, LiftHint, LiftType, PathPoint, Point};
 
 use super::CliError;
 use crate::frame_cache::FrameDecoder;
@@ -90,10 +90,8 @@ impl ResolvedSeed {
 /// nothing to add.
 pub fn run_warnings(
     seed: &ResolvedSeed,
-    path: &[PathPoint],
+    path: &BarPath,
     reps: usize,
-    gaps: u64,
-    reseeds: u64,
     gave_up: bool,
 ) -> Vec<String> {
     let Some(auto) = &seed.auto else {
@@ -104,11 +102,11 @@ pub fn run_warnings(
         hint: auto.hint,
         reason: auto.lift_reason.clone(),
     };
-    let app = crate::prepass::lift_after_tracking(before, path, auto.detected_plate_px);
+    let app = crate::prepass::lift_after_tracking(before, path.points(), auto.detected_plate_px);
     let no_reps = (seed.lift_chosen && reps == 0)
         .then(|| no_reps_note(seed.lift, app.lift))
         .flatten();
-    [lost_bar_note(gaps, reseeds, gave_up), no_reps]
+    [lost_bar_note(path, gave_up), no_reps]
         .into_iter()
         .flatten()
         .collect()

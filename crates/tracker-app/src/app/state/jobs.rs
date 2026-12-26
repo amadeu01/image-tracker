@@ -319,9 +319,9 @@ impl AppState {
             && self.settings.auto_resume_on_loss
             && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
         {
-            // Mirror `cli::run_track`'s recovery loop so brief blurs/occlusions
-            // don't stall a full-video GUI run forever awaiting manual clicks.
-            self.auto_resume_from_last_tracked("auto-resumed");
+            // As `cli::run_track` does, so that a loss doesn't stall a full-video
+            // GUI run forever awaiting manual clicks.
+            self.search_on();
         }
         if finished {
             self.bar_path = self.tracking_run.bar_path.clone();
@@ -525,7 +525,7 @@ impl AppState {
             return;
         };
         if let Job::Tracking { handle, paused } = &mut self.job {
-            handle.resume(seed.frame_index, seed.position);
+            handle.reseed(seed.frame_index, seed.position);
             if *paused {
                 handle.unpause();
                 *paused = false;
@@ -542,49 +542,28 @@ impl AppState {
         );
     }
 
-    /// Whether a `NeedsReseed`-paused run can continue directly from the last
-    /// known tracked position without manually clicking a new seed.
-    pub fn can_continue_from_last_position(&self) -> bool {
-        self.is_awaiting_reseed()
-            && self.tracking_run.last_frame_index.is_some()
-            && self.tracking_run.last_tracked_position.is_some()
-    }
-
-    /// Resumes a `NeedsReseed`-paused run using the last tracked position on
-    /// the paused frame (the same recovery `cli::run_track` performs).
-    pub fn continue_tracking_from_last_position(&mut self) {
-        if !self.can_continue_from_last_position() {
+    /// Lets a run that waits for a click on the lost bar go on without one: it
+    /// looks around the last place the bar was seen at until it finds it or the
+    /// video ends, and does not ask again before that. No-op if no run waits.
+    pub fn search_on(&mut self) {
+        if !self.is_awaiting_reseed() {
             return;
         }
-        self.auto_resume_from_last_tracked("continued");
-    }
-
-    fn auto_resume_from_last_tracked(&mut self, verb: &str) {
-        let (Some(idx), Some(pos)) = (
-            self.tracking_run.last_frame_index,
-            self.tracking_run.last_tracked_position,
-        ) else {
-            return;
-        };
         let Job::Tracking { handle, paused } = &mut self.job else {
             return;
         };
-        tracing::warn!(
-            video_frame_index = idx,
-            x = pos.x,
-            y = pos.y,
-            "{verb} tracking from last tracked position"
-        );
-        handle.resume(idx, pos);
+        handle.search_on();
         if *paused {
             handle.unpause();
             *paused = false;
         }
         self.tracking_run.session_state = Some(tracker_core::SessionState::Tracking);
         self.mode = Mode::ViewOnly;
+        let frame = self.tracking_run.last_frame_index.unwrap_or_default();
+        tracing::warn!(video_frame_index = frame, "bar lost: searching on");
         self.push_event(
             EventLevel::Warn,
-            format!("{verb} @ frame {idx} from last tracked position"),
+            format!("bar lost, searching on @ frame {frame}"),
         );
     }
 
@@ -717,7 +696,7 @@ mod tests {
     use crate::app::guidance::GuidanceAction;
     use crate::app::state::WorkflowStep;
     use crate::export_job::ExportMessage;
-    use crate::tracking::TrackingMessage;
+    use crate::tracking::{ReseedCommand, TrackingMessage};
 
     #[test]
     fn poll_tracking_done_populates_results_and_starts_export() {
@@ -790,7 +769,7 @@ mod tests {
     fn reseed_at(state: &mut AppState, frame: i64) {
         state.set_frame(frame);
         state.set_mode(Mode::PlacingSeed);
-        state.place_seed(tracker_core::Point::new(2.0, 2.0));
+        state.place_seed(tracker_core::Point::new(20.0, 20.0));
     }
 
     fn poll_until_the_run_ends(state: &mut AppState) {
@@ -810,6 +789,36 @@ mod tests {
             state.suggested_tracker(),
             Some(tracker_core::TrackerKind::Color)
         );
+    }
+
+    /// The tracker learns what was clicked. To search on is not a click, and says
+    /// nothing about where the bar is.
+    #[test]
+    fn only_a_click_is_sent_as_one() {
+        let mut state = state_with_active_run();
+        let (_messages, from_worker) = std::sync::mpsc::channel();
+        let (to_worker, commands) = std::sync::mpsc::channel();
+        state.job = Job::Tracking {
+            handle: TrackingHandle::from_channels(from_worker, to_worker),
+            paused: false,
+        };
+        let lost_at = |state: &mut AppState, frame: u64| {
+            state.tracking_run.session_state = Some(tracker_core::SessionState::NeedsReseed);
+            state.tracking_run.last_frame_index = Some(frame);
+        };
+        state.search_on();
+        lost_at(&mut state, 5);
+        state.search_on();
+        state.search_on();
+        lost_at(&mut state, 6);
+        reseed_at(&mut state, 6);
+
+        let sent: Vec<_> = commands.try_iter().collect();
+        let click = ReseedCommand::Click {
+            video_frame_index: 6,
+            position: tracker_core::Point::new(20.0, 20.0),
+        };
+        assert_eq!(sent, [ReseedCommand::SearchOn, click]);
     }
 
     #[test]
@@ -972,10 +981,9 @@ mod tests {
     fn auto_resume_on_loss_defaults_to_true_and_continue_is_gated_on_needs_reseed() {
         let mut state = state_with_active_run();
         assert!(state.settings().auto_resume_on_loss);
-        assert!(
-            !state.can_continue_from_last_position(),
-            "not paused for reseed yet"
-        );
+        let events = state.events.len();
+        state.search_on();
+        assert_eq!(state.events.len(), events, "not paused for reseed yet");
         state
             .tracking_run
             .apply(tracking::TrackingMessage::Progress {
@@ -992,9 +1000,9 @@ mod tests {
                 source: tracker_core::Source::Interpolated,
                 state: tracker_core::SessionState::NeedsReseed,
             });
-        assert!(state.can_continue_from_last_position());
+        assert!(state.is_awaiting_reseed());
         state.set_mode(Mode::PlacingSeed);
-        state.continue_tracking_from_last_position();
+        state.search_on();
         assert_eq!(state.mode(), Mode::ViewOnly);
         assert!(
             !state.is_awaiting_reseed(),
@@ -1005,7 +1013,40 @@ mod tests {
             .back()
             .unwrap()
             .message
-            .contains("continued @ frame 10"));
+            .contains("searching on @ frame 10"));
+    }
+
+    /// A bar that stays lost is lost once, however long the run looks for it.
+    #[test]
+    fn a_long_loss_is_one_entry_everywhere() {
+        let mut state = state_with_active_run();
+        assert!(state.settings().auto_resume_on_loss, "the default");
+        let tx = start_run(&mut state);
+        let told = |frame, source, session| TrackingMessage::Progress {
+            video_frame_index: frame,
+            position: tracker_core::Point::new(1.0, 1.0),
+            source,
+            state: session,
+        };
+        use tracker_core::{SessionState as S, Source::Interpolated, Source::Tracked};
+        tx.send(told(4, Tracked, S::Tracking)).unwrap();
+        for frame in 5..=60 {
+            let waits = if frame == 10 {
+                S::NeedsReseed
+            } else {
+                S::Tracking
+            };
+            tx.send(told(frame, Interpolated, waits)).unwrap();
+            state.poll_tracking();
+            assert!(!state.is_awaiting_reseed(), "goes on by itself");
+        }
+        let run = &state.tracking_run;
+        assert_eq!((run.gap_count, run.reseed_count), (1, 1));
+        assert_eq!(state.lost_moments(), [5]);
+        let warnings = state.events.iter();
+        let warnings: Vec<_> = warnings.filter(|e| e.level == EventLevel::Warn).collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.contains("searching on @ frame 10"));
     }
 
     #[test]

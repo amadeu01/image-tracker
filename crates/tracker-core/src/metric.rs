@@ -58,6 +58,26 @@ impl CorrelationMetric for Zncc {
     }
 }
 
+/// How many sums run side by side over a window. One sum of floats has to be made
+/// in order, value by value; several can be made at once, which is what the time
+/// of a tracking run hangs on.
+const LANES: usize = 8;
+
+/// Calls `add` with every pair of values and the lane that it belongs to.
+#[inline]
+fn in_lanes(a_row: &[f64], b_row: &[f32], mut add: impl FnMut(usize, f64, f32)) {
+    let (a_blocks, a_rest) = a_row.as_chunks::<LANES>();
+    let (b_blocks, b_rest) = b_row.as_chunks::<LANES>();
+    for (a, b) in a_blocks.iter().zip(b_blocks) {
+        for lane in 0..LANES {
+            add(lane, a[lane], b[lane]);
+        }
+    }
+    for (lane, (&a, &b)) in a_rest.iter().zip(b_rest).enumerate() {
+        add(lane, a, b);
+    }
+}
+
 /// Precomputed zero-mean, unit-L2-norm template for fast repeated ZNCC
 /// evaluation over strided candidate windows inside an ROI plane.
 ///
@@ -126,20 +146,21 @@ impl PreparedZncc {
         let side = self.side;
         let n = (side * side) as f64;
         let b0 = plane[top_left_y * stride + top_left_x] as f64;
-        let mut sum_d = 0.0;
-        let mut sum_dd = 0.0;
-        let mut dot = 0.0;
+        let mut sum_d = [0.0; LANES];
+        let mut sum_dd = [0.0; LANES];
+        let mut dot = [0.0; LANES];
         for row in 0..side {
             let p_start = (top_left_y + row) * stride + top_left_x;
             let p_row = &plane[p_start..p_start + side];
             let a_row = &self.normalized[row * side..(row + 1) * side];
-            for col in 0..side {
-                let d = p_row[col] as f64 - b0;
-                sum_d += d;
-                sum_dd += d * d;
-                dot += a_row[col] * d;
-            }
+            in_lanes(a_row, p_row, |lane, a, p| {
+                let d = p as f64 - b0;
+                sum_d[lane] += d;
+                sum_dd[lane] += d * d;
+                dot[lane] += a * d;
+            });
         }
+        let [sum_d, sum_dd, dot] = [sum_d, sum_dd, dot].map(|lanes| lanes.iter().sum::<f64>());
         let var_b = sum_dd - (sum_d * sum_d) / n;
         if var_b <= 0.0 {
             return (0.0, b0, 0.0);
@@ -164,16 +185,16 @@ impl PreparedZncc {
             return 0.0;
         }
         let side = self.side;
-        let mut dot = 0.0;
+        let mut dot = [0.0; LANES];
         for row in 0..side {
             let p_start = (top_left_y + row) * stride + top_left_x;
             let p_row = &plane[p_start..p_start + side];
             let a_row = &self.normalized[row * side..(row + 1) * side];
-            for col in 0..side {
-                dot += a_row[col] * (p_row[col] as f64 - b0);
-            }
+            in_lanes(a_row, p_row, |lane, a, p| {
+                dot[lane] += a * (p as f64 - b0);
+            });
         }
-        (dot * inv_std_b).clamp(-1.0, 1.0)
+        (dot.iter().sum::<f64>() * inv_std_b).clamp(-1.0, 1.0)
     }
 }
 
@@ -303,5 +324,34 @@ mod tests {
         let (const_score, _, _) = const_tpl.score_window_with_stats(&plane, width, 1, 1);
         assert_eq!(const_score, 0.0);
         assert!(!const_score.is_nan());
+    }
+
+    /// The size the app uses: wider than the sums run side by side, and not by a
+    /// whole number of times.
+    #[test]
+    fn a_wide_window_scores_the_same_as_two_patches() {
+        const SIDE: usize = 25;
+        const WIDTH: usize = 28;
+        let plane: Vec<f32> = (0..WIDTH * WIDTH)
+            .map(|i| ((i * 37 + (i / WIDTH) * 19) % 251) as f32)
+            .collect();
+        let window = |left: usize, top: usize| -> Vec<f32> {
+            let rows = plane.as_chunks::<WIDTH>().0.iter().skip(top).take(SIDE);
+            rows.flat_map(|row| &row[left..left + SIDE])
+                .copied()
+                .collect()
+        };
+        let template = PreparedZncc::from_values(SIDE, &window(1, 2));
+        let patch = |left, top| Patch::from_values(12, window(left, top)).unwrap();
+        for (left, top) in [(1, 2), (0, 0), (3, 3), (2, 1)] {
+            let expected = Zncc.score(&patch(1, 2), &patch(left, top)).unwrap();
+            let (score, b0, inv_std_b) = template.score_window_with_stats(&plane, WIDTH, left, top);
+            let dot_only = template.score_window_dot_only(&plane, WIDTH, left, top, b0, inv_std_b);
+            assert!((score - expected).abs() < 1e-12, "{score} and {expected}");
+            assert!(
+                (dot_only - expected).abs() < 1e-12,
+                "{dot_only} and {expected}"
+            );
+        }
     }
 }

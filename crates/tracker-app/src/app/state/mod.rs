@@ -876,7 +876,7 @@ mod tests {
         assert_eq!(event.level, EventLevel::Info);
         assert!(event.message.contains("opened"));
         assert!(event.message.contains("new-video.mp4"));
-        assert!(event.message.contains("4x4"));
+        assert!(event.message.contains("160x160"));
         assert!(event.message.contains("30/1"));
     }
 

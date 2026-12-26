@@ -18,6 +18,9 @@ use super::state::AppState;
 use super::theme;
 use crate::tracking::TrackerSelection;
 
+/// What the box is called that lets a run go on without asking for the lost bar.
+pub(super) const AUTO_RESUME_LABEL: &str = "Auto-resume on brief loss";
+
 /// User-facing education copy (task 14.2). Tooltips are one or two clauses;
 /// the `EXPLAIN_*` paragraphs (1–3 sentences) back the "What do these do?"
 /// collapsible and are condensed from docs/theory.md §7's ELI5 sections —
@@ -61,9 +64,9 @@ pub mod education {
         "Velocity loss (vs rep 1) at which the Results header recommends \
          stopping the set (5–40%, default 20%).";
     pub const TIP_AUTO_RESUME: &str =
-        "Automatically recover from brief tracking losses using the last \
-         tracked position (same as the CLI), instead of pausing for a manual \
-         reseed click.";
+        "When the bar is lost, look for it around the last place it was \
+         seen at until it is found (same as the CLI), instead of pausing \
+         for a click on it.";
 
     // -- Tooltips: benchmark -------------------------------------------
     pub fn tip_test_strategies() -> String {
@@ -264,7 +267,7 @@ pub fn tracking_settings_section(ui: &mut egui::Ui, state: &mut AppState) {
                 if ui
                     .checkbox(
                         &mut state.settings_mut().auto_resume_on_loss,
-                        "Auto-resume on brief loss",
+                        AUTO_RESUME_LABEL,
                     )
                     .on_hover_text(education::TIP_AUTO_RESUME)
                     .changed()
@@ -508,7 +511,41 @@ fn advanced_tuning_row_f64(
 
 #[cfg(test)]
 mod tests {
+    use super::super::state::test_support::{meta, paint};
     use super::education::*;
+    use super::*;
+
+    /// The card about a lost bar sends people here, to a box with this name.
+    #[test]
+    fn the_box_that_the_card_names_is_in_the_tracking_settings() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let mut state = AppState::new("x.mp4".into(), meta(Some(30)));
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| tracking_settings_section(ui, &mut state));
+        };
+        let find = |painted: &[(String, egui::Pos2)], text: &str| {
+            painted.iter().find(|(t, _)| t == text).map(|(_, at)| *at)
+        };
+        let closed = paint(&ctx, &mut draw, vec![]);
+        assert_eq!(find(&closed, AUTO_RESUME_LABEL), None);
+        let header = find(&closed, "Tracking settings").expect("the section");
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            paint(
+                &ctx,
+                &mut draw,
+                vec![egui::Event::PointerMoved(header), click],
+            );
+        }
+        let open = paint(&ctx, &mut draw, vec![]);
+        assert!(find(&open, AUTO_RESUME_LABEL).is_some(), "{open:?}");
+    }
 
     /// Every education const, so coverage checks can't silently rot when
     /// copy is added or renamed.

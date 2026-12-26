@@ -79,7 +79,10 @@ the background; the window stays responsive.
 
 While the search runs, Track and the benchmark are refused. While a track is
 running or paused by you, clicking a new seed is refused too; after the
-tracker loses the bar (the reseed prompt) a click is accepted as before.
+tracker loses the bar (the reseed prompt) a click is accepted as before, but not
+closer to the edge of the picture than the patch reaches (12 px by default): the
+tracker can't learn from less than a whole patch, so the card says so and waits
+for another click.
 
 **Yes, that's my bar** is offered only while the proposed bar is in view; after scrubbing,
 zooming or panning away, **Show the bar** brings it back.
@@ -121,7 +124,7 @@ Flags:
 | `--search-radius N` | no | Search-window radius override around the predicted position, for the Template and Color trackers. Left unset, Template uses `30` and Color `25`; Circle ignores it. |
 | `--min-score F` | no | Minimum correlation score to accept a match (default `0.4`). |
 | `--update-threshold F` | no | Score above which the tracker refreshes its adaptive template (default `0.7`). |
-| `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto against drift, default `0.3`). |
+| `--anchor-floor F` | no | Minimum score against the immutable original Seed patch required for a candidate to be eligible (anchor veto; off by default, `-1`: it also rejects a bar that has turned). |
 | `--coast-limit N` | no | Consecutive misses tolerated before pausing (`NeedsReseed`, default `5`). |
 | `--reacquire-min-score F` | no | Stricter mid-gap match score required to close an open gap and reacquire (default `0.5`). Template tracker only (this flag and its GUI slider): Color and Circle scores are on a different scale. |
 | `--cal x1,y1,x2,y2` | no | Two calibration pixel points (e.g. both edges of a plate). |
@@ -130,9 +133,13 @@ Flags:
 When calibration is given, velocity/rep output is in m/s and meters instead
 of px/s and pixels.
 
-Headless runs have no UI to place a new seed if the tracker loses the bar, so
-`track` auto-resumes from the last known tracked position on every `NeedsReseed`
-pause and counts the reseed events, rather than stopping the run.
+Headless runs have no UI to click on the bar if the tracker loses it, so on a
+`NeedsReseed` pause `track` searches on around the last known tracked position,
+until it finds the bar or the video ends, rather than stopping the run. The
+pictures in between have no row in the files. The summary counts every such loss
+once, however long it is: "N gap(s), M reseed event(s) needed" are N losses, of
+which M were too long to fill in. For a run without `--seed` it also says how
+often the bar was lost, and whether it was found again after the last time.
 
 Output written to `--out/<video-stem>.{csv,json,overlay.mp4}`,
 `--out/<video-stem>.reps.{csv,json}` and `--out/<video-stem>.run.json`.
@@ -457,17 +464,21 @@ result.
 5. **Track** — click "Track the set" on the card, or "Track".
    *Expected*: a live crosshair follows the bar frame by frame and the card
    counts the reps so far; the events under "Technical details" get entries
-   (tracking started, any reseed pauses/resumes). At the end the card gives the
+   (tracking started, the bar lost). At the end the card gives the
    number of reps and the time, or the first thing to check. If the files can't
    be written it says so and offers another folder.
 6. **Occlusion / reseed** — use a clip known to lose tracking. By default
-   tracking continues by itself from the last tracked position.
-   *Expected*: the events list logs "auto-resumed" and the run goes on. Then
-   untick "Auto-resume on brief loss" (Tracking settings) and track again.
+   the app searches on by itself around the last tracked position.
+   *Expected*: the events list logs "bar lost, searching on" once for each loss
+   and the run goes on. Then untick "Auto-resume on brief loss" (Tracking
+   settings) and track again.
    *Expected*: tracking pauses and the card says "The bar is lost at M:SS.s". A
-   click on the bar in that picture goes on at once; "Search on" goes on
-   without a click, "Finish here" keeps what there is. The timeline marks the
-   place with "Bar lost".
+   click on the bar in that picture goes on at once, unless it is too close to
+   the edge of the picture, which the card then says. "Search on" goes on without
+   a click, and does not ask again until the bar was found; "Finish here" keeps
+   what there is. The timeline marks the place with "Bar lost". A click tells the
+   tracker what the bar looks like now, but it can lose it again. If the bar was
+   not found again after the last loss, the card about the results says so.
 7. **CLI track** — run the headless command from a terminal, e.g.:
 
    ```bash

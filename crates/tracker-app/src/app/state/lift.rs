@@ -10,7 +10,6 @@ use super::{AppState, EventLevel, Job, Mode, Seed};
 use crate::counting_start::counting_starts_late;
 use crate::lift_choice::{lift_label, plain_reason};
 use crate::run_info::{self, RunInfo};
-use crate::run_notes::times_lost;
 use tracker_core::{LiftClassification, LiftHint, LiftType, PathPoint, SeedProposal};
 
 /// What the automatic search said about the proposal that gave the Seed.
@@ -176,22 +175,6 @@ impl AppState {
         counting_starts_late(frame, self.metadata.fps_num, self.metadata.fps_den).then_some(frame)
     }
 
-    /// How often the bar was lost on the way to the results on screen.
-    pub fn times_lost(&self) -> u64 {
-        self.results.as_ref().map_or(0, |results| {
-            let quality = &results.quality;
-            times_lost(quality.gap_count, quality.reseed_count, self.ended_lost())
-        })
-    }
-
-    /// Whether the run on screen was finished while it waited for a click on
-    /// the lost bar. A run in the window never ends with `SessionState::Lost`,
-    /// which the sessions it uses do not look for.
-    pub fn ended_lost(&self) -> bool {
-        self.results.is_some()
-            && self.tracking_run.session_state == Some(tracker_core::SessionState::NeedsReseed)
-    }
-
     /// The other lift that the tracked path looks like, for a chosen lift that
     /// found no reps. Only one that starts the other way round: that is what
     /// can turn no reps into some.
@@ -276,7 +259,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::test_support::{
-        card, deadlift_bar_path, dummy_tracking_handle, meta, rendered_text, TempVideo,
+        card, deadlift_bar_path, dummy_tracking_handle, meta, rendered_text, sample, TempVideo,
     };
     use super::*;
     use crate::prepass_job::{PrepassHandle, PrepassMessage};
@@ -455,13 +438,18 @@ mod tests {
         search(&mut state, proposal(LiftType::Deadlift, None));
         state.confirm_proposal().unwrap();
         finish_run(&mut state);
-        state.results.as_mut().unwrap().quality.reseed_count = 3;
-        assert_eq!(state.times_lost(), 3);
-        let problems = card(&mut state).problems();
-        assert!(problems.contains(&"Look at 3 moments".to_string()));
+        let samples = [sample(0, 0.0, 0.0, tracker_core::Source::Tracked)];
+        let gaps = [1, 4, 6].map(|f| tracker_core::Gap { start: f, end: f });
+        let timebase = tracker_core::Timebase::new(30, 1).unwrap();
+        let path = tracker_core::BarPath::new(&samples, &gaps, timebase, 0);
+        state.results.as_mut().unwrap().bar_path = path;
+        // The card counts the marks on the timeline.
+        assert_eq!(state.lost_moments(), [1, 4, 6]);
+        let lost = "Look at 3 moments".to_string();
+        assert!(card(&mut state).problems().contains(&lost));
         // From a Seed placed by hand too.
         state.run_start.as_mut().unwrap().answer = None;
-        assert_eq!(state.times_lost(), 3);
+        assert!(card(&mut state).problems().contains(&lost));
     }
 
     #[test]
@@ -558,14 +546,7 @@ mod tests {
         let timebase = tracker_core::Timebase::new(30, 1).unwrap();
         let samples: Vec<_> = path
             .iter()
-            .map(|p| {
-                super::super::test_support::sample(
-                    p.frame_index,
-                    p.position.x,
-                    p.position.y,
-                    p.source,
-                )
-            })
+            .map(|p| sample(p.frame_index, p.position.x, p.position.y, p.source))
             .collect();
         let bar_path = tracker_core::BarPath::new(&samples, &[], timebase, 0);
         tx.send(tracking::TrackingMessage::Done(bar_path)).unwrap();
@@ -676,9 +657,7 @@ mod tests {
         }
         let samples: Vec<_> = (0u64..)
             .zip(ys)
-            .map(|(i, y)| {
-                super::super::test_support::sample(i, 100.0, y, tracker_core::Source::Tracked)
-            })
+            .map(|(i, y)| sample(i, 100.0, y, tracker_core::Source::Tracked))
             .collect();
         let timebase = tracker_core::Timebase::new(30, 1).unwrap();
         tracker_core::BarPath::new(&samples, &[], timebase, 0)

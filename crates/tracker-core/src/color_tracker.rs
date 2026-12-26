@@ -348,6 +348,12 @@ impl Tracker for ColorTracker {
     fn step(&mut self, frame: &Frame, track: &Track, dt: f64) -> StepOutcome {
         ColorTracker::step(self, frame, track, dt)
     }
+
+    fn clicked(&mut self, frame: &Frame, position: Point) {
+        if let Ok(fresh) = Self::at_seed(frame, position, self.config.clone()) {
+            *self = fresh;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -431,6 +437,25 @@ mod tests {
             }
             StepOutcome::Miss => panic!("expected Found"),
         }
+    }
+
+    /// The model is the color of what was clicked last.
+    #[test]
+    fn a_clicked_blob_of_another_color_is_followed() {
+        let blob = |color| frame_with_blob(40, 40, [128, 128, 128], Some((14, 14, 12, color)));
+        let (red, blue) = (blob([255, 0, 0]), blob([0, 0, 255]));
+        let click = Point::new(20.0, 20.0);
+        let mut tracker = ColorTracker::at_seed(&red, click, plain_config()).unwrap();
+        let finds = |tracker: &mut ColorTracker, frame: &Frame| {
+            let outcome = tracker.step(frame, &Track::new(click), 1.0);
+            matches!(outcome, StepOutcome::Found { .. })
+        };
+        assert!(finds(&mut tracker, &red) && !finds(&mut tracker, &blue));
+        tracker.clicked(&blue, click);
+        assert!(finds(&mut tracker, &blue) && !finds(&mut tracker, &red));
+        // Half of what was clicked here is outside the picture.
+        tracker.clicked(&red, Point::new(0.0, 0.0));
+        assert!(finds(&mut tracker, &blue));
     }
 
     #[test]

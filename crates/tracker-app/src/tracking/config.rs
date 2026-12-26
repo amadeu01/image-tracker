@@ -4,7 +4,7 @@
 
 use tracker_core::tuning::rep_segmentation_config;
 use tracker_core::{
-    Calibration, CircleTracker, ColorTracker, Frame, RepSegmentationConfig, StepOutcome,
+    Calibration, CircleTracker, ColorTracker, Frame, Point, RepSegmentationConfig, StepOutcome,
     TemplateTracker, Track, Tracker,
 };
 
@@ -69,7 +69,7 @@ impl std::str::FromStr for TrackerSelection {
 /// which.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnyTracker {
-    Template(TemplateTracker),
+    Template(Box<TemplateTracker>),
     Color(ColorTracker),
     Circle(CircleTracker),
 }
@@ -80,6 +80,30 @@ impl Tracker for AnyTracker {
             AnyTracker::Template(t) => t.step(frame, track, dt),
             AnyTracker::Color(t) => t.step(frame, track, dt),
             AnyTracker::Circle(t) => t.step(frame, track, dt),
+        }
+    }
+
+    fn has_seen(&self, frame: &Frame) -> bool {
+        match self {
+            AnyTracker::Template(t) => t.has_seen(frame),
+            AnyTracker::Color(t) => t.has_seen(frame),
+            AnyTracker::Circle(t) => t.has_seen(frame),
+        }
+    }
+
+    fn clicked(&mut self, frame: &Frame, position: Point) {
+        match self {
+            AnyTracker::Template(t) => t.clicked(frame, position),
+            AnyTracker::Color(t) => t.clicked(frame, position),
+            AnyTracker::Circle(t) => t.clicked(frame, position),
+        }
+    }
+
+    fn refused(&mut self) {
+        match self {
+            AnyTracker::Template(t) => t.refused(),
+            AnyTracker::Color(t) => t.refused(),
+            AnyTracker::Circle(t) => t.refused(),
         }
     }
 }
@@ -98,5 +122,49 @@ mod rep_config_tests {
             Some(0.225)
         );
         assert_eq!(rep_config(Some(&cal), None).plate_size(), None);
+    }
+}
+
+#[cfg(test)]
+mod any_tracker_tests {
+    use super::*;
+    use tracker_core::{Point, TemplateTrackerConfig};
+
+    /// The session asks `AnyTracker`, not the tracker in it, whether a picture
+    /// is a repeated one.
+    #[test]
+    fn a_picture_the_tracker_has_seen_is_known() {
+        let picture = |light: u8| Frame::new(20, 20, vec![light; 20 * 20 * 3]).unwrap();
+        let config = TemplateTrackerConfig::builder().build();
+        let tracker = TemplateTracker::new(&picture(9), Point::new(10.0, 10.0), config).unwrap();
+        let tracker = AnyTracker::Template(Box::new(tracker));
+        assert!(tracker.has_seen(&picture(9)));
+        assert!(!tracker.has_seen(&picture(8)));
+    }
+
+    /// The same goes for a click and for a match that did not count.
+    #[test]
+    fn what_was_clicked_and_what_was_refused_reach_the_tracker() {
+        let square = |left: usize| {
+            let light = |i: usize| match (i % 40, i / 40) {
+                (x, 8..=12) if (left..left + 5).contains(&x) => 220,
+                _ => 20,
+            };
+            let pixels = (0..40 * 20).flat_map(|i| [light(i); 3]);
+            Frame::new(40, 20, pixels.collect()).unwrap()
+        };
+        let seed = Point::new(10.0, 10.0);
+        let config = TemplateTrackerConfig::builder().build();
+        let tracker = TemplateTracker::new(&square(8), seed, config).unwrap();
+        let mut tracker = AnyTracker::Template(Box::new(tracker));
+
+        let outcome = tracker.step(&square(11), &Track::new(seed), 0.1);
+        assert!(matches!(outcome, StepOutcome::Found { .. }));
+        assert!(tracker.has_seen(&square(11)));
+        tracker.refused();
+        assert!(tracker.has_seen(&square(8)));
+
+        tracker.clicked(&square(28), Point::new(30.0, 10.0));
+        assert!(tracker.has_seen(&square(28)));
     }
 }

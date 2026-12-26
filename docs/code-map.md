@@ -96,8 +96,8 @@ correct, not confusion (architecture.md §4).
 | Strength training (VBT) | Rep, eccentric/concentric, depth, mean/peak velocity, velocity loss | `rep.rs`, `rep_metrics.rs`, `velocity.rs` |
 
 **Standard terms** (ZNCC, jitter, drift, ground truth, calibration) any CV
-engineer knows — no glossary needed. **Project-local coinages** (anchor veto,
-NeedsReseed, Lost, coasting, Marker Color Advisor) are defined in CONTEXT.md —
+engineer knows — no glossary needed. **Project-local coinages**
+(NeedsReseed, Lost, coasting, Marker Color Advisor) are defined in CONTEXT.md —
 if you'd have to explain it to a CV hire, it lives there.
 
 ---
@@ -121,7 +121,8 @@ stateDiagram-v2
     Tracking --> Tracking: Found accepted
     Tracking --> Tracking: Miss - short gap, coast + interpolate
     Tracking --> NeedsReseed: gap exceeds coast_limit - bar MISSING
-    NeedsReseed --> Tracking: reseed - new position supplied
+    NeedsReseed --> Tracking: reseed - a click on the bar
+    NeedsReseed --> Tracking: search on - same gap, no new position
     NeedsReseed --> [*]: user Stop - Done with partial BarPath
     Tracking --> [*]: Lost - sustained low confidence, bar WRONG, opt-in
     Tracking --> [*]: video EOF - Done with full BarPath
@@ -137,7 +138,7 @@ most common point of confusion (PLAN 17.4b):
 | **What went wrong** | bar is **missing** (occlusion, blur, left frame) | bar is **wrong** (tracker confidently on the rack/mirror) |
 | **Tracker has a position?** | no — the search found nothing | yes — but its anchor confidence is untrustworthy |
 | **Trigger** | `miss_count > coast_limit` (a gap outlasts the coast budget) | `identity_confidence < lost_confidence` for `sustained_suspect_limit` frames in a row |
-| **What it does** | **pauses**, waits for a reseed, run continues | **terminates** the run, emits the partial `BarPath` |
+| **What it does** | **pauses**, waits for a click or to search on, run continues | **terminates** the run, emits the partial `BarPath` |
 | **Ends the run?** | **no** (recoverable) | **yes** (terminal) |
 | **Default** | always on | **OFF** (opt-in) |
 
@@ -150,6 +151,14 @@ So, answering the obvious question directly:
 - **`NeedsReseed` is the one that pauses and asks**, and never terminates on its
   own — it waits on the reseed channel (a user Stop is the only thing that ends
   it, via the same partial-`Done` path).
+
+There are two ways out of `NeedsReseed`. `TrackingSession::reseed` is a click: a
+person says where the bar is, so it closes the gap and adds a `Tracked` sample.
+`TrackingSession::search_on` is not: the CLI, the window with auto-resume and its
+"Search on" button only let the session look on around the last place. Nobody has
+seen the bar, so it adds no sample, and the gap stays the same one until the bar is
+found or the video ends, without another pause. A gap that was too long to coast over
+is never filled in; its frames have no point.
 
 ### What "Lost is default OFF" actually means for a run
 
@@ -207,43 +216,65 @@ knows how much time passed.
 
 ### 5.2 The search — `tracker.rs`, `TemplateTracker::step`
 
-"Where did the bar go?" = guess with the motion model, scan a box around the
-guess, score each spot with ZNCC, keep the best.
+"Where did the bar go?" = scan the box between where it was and where the motion
+model expects it, score each spot with ZNCC, keep the best, and check that the
+best spot really is the bar.
 
 ```rust
-let predicted = track.predicted(dt);          // motion model's guess
-let r = self.config.search_radius;
-let mut best = None;
-for dy in -r..=r {
-    for dx in -r..=r {
-        let candidate = /* patch at predicted + (dx,dy) */;
-        let anchor_score   = metric.score(&self.anchor,   &candidate); // vs ORIGINAL seed
-        let adaptive_score = metric.score(&self.adaptive, &candidate); // vs recent appearance
-        let score = anchor_score.max(adaptive_score);
-        if score > best_score { best = Some((position, score, …)); }
-    }
+// The bar may be farther on, or it may have stopped dead on the floor.
+let area = /* between track.last_observed and track.predicted(dt), +/- search_radius */;
+let (position, score) = area.best(|x, y| self.score(&region, x, y)); // max(anchor, adaptive)
+if score < min_score || distance(position, track.last_observed) > reach {
+    return Miss;
 }
-match best {
-    Some((position, score, …)) if score >= min_score => Found { position, … },
-    _ => Miss,
+let is_the_bar = if misses > SIGHT_HOLDS {      // out of sight for a while (5)
+    score >= update_threshold && /* anchor score at position */ >= min_score
+} else {
+    self.comes_from_the_bar(&region, position)
+};
+if !is_the_bar || self.was_there_before_the_bar(&region, position) {
+    return Miss;
 }
+let position = self.pulled_to_the_anchor(&region, area, position);
+Found { position, .. }
 ```
 
 - **ZNCC** (`metric.rs`, `Zncc::score`) = zero-mean normalized cross-correlation:
-  patch similarity from −1..+1, ignoring brightness/contrast. Textbook CV metric.
-- **anchor vs adaptive** = the anchor veto (PLAN 17.3): matching against the
-  *original* seed (anchor) as well as the recent look (adaptive) resists slow
-  drift onto the rack. The anchor score must clear `anchor_floor` for a
-  candidate to be eligible at all.
+  patch similarity from -1..+1, ignoring brightness/contrast. Textbook CV metric.
+- **anchor vs adaptive** = the *original* seed (anchor) and the recent look
+  (adaptive). A spot is as good as the better of its two scores. The anchor then
+  pulls the match to the spot next to it that it knows best, so small errors do
+  not add up.
+- **looking back** = the matched patch is looked for in the picture the bar was
+  last seen in. If it is not found where the bar was, it is something else. After
+  more than 5 misses in a row that picture is too old to ask: then the match has to
+  be strong and look a little like the seed instead. Either way it is something else
+  if its place looked the same when the bar was elsewhere.
 
 ```mermaid
 graph LR
-    Pred["predicted spot"] --> Box["scan +/-search_radius"]
-    Box --> Z["ZNCC each candidate<br/>(metric.rs)"]
+    Box["scan between last<br/>and predicted spot"] --> Z["ZNCC each candidate<br/>(metric.rs)"]
     Z --> Best["best score"]
-    Best -->|">= min_score"| F["Found(position)"]
-    Best -->|"< min_score"| M["Miss"]
+    Best -->|"< min_score or<br/>out of reach"| M["Miss"]
+    Best --> Long{"more than 5<br/>misses in a row?"}
+    Long -->|"no"| Back{"was it at the bar<br/>in the last picture?"}
+    Long -->|"yes"| Strong{"strong, and a little<br/>like the seed?"}
+    Back -->|"no"| M
+    Strong -->|"no"| M
+    Back -->|"yes"| Before{"did the place look like this<br/>before the bar came?"}
+    Strong -->|"yes"| Before
+    Before -->|"yes"| M
+    Before -->|"no"| Pull["pull to the anchor"]
+    Pull --> F["Found(position)"]
 ```
+
+A video whose frame rate varies is brought to an even one by repeating pictures.
+A repeated picture is not a bar that stands still: the session asks
+`Tracker::has_seen` first, repeats the last sample and lets the motion run on, for
+`coast_limit` pictures at most. Only pictures that are equal to the last bit count
+as repeated. Those made while the video is read are; those in a file that was
+encoded again after its pictures were repeated are not, and the tracker takes them
+for a bar that stands still.
 
 ### 5.3 The trust layer — `session.rs`, `TrackingSession::step`
 
@@ -370,7 +401,7 @@ on the finished output — nobody measures them live.
 | Signal | Kind | File | Called from |
 |--------|------|------|-------------|
 | ZNCC peak | measured, live | `metric.rs` | `TemplateTracker::step`, once per candidate |
-| anchor veto | measured, live | `tracker.rs` (17.3) | `TemplateTracker::step`, gates eligibility |
+| looking back | measured, live | `tracker.rs` | `TemplateTracker::step`, gates acceptance |
 | motion reachability | measured, live | `motion.rs` (17.2) | `TemplateTracker::step`, gates acceptance |
 | jitter | derived | `bench/strategy.rs` | `compute_metrics`, after the run |
 | gaps / reseeds | derived | `bench/strategy.rs` / `session.rs` | `compute_metrics` / live gap logic |
@@ -418,38 +449,65 @@ walkthrough of this same code, and textbook/article references.
 
 ---
 
-#### (2) anchor veto — "is it still the *original* seed, not just last frame?"
+#### (2) looking back — "was this patch the bar in the last picture?"
 
-**When:** inside the same search loop, computed alongside the ZNCC peak for each
-candidate — but against **two** templates, not one.
+**When:** once per frame, on the *winning* candidate.
 
-**How it works** (`tracker.rs`, `TemplateTracker::step`): the tracker keeps an
-`anchor` (captured once at the seed, never changes) and an `adaptive` (refreshed
-as the bar's appearance changes). A candidate is **eligible only if the anchor
-still recognizes it**:
+**How it works** (`tracker.rs`, `TemplateTracker::comes_from_the_bar`): the
+tracker keeps the picture the bar was last seen in and the place it was at. The
+patch it just matched is searched there, with the same box and the same ZNCC. It
+has to be found where the bar was, give or take half a patch radius:
 
 ```rust
-let anchor_score   = metric.score(&self.anchor,   &candidate);  // vs the ORIGINAL seed
-let adaptive_score = metric.score(&self.adaptive, &candidate);  // vs the recent look
-
-// THE VETO: reject outright if the never-changing anchor lost it.
-let Some(anchor_score) = anchor_score.filter(|a| *a >= self.config.anchor_floor)
-    else { continue; };                         // candidate discarded entirely
-
-// Only among anchor-approved candidates does the adaptive get a vote:
-let score = match adaptive_score {
-    Some(b) => anchor_score.max(b),             // adaptive can REFINE, not OVERRIDE
-    None    => anchor_score,
-};
+let (origin, _) = area.best(|x, y| then.score(&patch, x, y));
+distance(origin, *bar) <= f64::from(patch_radius) * ORIGIN_TOLERANCE
 ```
 
-**Why it's checked this way:** without the veto, `max(anchor, adaptive)` would
-let a candidate the anchor *rejects* win on the adaptive's score alone — and
-then the adaptive refreshes from that wrong match, writing the error back into
-itself. A **drift ratchet** with no restoring force (audit F3). The anchor floor
-(default 0.3, deliberately *below* `min_score`) is the ratchet's pawl: the
-adaptive handles legitimate appearance change (a rotated plate), the anchor
-vetoes an identity change (the rack).
+One picture back is not enough for a bar that goes behind something out of focus:
+it fades into it, no picture differs much from the one before, and in the end the
+point rests on the beam. So the tracker also keeps a few earlier pictures
+(`landmarks`), each with the bar well away from where it was in the one before. If
+the place of the match looks the same in the one with the bar farthest from it
+(`was_there_before_the_bar`, ZNCC of 0.8 or more), it is background. A beam that
+hides a part of the plate from the start on is not noticed this way. This does not
+ask what the bar looks like, so a plate that has turned and rests on the floor is
+no false alarm: the floor looked different before the plate came.
+
+**Its limit: a second plate just like it.** Where a plate of the same look and size
+stood in an earlier picture, exactly where the bar now passes or is set down, the
+place looks as it did before the bar came, and the bar in plain sight is a `Miss`. In a
+drawn scene where the bar is set down where such a plate lay at the start, it is lost
+from there on (release 0.9.0 followed it). Searching on does not find it again: it
+takes a click.
+
+**After a loss.** More than `SIGHT_HOLDS` misses in a row, and the last picture says
+nothing about the bar any more. How it goes on depends on who says where the bar is:
+
+- A click is a new Seed. The tracker starts afresh with what is there now
+  (`Tracker::clicked`), whatever the bar looked like before. It needs a whole patch
+  for that. Closer to the edge of the picture than `patch_radius` it keeps what it
+  knows, so the window refuses such a click and says why.
+- Without one (auto-resume, "Search on") the gap stays open, and only a strong match
+  ends it, one of `update_threshold` or more, that still looks a little like the
+  Seed: `min_score` against the anchor. Anything less is as likely another part of
+  the plate or something else, and a path on something else is worse than a gap.
+
+**Why it's checked this way:** a score says "looks like the bar", and in a busy
+gym something always does. But a rack upright that looks like the bar now was
+already in the last picture, *beside* the bar, and that is where it is found
+again. Without this check a lost bar was replaced by the next best spot, with no
+gap and no word to the user.
+
+**What the anchor does instead of a veto:** the tracker keeps an `anchor`
+(captured once at the seed, never changes) and an `adaptive` (refreshed as the
+bar's appearance changes). Every refresh can be off by a pixel, and the errors
+add up: a **drift ratchet** (audit F3). The anchor used to have a veto: a spot
+it scored below 0.3 was discarded. That held back drift, but a bar that turns in
+the hands falls below 0.3 in plain sight. The veto then discarded the *bar*, and
+the second best spot won. Now the anchor pulls: the match moves to the spot
+within a quarter of the patch radius that looks most like the seed
+(`pulled_to_the_anchor`), as long as the anchor knows one at all (`min_score`).
+The veto is still there for experiments (`--anchor-floor`, off by default).
 
 ---
 
@@ -531,18 +589,18 @@ them from the outcome sequence:
 FrameOutcome::Miss => {
     misses += 1;
     if consecutive_miss == 0 { gaps += 1; }         // a gap = the START of a miss-streak
-    consecutive_miss += 1;
-    if consecutive_miss > coast_limit {             // streak outlasts the coast budget
-        reseeds += 1;                               //   → would force a reseed
-        consecutive_miss = 0;                       //   → reset; a longer loss = a fresh gap
+    if consecutive_miss == coast_limit {            // streak outlasts the coast budget
+        reseeds += 1;                               //   → a click would be asked for, once
     }
+    consecutive_miss += 1;
 }
 FrameOutcome::Found { .. } => { consecutive_miss = 0; }   // streak broken
 ```
 
 **Checked:** `gaps` counts *streaks*, not raw misses (one 40-frame occlusion =
-1 gap, not 40); `reseeds` mirrors the CLI's headless auto-resume so the benchmark
-number matches real behavior. Both are honest *descriptions* of what the tracker
+1 gap, not 40); `reseeds` counts the streaks that were too long to coast over, as the
+CLI does, which searches on without a click. One loss is one gap and at most one
+reseed. Both are honest *descriptions* of what the tracker
 did — never a verdict on whether it was right.
 
 ---
@@ -578,6 +636,7 @@ did — never a verdict on whether it was right.
 | `<stem>.run.json` provenance sidecar | `crates/tracker-app/src/run_info.rs` | `write_run_info`, `read_run_info` |
 | grade lift type + rep count vs manifest | `crates/tracker-app/src/grade.rs` | `lift_check`, `rep_check` |
 | the search ("where did it go") | `crates/tracker-core/src/tracker.rs` | `TemplateTracker::step` |
+| the part of a picture it searches | `crates/tracker-core/src/region.rs` | `Area::best`, `Region::cut` |
 | ZNCC similarity metric | `crates/tracker-core/src/metric.rs` | `Zncc::score` |
 | trust/veto/gaps/state machine | `crates/tracker-core/src/session.rs` | `TrackingSession::step` |
 | motion model / reachability gate | `crates/tracker-core/src/motion.rs` | — |
@@ -629,18 +688,22 @@ chain.)
 2. **Hand it to the session.** `session.step(&frame, dt)` where `dt = 1/fps`.
    Watch `dt` — a wrong timebase silently scales every velocity later.
 3. **Predict, then search.** Inside `TemplateTracker::step` (`tracker.rs`),
-   `track.predicted(dt)` gives the search center (*not* the last position —
-   audit F1). Then the `for dy … for dx …` window loop. Watch `best` growing:
-   each iteration extracts a patch, ZNCC-scores it against `anchor` and
-   `adaptive`, keeps the max. This is the hot loop — ~3721 candidates ×
-   two templates (§5.2).
-4. **The two vetoes.** The winning candidate becomes `Found` only if
-   `score ≥ min_score` (0.4) **and** it's inside the reachability
-   `gate_radius` (`motion.rs`). Watch the `match best { … }` arm: a high score
-   that's too far away still returns `Miss`.
+   the search covers the way from the last position to `track.predicted(dt)`
+   (audit F1), and `search_radius` around it. Then the window loop
+   (`Area::best`). Watch `best` growing: each iteration ZNCC-scores a patch
+   against `anchor` and `adaptive`, keeps the max. This is the hot loop — ~3721
+   candidates × two templates for a bar at rest (§5.2).
+4. **The four vetoes.** The winning candidate becomes `Found` only if
+   `score ≥ min_score` (0.4), if it's inside the reachability `gate_radius`
+   (`motion.rs`), if it was at the bar in the last picture
+   (`comes_from_the_bar`; after more than 5 misses in a row, if it is strong and
+   looks a little like the seed instead), **and** if its place looked different
+   before the bar came (`was_there_before_the_bar`): a high score that's too far away, or that
+   belongs to the background, still returns `Miss`.
 5. **Trust layer.** Back in `TrackingSession::step` (`session.rs`): if a gap is
    open, the mid-gap guards can *demote* a suspicious `Found` back to `Miss`
-   (too far, or, for the Template tracker, below `reacquire_min_score`). A
+   (too far, or, for the Template tracker, below `reacquire_min_score`), and
+   the tracker forgets what it learned from it (`Tracker::refused`). A
    surviving `Found` calls
    `track.observed(position, dt)` (re-derives velocity, resets uncertainty) and
    pushes a `Sample`. A `Miss` extends the gap; past `coast_limit` it flips to
@@ -667,8 +730,8 @@ The load-bearing "why we picked A over B" calls, each with where to read more.
 | **Template matching**, not frame-differencing / background subtraction | Differencing tells you *something* moved in a region, not *which object* or *where a specific point went*, and it breaks the instant the camera moves. We need one object's trajectory. | [theory §10.1](theory.md#101-do-we-compare-pixel-by-pixel-do-we-subtract-one-frame-from-another) |
 | **ZNCC**, not SSD or plain NCC | SSD breaks on any brightness change; NCC survives gain but not offset. ZNCC is algebraically invariant to *both* (positive affine luma) — a plate stays a `1.0` match through a rep as lighting shifts. | [theory §2](theory.md#2-template-matching-theory) |
 | **Integer-pixel arg-max**, no sub-pixel refinement | Sub-pixel (DIC's IC-GN) polishes below our several-pixel camera-noise floor; a barbell moves tens of px/frame. Not worth the machinery. | [theory §10.7](theory.md#107-why-we-stop-where-dic-keeps-going) |
-| **Dual template** (anchor + adaptive), not single | Anchor-only goes stale and loses the plate; adaptive-only ratchets onto the wrong object (drift). Two templates + `update_threshold` gate get both. | [theory §3](theory.md#3-seed--template-pinpointing), [§6.1 (2)](#2-anchor-veto--is-it-still-the-original-seed-not-just-last-frame) |
-| **Motion-model prediction** as search center, not last position | Centering on last position makes the window lag a fast bar; a constant-velocity guess keeps the plate centered (audit F1). Same idea as DIC's reliability-guided propagation, but across time. | [theory §10.6](theory.md#106-side-by-side--dic-vs-image-tracker), `motion.rs` |
+| **Dual template** (anchor + adaptive), not single | Anchor-only goes stale and loses the plate; adaptive-only ratchets onto the wrong object (drift). Two templates + `update_threshold` gate + a pull to the anchor get both. | [theory §3](theory.md#3-seed--template-pinpointing), [§6.1 (2)](#2-looking-back--was-this-patch-the-bar-in-the-last-picture) |
+| **Motion-model prediction** stretches the search window | A window around the last position lags a fast bar, one around a constant-velocity guess misses a bar that has hit the floor; the window covers both (audit F1). Same idea as DIC's reliability-guided propagation, but across time. | [theory §10.6](theory.md#106-side-by-side--dic-vs-image-tracker), `motion.rs` |
 | **Lost is opt-in, default OFF** | Confidence can't reliably separate a dim-but-correct track from a false lock; a wrong terminal fire kills a good run. So the terminal state stays off unless footage has reliable confidence. | [§4](#the-two-lost-the-bar-outcomes--they-are-opposites-dont-conflate-them) |
 | **Worker thread** for tracking, never in `update` | A synchronous decode in the egui loop froze the window (the OS "not responding" dialog). The render loop must never block. | [gui-threading.md](gui-threading.md) |
 | **Ground truth grades correctness**, self-metrics only steer | ZNCC score / jitter / gap-count are all *maxed* by a confident false lock. They can't referee themselves. | [§6](#6-confidence-vs-correctness--the-load-bearing-lesson) |

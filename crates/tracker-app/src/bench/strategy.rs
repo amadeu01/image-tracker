@@ -140,12 +140,9 @@ pub struct StrategyMetrics {
 ///
 /// - `gaps`: the number of separate miss-streaks (a transition from a
 ///   tracked/start frame into `Miss`), not the raw miss count.
-/// - `reseeds`: how many times a miss-streak would exceed `coast_limit` and
-///   force an auto-reseed (mirroring the CLI `track` subcommand's headless
-///   auto-resume, `cli::run_track`) -- the streak counter resets to zero
-///   each time this fires, so a very long loss is counted as a fresh gap
-///   each time it triggers a reseed (a reseed conceptually closes the
-///   current gap; any further misses open a new one).
+/// - `reseeds`: how many of these gaps are longer than `coast_limit`, so that a
+///   run would have asked for the bar -- once for each, however long it is, as
+///   in the CLI's `track` (`cli::run_track`).
 /// - `mean_score`: averaged only over `Found` outcomes; callers decide the
 ///   unit label (correlation for template, fill-fraction for color) --
 ///   this function doesn't know which tracker produced the outcomes.
@@ -185,11 +182,10 @@ pub fn compute_metrics(outcomes: &[FrameOutcome], coast_limit: u32) -> StrategyM
                 if consecutive_miss == 0 {
                     gaps += 1;
                 }
-                consecutive_miss += 1;
-                if consecutive_miss > coast_limit {
+                if consecutive_miss == coast_limit {
                     reseeds += 1;
-                    consecutive_miss = 0;
                 }
+                consecutive_miss += 1;
             }
         }
     }
@@ -437,23 +433,16 @@ pub(in crate::bench) mod tests {
 
     #[test]
     fn compute_metrics_reseeds_once_a_streak_exceeds_coast_limit() {
-        // 5 consecutive misses with coast_limit 3: reseed fires once the
-        // streak passes 3 (on the 4th miss), then the counter resets so a
-        // 5th miss starts a fresh (non-reseeding) streak.
-        let outcomes = vec![
-            found(0.0, 0.0, 0.8),
-            FrameOutcome::Miss,
-            FrameOutcome::Miss,
-            FrameOutcome::Miss,
-            FrameOutcome::Miss,
-            FrameOutcome::Miss,
-        ];
-        let m = compute_metrics(&outcomes, 3);
-        assert_eq!(m.misses, 5);
-        // The streak resets on the auto-reseed (4th miss), so the 5th miss
-        // starts a fresh streak/gap of its own: 2 gaps, 1 reseed.
-        assert_eq!(m.gaps, 2);
-        assert_eq!(m.reseeds, 1);
+        // With coast_limit 3 the bar is asked for on the 4th miss in a row,
+        // and not again while it stays lost.
+        for (misses, reseeds) in [(3, 0), (4, 1), (5, 1), (9, 1)] {
+            let mut outcomes = vec![found(0.0, 0.0, 0.8)];
+            outcomes.extend([FrameOutcome::Miss].repeat(misses));
+            let m = compute_metrics(&outcomes, 3);
+            assert_eq!(m.misses, misses as u64);
+            assert_eq!(m.gaps, 1, "{misses} misses");
+            assert_eq!(m.reseeds, reseeds, "{misses} misses");
+        }
     }
 
     #[test]

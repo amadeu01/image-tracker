@@ -8,7 +8,7 @@ Glossary of domain terms. No implementation details.
 The trajectory of the barbell across a lift, as a sequence of positions over time. The primary output of the MVP.
 
 ### Seed
-A user-placed point marking the object to track (e.g., the end of the barbell) on a chosen starting frame.
+A user-placed point marking the object to track (e.g., the end of the barbell) on a chosen starting frame. A new Seed after a Gap is a new start: whatever was clicked is the object from then on, also if it looks different now.
 
 ### Seed Proposal
 The software's own suggestion for where the bar is, shown on one frame for the user to confirm or correct. Once confirmed it becomes the Seed. A run that accepted a proposal without confirmation is marked unverified.
@@ -35,10 +35,10 @@ An analysis of a video's overall palette that recommends which physical marker c
 The mapping from image pixels to real-world meters, derived from one user-marked segment of known length (e.g., a standard 450mm plate diameter). Required for any metric in meters or m/s.
 
 ### Gap
-A run of frames where the Marker could not be detected (occlusion, blur, out of frame). Short gaps are coasted over and interpolated in the Bar Path but flagged; metrics exclude or flag interpolated samples. A gap longer than the coast limit needs a reseed. By default tracking resumes by itself from the last tracked position; with auto-resume turned off it pauses and asks the user to re-place the Seed.
+A run of frames where the Marker could not be detected (occlusion, blur, out of frame). Short gaps are coasted over and interpolated in the Bar Path but flagged; metrics exclude or flag interpolated samples. A gap longer than the coast limit is not filled in: its frames have no point in the Bar Path. By default the app searches on by itself around the last tracked position; with auto-resume turned off it pauses and asks the user to re-place the Seed or to let it search on. While it searches on it is still the same Gap, which ends when the bar is found, or with the clip.
 
 ### Lost
-A terminal tracking state, distinct from a Gap's pause: the tracker keeps reporting a position (never misses) but its own identity confidence — the anchor score against the never-changing Seed patch — stays low for a sustained run of consecutive frames, meaning it has likely locked onto the wrong thing rather than merely losing sight of the object. Unlike a Gap's `NeedsReseed` pause, which recovers by re-placing the Seed at roughly the same spot, a headless run does not auto-resume out of Lost — doing so would just reseed from the same untrustworthy position. The run ends there with the honest partial Bar Path collected so far; a human can still manually reseed and continue. Lost detection is off by default: on the project's footage a correct track and a false lock score too alike to tell apart, so a run that has locked onto the wrong thing is not stopped.
+A terminal tracking state, distinct from a Gap's pause: the tracker keeps reporting a position (never misses) but its own identity confidence — the anchor score against the never-changing Seed patch — stays low for a sustained run of consecutive frames, meaning it has likely locked onto the wrong thing rather than merely losing sight of the object. Unlike a Gap's `NeedsReseed` pause, which recovers by re-placing the Seed at roughly the same spot, a headless run does not search on out of Lost — doing so would just look around the same untrustworthy position. The run ends there with the honest partial Bar Path collected so far; a human can still manually reseed and continue. Lost detection is off by default: on the project's footage a correct track and a false lock score too alike to tell apart, so a run that has locked onto the wrong thing is not stopped.
 
 ### Lost Moment
 A point in the clip where the bar was lost during a run: the first frame of a Gap, also of the one that a run was finished in. The person is asked to look at these, since the Bar Path may continue on something else.

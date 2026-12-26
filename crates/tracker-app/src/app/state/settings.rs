@@ -52,10 +52,9 @@ pub struct TrackingSettings {
     /// `save_burn_overlay_in_rep_clips`), not a one-off prompt, per the
     /// task's "remember the choice" requirement.
     pub burn_overlay_in_rep_clips: bool,
-    /// Whether to automatically resume from the last tracked position when
-    /// tracking hits `NeedsReseed` after a brief blur/occlusion, mirroring
-    /// the CLI's recovery loop. Defaults to `true` so a GUI run finishes the
-    /// whole video end-to-end; turn off to pause and reseed manually.
+    /// Whether to search on by itself when tracking hits `NeedsReseed`, as the
+    /// CLI does. Defaults to `true` so a GUI run finishes the whole video
+    /// end-to-end; turn off to pause and click on the bar.
     pub auto_resume_on_loss: bool,
 }
 

@@ -169,7 +169,7 @@ fn run_tracking_worker(
     let tracker = match resolved_kind {
         TrackerKind::Template => {
             match TemplateTracker::new(&seed_frame, seed_position, tracker_config) {
-                Ok(t) => AnyTracker::Template(t),
+                Ok(t) => AnyTracker::Template(Box::new(t)),
                 Err(e) => {
                     tracing::error!(error = ?e, "seed patch out of bounds");
                     let _ = tx.send(TrackingMessage::Error(format!(

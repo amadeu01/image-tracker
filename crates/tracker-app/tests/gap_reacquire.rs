@@ -1,9 +1,12 @@
 //! Closing a Gap, through the tracking worker. The mid-gap score floor
 //! (`--reacquire-min-score`) is a ZNCC threshold, so it applies to the
-//! Template tracker only.
+//! Template tracker only. And what the `track` command says and saves about a
+//! loss that is too long to coast over.
 
 #[cfg(test)]
 mod common;
+
+use std::process::Command;
 
 use common::{Canvas, Clip, Run};
 use tracker_app::tracking::{TrackerSelection, TrackerTuning};
@@ -83,4 +86,43 @@ fn reacquire_floor_applies_to_template_and_not_to_color() {
 
     assert!(template.needed_reseed);
     assert_resumed_after_one_gap(&color);
+}
+
+/// Nobody clicks in a run from the terminal. The program looks for the bar by
+/// itself, and must not put it where it was last seen in the meantime.
+#[test]
+fn a_long_loss_is_one_gap_without_points_in_the_terminal_and_in_the_files() {
+    let hidden = 10..40;
+    let clip = Clip::write("terminal-long-loss", 50, |i| {
+        let mut canvas = Canvas::new(120, 160, [40, 70, 180]);
+        if !hidden.contains(&i) {
+            canvas.disc(SEED, 7, [220, 30, 30]);
+        }
+        canvas
+    });
+    let dir = std::env::temp_dir().join(format!("tracker-app-long-loss-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_tracker-app"))
+        .env("HOME", &dir)
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .arg("track")
+        .arg(clip.path())
+        .args(["--seed-frame", "0", "--seed", "60,40", "--tracker", "color"])
+        .arg("--out")
+        .arg(&dir)
+        .output()
+        .unwrap();
+
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    let expected = "20 points (20 tracked, 0 interpolated), 1 gap(s), 1 reseed event(s) needed";
+    assert!(said.contains(expected), "{said}");
+
+    let stem = clip.path().file_stem().unwrap().to_string_lossy();
+    let csv = std::fs::read_to_string(dir.join(format!("{stem}.csv"))).unwrap();
+    let rows = csv.lines().skip(1);
+    let frames: Vec<u64> = rows
+        .map(|row| row.split(',').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(frames, (0..10).chain(40..50).collect::<Vec<u64>>());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

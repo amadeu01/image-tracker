@@ -51,7 +51,8 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | Bar set, no scale | Your turn | Set the scale or start tracking | Without a scale, speeds are in pixels. | Set the scale; Track the set |
 | Tracking | Working | 3 reps so far | The app follows the bar to the end of the video and saves the files by itself. | Pause; Finish here |
 | Paused by the person | Your turn | Tracking is paused | Everything so far is kept. | Go on; Finish here |
-| Bar lost | Check this | The bar is lost at 0:07.6 | The app can't see the plate any more. Everything before 0:07.6 is kept. Steps: click the end of the bar, tracking goes on from there; can't see the bar? let the app search on. | Search on; Finish here |
+| Bar lost | Check this | The bar is lost at 0:07.6 | The app can't see the plate any more. Everything before 0:07.6 is kept. Steps: click the end of the bar, tracking goes on from there; can't see the bar? let the app search on, it asks again only after it has found it. | Search on; Finish here |
+| Bar lost, clicked too close to the edge | Check this | The bar is lost at 0:07.6 | That was too close to the edge of the picture. The app can't follow the bar from there. The same steps. | Search on; Finish here |
 | Tracking failed | Stopped | Tracking stopped at 0:07.6 | The video could not be read any further. | Track again |
 | Files being written | Working | Saving your files | Your results are ready below. | |
 | Chosen folder has files of the same names | Check this | This folder already has files with these names | The names, one on each line; after six "and 3 more" | Keep them; Replace them |
@@ -61,7 +62,7 @@ are listed under it as "Also check", each with its button. No problem is hidden.
 | No reps, other lift fits | Check this | No squats found | The bar went up first and then down. That looks like a deadlift. | Count as deadlift; Keep squat |
 | No reps | Check this | No reps found | Look at the line. If it isn't on your bar, start again. | Start again |
 | Lost and found again | Check this | Look at 3 moments | The bar was lost there and found again. Is the line still on your bar? | Go to the first one |
-| Finished while the bar was lost | Check this | Look at 3 moments | The bar was lost there. Tracking ended at the last one. Is the line still on your bar? | Go to the first one |
+| Lost and not found again | Check this | Look at 3 moments | The bar was lost there, and not found again after the last one. Reps after that are not counted. Steps: turn off "Auto-resume on brief loss" in the tracking settings; track again, and when the app loses the bar, click on it. | Go to the first one; Track again |
 | Counting starts late | Check this | Reps before 0:07.6 are missing | The app first saw the bar there. | Start earlier |
 | No scale | Check this | Speeds are in pixels | Set the scale to see metres per second. You don't have to track again. | Set the scale |
 | Files out of date | Check this | Your saved files are out of date | You changed the lift (or: the scale) after they were saved. | Update the files |

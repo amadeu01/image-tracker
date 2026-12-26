@@ -82,13 +82,17 @@ impl TrackingMessage {
     }
 }
 
-/// A command sent from the UI to a paused worker thread: the user has
-/// re-placed the seed at `position` on `video_frame_index` (the frame the
-/// session paused on), so the session can `reseed` and resume.
-#[derive(Debug, Clone, Copy)]
-pub struct ReseedCommand {
-    pub video_frame_index: u64,
-    pub position: Point,
+/// What a worker that lost the bar and waits is told to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReseedCommand {
+    /// A person clicked on the bar at `position` on `video_frame_index` (the
+    /// frame the session paused on). It is the bar, whatever it looks like by now.
+    Click {
+        video_frame_index: u64,
+        position: Point,
+    },
+    /// Nobody has: look for it until it is found or the video ends.
+    SearchOn,
 }
 
 /// A lifecycle command sent from the UI to a running/paused worker thread
@@ -135,12 +139,16 @@ pub struct TrackingRunState {
     /// run; the side panel's tracking status and the live footer show this.
     /// Replaced by the `BarPath`'s own count at `Done`.
     pub gap_count: u64,
-    /// Pauses (`SessionState::NeedsReseed`) the run has been reseeded out of.
+    /// Pauses (`SessionState::NeedsReseed`) the run went on from, with a click
+    /// or searching on: the gaps that were too long to coast over.
     pub reseed_count: u64,
-    /// The worker paused and has not yet answered with a reseeded frame.
-    /// Kept apart from `session_state`, which the UI clears optimistically
-    /// as soon as it sends a reseed.
+    /// The worker paused and has not yet answered that it goes on. Kept apart
+    /// from `session_state`, which the UI clears optimistically as soon as it
+    /// sends a command.
     awaiting_reseed: bool,
+    /// The last click on the lost bar was no use to the tracker, and the run
+    /// still waits for one.
+    pub click_too_close_to_the_edge: bool,
     pub error: Option<String>,
     pub bar_path: Option<BarPath>,
     /// Every sample reported so far this run (task 10.8), mirroring what the
@@ -182,6 +190,7 @@ impl TrackingRunState {
                 } else if std::mem::take(&mut self.awaiting_reseed) {
                     self.reseed_count += 1;
                 }
+                self.click_too_close_to_the_edge = false;
                 self.last_frame_index = Some(video_frame_index);
                 self.last_position = Some(position);
                 self.last_source = Some(source);
@@ -228,6 +237,12 @@ impl TrackingRunState {
                 true
             }
         }
+    }
+
+    /// Whether the run ended because the tracker no longer trusted what it saw
+    /// (`SessionState::Lost`). It does not look for the bar any more then.
+    pub fn gave_up(&self) -> bool {
+        self.session_state == Some(SessionState::Lost)
     }
 
     /// True while the session is coasting over an open gap (last sample was
@@ -427,6 +442,15 @@ impl TrackingHandle {
     #[cfg(test)]
     pub(crate) fn from_receiver(messages: Receiver<TrackingMessage>) -> Self {
         let (reseed_tx, _) = std::sync::mpsc::channel();
+        Self::from_channels(messages, reseed_tx)
+    }
+
+    /// The same, for a test that reads the reseed commands too.
+    #[cfg(test)]
+    pub(crate) fn from_channels(
+        messages: Receiver<TrackingMessage>,
+        reseed_tx: Sender<ReseedCommand>,
+    ) -> Self {
         let (control_tx, _) = std::sync::mpsc::channel();
         Self {
             messages,
@@ -467,21 +491,26 @@ impl TrackingHandle {
         messages
     }
 
-    /// Sends a reseed command to a paused worker, so it resumes tracking
-    /// from `position` at `video_frame_index`. If the worker has already
-    /// exited (e.g. after an error), the send is silently dropped — the UI
-    /// will already be showing that error from the last `TrackingMessage`.
-    pub fn resume(&self, video_frame_index: u64, position: Point) {
-        let _ = self.reseed_tx.send(ReseedCommand {
+    /// Lets a paused worker go on from a new Seed: the user clicked on the bar.
+    /// If the worker has already exited (e.g. after an error), the command is
+    /// silently dropped — the UI will already be showing that error from the
+    /// last `TrackingMessage`.
+    pub fn reseed(&self, video_frame_index: u64, position: Point) {
+        let _ = self.reseed_tx.send(ReseedCommand::Click {
             video_frame_index,
             position,
         });
     }
 
+    /// Lets a paused worker look on for the bar without a click.
+    pub fn search_on(&self) {
+        let _ = self.reseed_tx.send(ReseedCommand::SearchOn);
+    }
+
     /// Task 10.4: pause the worker (stops frame consumption at the next
     /// checkpoint) / resume a paused worker / stop the run early, keeping
     /// whatever samples have been collected so far. Silently dropped if the
-    /// worker has already exited, same rationale as `resume`.
+    /// worker has already exited, same rationale as `reseed`.
     pub fn pause(&self) {
         let _ = self.control_tx.send(ControlCommand::Pause);
     }
@@ -532,6 +561,29 @@ pub struct TrackingJob {
 mod tests {
     use super::*;
     use tracker_core::Timebase;
+
+    #[test]
+    fn only_a_run_that_no_longer_trusts_what_it_sees_gave_up() {
+        let mut run = TrackingRunState::started();
+        assert!(!run.gave_up());
+        for (state, gave_up) in [
+            (SessionState::Tracking, false),
+            (SessionState::NeedsReseed, false),
+            (SessionState::Lost, true),
+        ] {
+            run.apply(TrackingMessage::Progress {
+                video_frame_index: 1,
+                position: Point::new(1.0, 1.0),
+                source: SampleSource::Tracked,
+                state,
+            });
+            assert_eq!(run.gave_up(), gave_up, "{state:?}");
+        }
+        // The path it leaves behind does not change that.
+        let timebase = Timebase::new(30, 1).unwrap();
+        run.apply(TrackingMessage::Done(BarPath::new(&[], &[], timebase, 0)));
+        assert!(run.gave_up());
+    }
 
     #[test]
     fn dropping_the_handle_cancels_its_thread() {

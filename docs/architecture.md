@@ -220,7 +220,8 @@ anemic data holder: it owns the `SessionState` transitions — `Tracking` →
 `NeedsReseed` (recoverable pause) → `Lost` (terminal, and **opt-in, default
 off**) — plus gap coasting, interpolation and reseed. The distinction between
 those two failure states is a hard-won domain insight, documented at PLAN 17.4b:
-a *recoverable* pause asks the human for a new seed and continues; a *terminal*
+a *recoverable* pause asks the human for a new seed and continues, or searches on
+without one, which is still the same gap; a *terminal*
 state throws the rest of the set away. Confidence is not a reliable enough
 signal to drive the terminal one, so by default it does not.
 
@@ -440,7 +441,7 @@ The referee is `groundtruth/*.csv` — hand-labelled positions — scored by the
 `grade` subcommand against an exported run. Any change to tracking behaviour is
 validated by re-grading, not by watching a metric go up. `scripts/smoke-report.sh`
 runs that grading in CI. Current proven baseline: v3 85 % (11 of 13 labels) within 0.1 plate-dia,
-v4 100 % (mean 3.3 px). Background:
+v4 100 % (mean 1.6 px). Background:
 [docs/design/tracking-audit-2026-07-21.md](design/tracking-audit-2026-07-21.md),
 [groundtruth/README.md](../groundtruth/README.md).
 

@@ -128,8 +128,12 @@ pub(crate) fn distance(a: Point, b: Point) -> f64 {
 /// It is not a covariance-based gate (no Kalman filter, PLAN.md 17.2). It is
 /// intentionally generous: its job is to reject *gross teleports* (a lock
 /// jumping onto rack hardware many px away), not slow appearance drift — that
-/// is the 17.3 anchor veto's job, which catches the 1-2px/frame drift this
-/// gate deliberately lets through.
+/// is the Template Tracker's anchor's job, which corrects the 1-2px/frame drift
+/// this gate deliberately lets through.
+///
+/// The coasted guess can be far ahead of a bar that has stopped, so the
+/// Template Tracker measures from `track.last_observed` instead, with the whole
+/// time since then as `dt`.
 ///
 /// Unlike the mid-gap-only guards in `session.rs` (`max_reacquire_distance`,
 /// `reacquire_min_score`), this gate is evaluated by the tracker on *every*

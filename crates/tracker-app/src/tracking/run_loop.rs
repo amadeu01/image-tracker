@@ -9,8 +9,8 @@ use super::state::*;
 
 /// Drives `session` across every remaining frame of `source`, sending a
 /// `Progress` message per frame and, on `SessionState::NeedsReseed`,
-/// blocking on `reseed_rx` for the UI/CLI to supply a new seed before
-/// continuing.
+/// blocking on `reseed_rx` for the UI/CLI to supply a new seed, or to say
+/// that it shall search on, before continuing.
 ///
 /// Root cause of PLAN 10.1 ("tracking runs past video end", frame counter
 /// exceeding the video's reported length and the run never reaching
@@ -49,10 +49,6 @@ pub(super) enum LoopOutcome {
     Stopped,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "longer than the limit when the rule arrived; split in a later change"
-)]
 pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
     source: &mut S,
     session: &mut TrackingSession<T>,
@@ -99,44 +95,7 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
         match source.next_frame()? {
             Some(frame) => {
                 session.step(&frame, dt);
-                if let Some(last) = session.samples().last() {
-                    // Report progress at the session's *current* frame
-                    // (`frame_index()`, which advances on every step,
-                    // Found/Miss/pause alike), not the last sample's frame
-                    // index. While a gap is open the last sample can be
-                    // many frames stale (samples are only pushed for
-                    // Found/reseed frames and, retroactively, once a gap
-                    // closes) -- reporting the stale index here was 10.9's
-                    // root cause: the CLI's headless auto-resume trusted
-                    // this value as "the frame to reseed at", which kept
-                    // handing back the same already-recorded frame index
-                    // forever instead of advancing to where the session had
-                    // actually paused.
-                    let video_frame_index = seed_frame_index + session.frame_index();
-                    // A sample older than the current frame means a gap is
-                    // open: this frame is being coasted over, so say so
-                    // rather than repeating the old sample's `Tracked`. The
-                    // position stays at that last sample.
-                    let source = if last.frame_index < session.frame_index() {
-                        SampleSource::Interpolated
-                    } else {
-                        last.source
-                    };
-                    tracing::trace!(
-                        video_frame_index,
-                        x = last.position.x,
-                        y = last.position.y,
-                        source = ?source,
-                        state = ?session.state(),
-                        "frame processed"
-                    );
-                    let _ = tx.send(TrackingMessage::Progress {
-                        video_frame_index,
-                        position: last.position,
-                        source,
-                        state: session.state(),
-                    });
-                }
+                report(session, seed_frame_index, tx);
                 if session.state() == SessionState::Lost {
                     // 17.4b: terminal, unlike `NeedsReseed` below — do not
                     // block waiting for a reseed (headless has no human to
@@ -158,7 +117,7 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                 if session.state() == SessionState::NeedsReseed {
                     tracing::warn!(
                         video_frame_index = seed_frame_index + session.frame_index(),
-                        "tracking needs reseed: object lost, waiting for a new seed"
+                        "object lost: waiting for a click or to search on"
                     );
                     // Task 15.4: this wait must observe *both* channels.
                     // Blocking on `reseed_rx.recv()` alone left
@@ -174,7 +133,7 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                     // Pause/Resume during a reseed-wait are no-ops: the
                     // worker is already not consuming frames, and the
                     // resume that matters is the reseed itself.
-                    let reseed = loop {
+                    let command = loop {
                         match reseed_rx.recv_timeout(std::time::Duration::from_millis(50)) {
                             Ok(cmd) => break Some(cmd),
                             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -199,22 +158,21 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
                             Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                         }
                     };
-                    match reseed {
-                        Some(cmd) => {
-                            let relative = cmd.video_frame_index.saturating_sub(seed_frame_index);
-                            session.reseed(relative, cmd.position);
-                            tracing::info!(
-                                video_frame_index = cmd.video_frame_index,
-                                x = cmd.position.x,
-                                y = cmd.position.y,
-                                "tracking reseeded, resuming"
-                            );
-                            let _ = tx.send(TrackingMessage::Progress {
-                                video_frame_index: cmd.video_frame_index,
-                                position: cmd.position,
-                                source: SampleSource::Tracked,
-                                state: SessionState::Tracking,
-                            });
+                    match command {
+                        Some(command) => {
+                            tracing::info!(?command, "tracking goes on");
+                            match command {
+                                ReseedCommand::Click {
+                                    video_frame_index,
+                                    position,
+                                } => {
+                                    let relative =
+                                        video_frame_index.saturating_sub(seed_frame_index);
+                                    session.reseed(&frame, relative, position);
+                                }
+                                ReseedCommand::SearchOn => session.search_on(),
+                            }
+                            report(session, seed_frame_index, tx);
                         }
                         // The UI/CLI dropped its handle while we were
                         // paused (e.g. app closing, or the CLI's headless
@@ -242,6 +200,46 @@ pub(super) fn run_tracking_loop<S: FrameSource, T: Tracker>(
     }
 }
 
+/// Tells the UI what the session says about the frame it is at.
+fn report<T: Tracker>(
+    session: &TrackingSession<T>,
+    seed_frame_index: u64,
+    tx: &Sender<TrackingMessage>,
+) {
+    let Some(last) = session.samples().last() else {
+        return;
+    };
+    // The session's *current* frame (`frame_index()`, which advances on every
+    // step, Found/Miss/pause alike), not the last sample's frame index. While a
+    // gap is open the last sample can be many frames stale (samples are only
+    // pushed for Found/reseed frames and, retroactively, once a short gap
+    // closes) -- reporting the stale index here was 10.9's root cause: a click
+    // on it went to a frame the path already had.
+    let video_frame_index = seed_frame_index + session.frame_index();
+    // A sample older than the current frame means a gap is open, so say so
+    // rather than repeating the old sample's `Tracked`. The position stays at
+    // that last sample.
+    let source = if last.frame_index < session.frame_index() {
+        SampleSource::Interpolated
+    } else {
+        last.source
+    };
+    tracing::trace!(
+        video_frame_index,
+        x = last.position.x,
+        y = last.position.y,
+        source = ?source,
+        state = ?session.state(),
+        "frame processed"
+    );
+    let _ = tx.send(TrackingMessage::Progress {
+        video_frame_index,
+        position: last.position,
+        source,
+        state: session.state(),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,7 +249,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
     use tracker_core::TrackingSessionConfig;
-    use tracker_core::{Frame, Point, StepOutcome, Track};
+    use tracker_core::{Frame, Gap, Point, Sample, StepOutcome, Track};
 
     fn synthetic_frame_bytes(width: u32, height: u32, fill: u8) -> Vec<u8> {
         vec![fill; width as usize * height as usize * 3]
@@ -342,17 +340,17 @@ mod tests {
         rx.try_iter().collect()
     }
 
-    /// Misses on two separate stretches of step calls: frames 4..=7 (short
-    /// enough to coast) and frames 10..=15 (long enough to pause).
+    /// Misses on two separate stretches: frames 4..=7 (short enough to coast)
+    /// and from frame 10 on (long enough to pause) until `found_again`.
     struct TwoGapTracker {
-        calls: u64,
+        frame: u64,
+        found_again: u64,
     }
 
     impl Tracker for TwoGapTracker {
         fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
-            let call = self.calls;
-            self.calls += 1;
-            if (3..=6).contains(&call) || (9..=14).contains(&call) {
+            self.frame += 1;
+            if (4..=7).contains(&self.frame) || (10..self.found_again).contains(&self.frame) {
                 StepOutcome::Miss
             } else {
                 StepOutcome::Found {
@@ -364,11 +362,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn live_counts_match_the_path_after_a_coasted_gap_and_a_manual_reseed() {
+    /// Runs over a short loss and a long one, which is answered with `command`,
+    /// and says what the window has counted and what the path holds.
+    fn after_two_losses(
+        found_again: u64,
+        command: ReseedCommand,
+    ) -> (TrackingRunState, Vec<Gap>, Vec<Sample>) {
         let mut source = frame_source_with(2, 2, 20);
         let mut session = TrackingSession::new(
-            TwoGapTracker { calls: 0 },
+            TwoGapTracker {
+                frame: 0,
+                found_again,
+            },
             0,
             Point::new(1.0, 1.0),
             session_config(TrackerTuning::default()),
@@ -376,12 +381,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<TrackingMessage>();
         let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
         let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
-        reseed_tx
-            .send(ReseedCommand {
-                video_frame_index: 15,
-                position: Point::new(1.0, 1.0),
-            })
-            .unwrap();
+        reseed_tx.send(command).unwrap();
 
         run_tracking_loop(
             &mut source,
@@ -403,8 +403,92 @@ mod tests {
                 run.session_state = Some(SessionState::Tracking);
             }
         }
-        assert_eq!(session.gaps().len(), 2);
+        (run, session.gaps().to_vec(), session.samples().to_vec())
+    }
+
+    #[test]
+    fn live_counts_match_the_path_after_a_coasted_gap_and_a_manual_reseed() {
+        let click = ReseedCommand::Click {
+            video_frame_index: 15,
+            position: Point::new(1.0, 1.0),
+        };
+        let (run, gaps, samples) = after_two_losses(16, click);
+        assert_eq!(gaps.len(), 2);
         assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+        assert!(samples.iter().any(|s| s.frame_index == 15));
+    }
+
+    /// Nobody clicked, so the picture the run waited at shows no bar: not in the
+    /// path, and not in what the window is told.
+    #[test]
+    fn searching_on_tells_of_one_loss_and_of_no_bar_where_none_was_seen() {
+        let (run, gaps, samples) = after_two_losses(18, ReseedCommand::SearchOn);
+        assert_eq!(gaps, [Gap { start: 4, end: 7 }, Gap { start: 10, end: 17 }]);
+        assert_eq!((run.gap_count, run.reseed_count), (2, 1));
+        assert!(!samples.iter().any(|s| (10..=17).contains(&s.frame_index)));
+
+        let told = |frame: u64| run.samples.iter().find(|s| s.frame_index == frame);
+        for frame in 10..=17 {
+            let source = told(frame).map(|s| s.source);
+            assert_eq!(source, Some(SampleSource::Interpolated), "{frame}");
+        }
+        assert_eq!(told(18).map(|s| s.source), Some(SampleSource::Tracked));
+        assert_eq!(run.samples.len(), 20, "one for each picture");
+    }
+
+    /// Never finds anything, and tells the test what was clicked.
+    struct LostTracker {
+        clicks: mpsc::Sender<(Frame, Point)>,
+    }
+
+    impl Tracker for LostTracker {
+        fn step(&mut self, _frame: &Frame, _track: &Track, _dt: f64) -> StepOutcome {
+            StepOutcome::Miss
+        }
+
+        fn clicked(&mut self, frame: &Frame, position: Point) {
+            self.clicks.send((frame.clone(), position)).unwrap();
+        }
+    }
+
+    /// The run waits at the picture it lost the bar in, which is the one the user
+    /// sees and clicks on.
+    #[test]
+    fn the_tracker_learns_a_click_in_the_picture_the_run_waited_at() {
+        let (clicks, clicked) = mpsc::channel();
+        let at_once = TrackingSessionConfig::builder().coast_limit(0).build();
+        let start = Point::new(1.0, 1.0);
+        let mut session = TrackingSession::new(LostTracker { clicks }, 0, start, at_once);
+        let (tx, _rx) = mpsc::channel::<TrackingMessage>();
+        let (reseed_tx, reseed_rx) = mpsc::channel::<ReseedCommand>();
+        let (_control_tx, control_rx) = mpsc::channel::<ControlCommand>();
+        for frame in 1..=3_u8 {
+            let click = ReseedCommand::Click {
+                video_frame_index: u64::from(frame),
+                position: Point::new(f64::from(frame), 0.0),
+            };
+            reseed_tx.send(click).unwrap();
+        }
+        reseed_tx.send(ReseedCommand::SearchOn).unwrap();
+        drop(reseed_tx);
+
+        let mut source = frame_source_with(2, 2, 10);
+        run_tracking_loop(
+            &mut source,
+            &mut session,
+            0,
+            1.0,
+            &tx,
+            &reseed_rx,
+            &control_rx,
+        )
+        .expect("in-memory source never fails");
+
+        let picture = |frame: u8| Frame::new(2, 2, synthetic_frame_bytes(2, 2, frame)).unwrap();
+        let clicked: Vec<_> = clicked.try_iter().collect();
+        let expected = [1, 2, 3].map(|f| (picture(f), Point::new(f64::from(f), 0.0)));
+        assert_eq!(clicked, expected);
+        assert_eq!(session.frame_index(), 10, "searched to the end");
     }
 
     #[test]
@@ -712,7 +796,7 @@ mod tests {
         // something regresses and the loop blocks again later.
         let resumer = thread::spawn(move || {
             thread::sleep(Duration::from_millis(10));
-            let _ = reseed_tx.send(ReseedCommand {
+            let _ = reseed_tx.send(ReseedCommand::Click {
                 video_frame_index: 1,
                 position: Point::new(2.0, 2.0),
             });

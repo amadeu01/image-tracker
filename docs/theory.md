@@ -447,14 +447,15 @@ error that compounds frame over frame until the tracked point has crept
 entirely off the object (Matthews, Ishikawa & Baker 2004, below — this is
 literally titled "the template update problem").
 
-`tracker.rs`'s `TemplateTracker` resolves this with three pieces working
+`tracker.rs`'s `TemplateTracker` resolves this with four pieces working
 together:
 
 1. **Anchor** (never updated) — the ground truth of what the user actually
-   marked. No matter how long the clip runs, a candidate must still score
-   reasonably against the *original* appearance to be findable at all when
-   the adaptive template has drifted or been lost. Prevents unbounded
-   drift.
+   marked. After each match the position moves to the spot within a quarter
+   of the patch radius that looks most like the *original* appearance, if one
+   there still scores `min_score`. This is the drift correction of the paper
+   below: match with the recent template, then align to the first one. It
+   bounds the error instead of letting it add up.
 2. **Adaptive** (updated from the winning match) — absorbs gradual, real
    appearance change (rotation, lighting) that would otherwise erode the
    anchor-only score below `min_score` over a long clip. Per step, each
@@ -470,13 +471,30 @@ together:
    gated on genuinely confident evidence, not just "good enough to count as
    found."
 
-This is TDD'd directly: `tracker.rs`'s
-`dual_template_stays_found_through_gradual_appearance_change_that_would_lose_anchor_alone`
-walks a synthetic non-affine appearance blend from t=0 to t=1 in small
-per-frame steps and confirms (a) the dual-template tracker stays `Found`
-throughout and (b) the anchor patch scored directly against the final
-appearance really has dropped below `min_score` — proving the adaptive
-template is doing real work, not just padding coverage.
+4. **Looking back** — the patch that was matched is searched in the picture
+   the bar was last seen in, and has to be found where the bar was. This is
+   the forward-backward check of Kalal et al. (below) with a template search
+   in place of optical flow. The scores alone cannot tell a turned bar from a
+   piece of rack; where the patch came from can. After more than 5 misses in a row
+   that picture is too old to say anything. Then the match has to be strong
+   (`update_threshold`) and look a little like the *original* appearance
+   (`min_score` against the anchor) instead.
+5. **Looking further back** — the place of the match must not look as it did
+   when the bar was somewhere else. A bar that disappears slowly behind an
+   object out of focus passes the check of step 4 at every picture, because one
+   step changes so little. Against a picture from before the bar came, the
+   object gives itself away: background scores close to 1 there, and the bar, on
+   real clips, below 0.8. A second plate of the same look and size in exactly that
+   place does so too, and the bar is then missed while it is in plain sight.
+
+The anchor does *not* decide which candidate wins. It used to: candidates it
+scored below 0.3 were not eligible. A plate that turns by some 30 degrees falls
+below that while it is in plain sight, and then the best of the remaining spots,
+none of which was the bar, was reported as `Found`.
+
+`crates/tracker-core/tests/moving_plate.rs` shows each piece at work on drawn
+pictures: a plate that turns, stops dead, creeps, or leaves the picture over a
+wall with a pattern of its own.
 `marginal_match_below_update_threshold_does_not_refresh_adaptive_template`
 proves the threshold gate holds: a repeated marginal-score frame reproduces
 the identical score, meaning the adaptive template was never touched by it.
@@ -490,6 +508,12 @@ the identical score, meaning the adaptive template was never touched by it.
   Formalizes exactly the drift failure mode the anchor+adaptive design
   above is built to avoid. (Verified: PDF hosted at CMU Robotics
   Institute; also on [IEEE Xplore](https://ieeexplore.ieee.org/document/1288530/).)
+- Z. Kalal, K. Mikolajczyk, J. Matas, "Forward-Backward Error: Automatic
+  Detection of Tracking Failures", *International Conference on Pattern
+  Recognition (ICPR)*, 2756–2759, 2010,
+  doi:[10.1109/ICPR.2010.675](https://doi.org/10.1109/ICPR.2010.675).
+  Tracks a point forward and back again and takes the distance to where it
+  started as the sign of a failure.
 
 ## 4. Color tracking
 
@@ -688,7 +712,8 @@ Central differencing is second-order accurate (error `O(dt²)`) versus
 first-order (`O(dt)`) for a one-sided difference, which is why it's
 preferred everywhere it's available.
 
-**Holes in the path.** A reseed leaves frames with no point at all, so two
+**Holes in the path.** A loss longer than the coast limit leaves frames with no
+point at all, whether a click or the search ends it, so two
 neighbouring points in the series can be far apart in time. Averaging or
 differencing by array position across such a hole mixes positions from
 different moments: a steady 180 px/s bar with a 5-frame hole used to read
@@ -786,11 +811,11 @@ the lighting got brighter or dimmer.
 
 **Engineer.** Per frame:
 
-1. Take the last known position `(cx, cy)`.
-2. For every integer offset `(dx, dy)` with `|dx|, |dy| ≤ search_radius`,
-   extract a `(2·patch_radius+1)²` luma patch centered at
-   `(cx+dx, cy+dy)` (skipping positions where the patch would leave the
-   frame — `extract_patch` returns `None`, never a clamped patch, see §1).
+1. Take the last known and the predicted position, and the rectangle that
+   spans both.
+2. For every pixel in it and up to `search_radius` around it, take the
+   `(2·patch_radius+1)²` luma patch centered there (skipping positions where
+   the patch would leave the frame, never a clamped patch, see §1).
 3. Score each candidate against **both** templates (anchor and adaptive,
    §3) with ZNCC and take the max:
 
@@ -800,15 +825,21 @@ the lighting got brighter or dimmer.
    ```
 
 4. The best-scoring candidate wins if its score ≥ `min_score` (default
-   0.4) → `Found`; the adaptive template is refreshed from the winner only
-   when the score also clears `update_threshold` (default 0.7) — the
-   anti-drift gate of §3.
+   0.4), if the same search, for the winning patch in the last picture,
+   ends where the bar was, and if its place looked different before the bar
+   came → `Found`. After more than 5 misses in a row the last picture is not
+   asked any more: the score has to be ≥ `update_threshold` (default 0.7), and
+   the anchor's own score there ≥ `min_score`.
+5. The winner is pulled to the anchor, and the adaptive template is refreshed
+   from it only when the score also clears `update_threshold` (default 0.7) —
+   the anti-drift gate of §3.
 
 **Complexity.** With search radius `R` and patch radius `r`:
-`(2R+1)²` candidate positions × `(2r+1)²` pixels per ZNCC evaluation × 2
-templates, i.e. `O(R²·r²)` per frame. The app's defaults
+`(2R+1)²` candidate positions × `(2r+1)²` pixels per ZNCC evaluation × 3
+templates (anchor, adaptive, and the winning patch looking back), i.e.
+`O(R²·r²)` per frame, and more the faster the bar moves. The app's defaults
 (`tracker-app`'s `DEFAULT_SEARCH_RADIUS = 30`, `DEFAULT_PATCH_RADIUS = 12`) give
-61² · 25² · 2 ≈ 4.7M multiply-adds per frame — fine at these sizes without
+61² · 25² · 3 ≈ 7M multiply-adds per frame for a bar at rest — fine at these sizes without
 the integral-image tricks of Lewis 1995 (§2 references).
 
 **Robust/fragile.** Exactly invariant to brightness/contrast (positive
@@ -1484,12 +1515,13 @@ The two questions are one operation. We never separately ask "did it move?" and
 
 Per frame (`TemplateTracker::step`, `tracker.rs`, §5.2 / §7.1):
 
-1. **Predict** a center. Not the last position — the [motion](../CONTEXT.md#gap)
+1. **Predict** where the bar should be: the [motion](../CONTEXT.md#gap)
    model's constant-velocity guess `predicted = position + velocity·dt`
    (`motion.rs`, audit F1). If the bar was descending, the guess is already
    lower.
-2. **Search a small window** — every integer offset `(dx, dy)` with
-   `|dx|,|dy| ≤ search_radius` (default 30) around that prediction. That is a
+2. **Search a small window** — every pixel on the way from the last position to
+   that prediction and up to `search_radius` (default 30) around it: the bar may
+   have stopped on the floor instead. For a bar at rest that is a
    `61×61 = 3721`-candidate box, *not* the whole frame.
 3. **Score each candidate** with ZNCC against **both** templates (anchor +
    adaptive, §3) and keep the running best.
@@ -1502,10 +1534,12 @@ Per frame (`TemplateTracker::step`, `tracker.rs`, §5.2 / §7.1):
    pixel; otherwise `Miss`.
 
 So "the new position of the seed" is literally *the pixel offset that maximizes
-ZNCC inside the search window*, subject to two vetoes (score floor + motion
-reachability). The displacement from the previous accepted position feeds
-`Track::observed`, which re-derives velocity — and that velocity is what later
-becomes the [Bar Path](../CONTEXT.md#bar-path) and the VBT numbers (§6).
+ZNCC inside the search window*, subject to vetoes (score floor, motion
+reachability, and [looking back](code-map.md#2-looking-back--was-this-patch-the-bar-in-the-last-picture)),
+and moved by at most a quarter of the patch radius to agree with the anchor. The
+displacement from the previous accepted position feeds `Track::observed`, which
+re-derives velocity — and that velocity is what later becomes the
+[Bar Path](../CONTEXT.md#bar-path) and the VBT numbers (§6).
 
 > **ELI5.** "Did it move?" and "where to?" are the same question. We find the
 > spot that looks most like the sticker; how far that spot is from where the
@@ -1635,8 +1669,9 @@ fields:
   anchor+adaptive dual template** (§3) both exist to solve the identical
   problem: a fixed reference goes stale as the thing you're tracking changes
   appearance. DIC's twist is composition of fields; ours is keeping the
-  original *anchor* alive as a veto so the adaptive copy can't ratchet onto the
-  wrong object (the [audit F3 drift-ratchet](code-map.md#2-anchor-veto--is-it-still-the-original-seed-not-just-last-frame)).
+  original *anchor* alive to correct every match, so the adaptive copy can't
+  ratchet onto the wrong object (the
+  [audit F3 drift-ratchet](code-map.md#2-looking-back--was-this-patch-the-bar-in-the-last-picture)).
 
 ### 10.7 Why we stop where DIC keeps going
 
@@ -1785,9 +1820,10 @@ appearance change the cheap way — with the **adaptive template** (§3):
   the winning patch whenever the score clears `update_threshold` (0.7), so the
   reference keeps up with the plate's slowly-changing look.
 - **Never drifting onto the wrong object** → the **anchor** template (the
-  original seed, never updated) vetoes any candidate it no longer recognizes,
-  so the adaptive copy can't ratchet onto the rack (the
-  [drift-ratchet](code-map.md#2-anchor-veto--is-it-still-the-original-seed-not-just-last-frame)).
+  original seed, never updated) pulls every match back to the spot it knows, and
+  a match that was not at the bar in the last picture, or was at its place before
+  the bar came, is refused, so the adaptive copy can't ratchet onto the rack (the
+  [drift-ratchet](code-map.md#2-looking-back--was-this-patch-the-bar-in-the-last-picture)).
 
 So the division of labour is clean:
 
