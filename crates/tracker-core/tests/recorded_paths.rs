@@ -1,6 +1,7 @@
 //! Bar paths recorded by the tracker on real lifts, as numbers only: thinned
-//! to every second (squats) or fourth frame: (frame, image y in px). The second
-//! squat ends with its set: how the bar goes back to the rack is left out.
+//! to every second (squats) or fourth frame: (frame, image y in px), and for v3
+//! and v4 the image x as well. The second squat ends with its set: how the bar
+//! goes back to the rack is left out.
 
 use tracker_core::{
     classify_lift, lift_from_path, segment_reps, segment_reps_for_lift, velocity_series, LiftType,
@@ -10,6 +11,8 @@ use tracker_core::{
 struct Recording {
     fps: f64,
     plate_px: f64,
+    /// Image x in px at the frames of `thinned`, where it matters.
+    x: &'static str,
     thinned: &'static [(u64, i32)],
 }
 
@@ -18,14 +21,23 @@ impl Recording {
     /// Every frame again, in straight lines between the recorded ones.
     fn points(&self) -> Vec<PathPoint> {
         let mut points = Vec::new();
-        for w in self.thinned.windows(2) {
+        let x: Vec<f64> = self
+            .x
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let x = |i: usize| x.get(i).copied().unwrap_or(0.0);
+        for (i, w) in self.thinned.windows(2).enumerate() {
             let ((a, ya), (b, yb)) = (w[0], w[1]);
             for frame in a..b {
                 let part = (frame - a) as f64 / (b - a) as f64;
                 points.push(PathPoint {
                     frame_index: frame,
                     t_seconds: frame as f64 / self.fps,
-                    position: Point::new(0.0, f64::from(ya) + part * f64::from(yb - ya)),
+                    position: Point::new(
+                        x(i) + part * (x(i + 1) - x(i)),
+                        f64::from(ya) + part * f64::from(yb - ya),
+                    ),
                     source: Source::Tracked,
                     confidence: None,
                 });
@@ -81,6 +93,7 @@ fn deadlift_reps(recording: &Recording) -> Vec<(f64, f64)> {
 const SQUAT_A: Recording = Recording {
     fps: 31.579,
     plate_px: 158.0,
+    x: "",
     thinned: &[
         (0, 318), (2, 331), (4, 337), (6, 349), (8, 359), (10, 369), (12, 377), (14, 384),
         (16, 391), (18, 395), (20, 397), (22, 399), (24, 399), (26, 398), (28, 393), (30, 384),
@@ -117,6 +130,7 @@ const SQUAT_A: Recording = Recording {
 const SQUAT_B: Recording = Recording {
     fps: 35.294,
     plate_px: 236.0,
+    x: "",
     thinned: &[
         (0, 111), (2, 117), (4, 129), (6, 141), (8, 147), (10, 159), (12, 171), (14, 182),
         (16, 187), (18, 198), (20, 209), (22, 216), (24, 224), (26, 234), (28, 239), (30, 248),
@@ -145,6 +159,7 @@ const SQUAT_B: Recording = Recording {
 const DEADLIFT_PHONE_A: Recording = Recording {
     fps: 31.579,
     plate_px: 171.0,
+    x: "",
     thinned: &[
         (0, 736), (4, 736), (8, 736), (12, 736), (16, 736), (20, 736), (24, 736), (28, 736),
         (32, 736), (36, 736), (40, 736), (44, 736), (48, 736), (52, 736), (56, 736), (60, 736),
@@ -164,6 +179,7 @@ const DEADLIFT_PHONE_A: Recording = Recording {
 const DEADLIFT_PHONE_B: Recording = Recording {
     fps: 30.000,
     plate_px: 170.0,
+    x: "",
     thinned: &[
         (0, 703), (4, 703), (8, 703), (12, 703), (16, 703), (20, 703), (24, 703), (28, 703),
         (32, 703), (36, 703), (40, 703), (44, 703), (48, 703), (52, 703), (56, 703), (60, 703),
@@ -188,6 +204,7 @@ const DEADLIFT_PHONE_B: Recording = Recording {
 const V1: Recording = Recording {
     fps: 31.579,
     plate_px: 172.6,
+    x: "",
     thinned: &[
         (1104, 408), (1106, 417), (1108, 422), (1110, 424), (1112, 423), (1114, 423), (1116, 423), (1118, 423),
         (1120, 423), (1122, 423), (1124, 424), (1126, 424), (1128, 424), (1130, 424), (1132, 424), (1134, 424),
@@ -252,6 +269,7 @@ const V1: Recording = Recording {
 const V2: Recording = Recording {
     fps: 30.0,
     plate_px: 173.8,
+    x: "",
     thinned: &[
         (764, 232), (766, 251), (768, 270), (770, 288), (772, 305), (774, 322), (776, 338), (778, 356),
         (780, 378), (782, 479), (790, 552), (792, 566), (794, 540), (796, 471), (798, 475), (800, 477),
@@ -343,6 +361,7 @@ const V2: Recording = Recording {
 const PAUSED_SQUATS: Recording = Recording {
     fps: 30.0,
     plate_px: 173.8,
+    x: "",
     thinned: &[
         (900, 12), (904, 12), (908, 12), (912, 12), (916, 12), (920, 12), (924, 12), (928, 12),
         (932, 42), (936, 100), (940, 158), (944, 208), (948, 253), (952, 298), (956, 339), (960, 376),
@@ -378,6 +397,7 @@ const PAUSED_SQUATS: Recording = Recording {
 const V3: Recording = Recording {
     fps: 60.0,
     plate_px: 134.1,
+    x: include_str!("recorded_paths/v3_x.txt"),
     thinned: &[
         (256, 98), (260, 94), (264, 91), (268, 87), (272, 85), (276, 85), (280, 85), (284, 87),
         (288, 91), (292, 94), (296, 94), (300, 94), (304, 94), (308, 94), (312, 95), (316, 96),
@@ -478,6 +498,7 @@ const V3: Recording = Recording {
 const V4: Recording = Recording {
     fps: 59.94,
     plate_px: 122.2,
+    x: include_str!("recorded_paths/v4_x.txt"),
     thinned: &[
         (192, 162), (196, 162), (200, 162), (204, 161), (208, 158), (212, 156), (216, 152), (220, 148),
         (224, 144), (228, 141), (232, 137), (236, 135), (240, 135), (244, 135), (248, 138), (252, 142),
@@ -643,14 +664,20 @@ fn a_path_on_which_the_bar_was_lost_names_no_wrong_lift() {
     }
 }
 
-/// When the reps before 60 s start. What is counted later is the phone being
-/// picked up, a known limit.
+/// When the reps before 60 s start. Without a lift the phone being picked up is
+/// counted later, a known limit.
 fn rep_starts(recording: &Recording, lift: LiftType) -> Vec<f64> {
-    let velocity = recording.velocity();
+    let mut starts = all_rep_starts(&recording.points(), lift);
+    starts.retain(|&t| t < 60.0);
+    starts
+}
+
+#[cfg(test)]
+fn all_rep_starts(points: &[PathPoint], lift: LiftType) -> Vec<f64> {
+    let velocity = velocity_series(points, 5, None).unwrap();
     segment_reps_for_lift(lift, &velocity, RepSegmentationConfig::default_config())
         .iter()
         .map(|rep| velocity[rep.start_frame_index()].t_seconds)
-        .filter(|&t| t < 60.0)
         .collect()
 }
 
@@ -661,19 +688,84 @@ fn assert_starts(name: &str, counted: &[f64], starts: &[f64]) {
     }
 }
 
+const V3_STARTS: [f64; 8] = [9.5, 12.7, 15.8, 19.4, 22.6, 27.1, 32.0, 37.5];
+const V4_STARTS: [f64; 7] = [9.8, 12.7, 17.0, 20.9, 25.1, 29.2, 33.4];
+
 /// In v4 the tracked point slips for a few frames in the second rep, which
 /// must not lose the rep.
 #[test]
 fn every_rep_of_the_whole_squats_is_counted() {
-    for (name, recording, starts) in [
-        (
-            "v3",
-            V3,
-            &[9.5, 12.7, 15.8, 19.4, 22.6, 27.1, 32.0, 37.5][..],
-        ),
-        ("v4", V4, &[9.8, 12.7, 17.0, 20.9, 25.1, 29.2, 33.4][..]),
-    ] {
+    for (name, recording, starts) in [("v3", V3, &V3_STARTS[..]), ("v4", V4, &V4_STARTS[..])] {
         assert_starts(name, &rep_starts(&recording, LiftType::Squat), starts);
+    }
+}
+
+/// At 61 s of v4 the phone is picked up: down and up by more than a plate, and
+/// as far sideways. Nothing but the sideways movement tells it from a rep.
+#[test]
+fn picking_up_the_phone_is_no_rep() {
+    let mut points = V4.points();
+    assert_starts("v4", &all_rep_starts(&points, LiftType::Squat), &V4_STARTS);
+    for point in &mut points {
+        point.position.x = 0.0;
+    }
+    let with_the_phone = [&V4_STARTS[..], &[60.9]].concat();
+    let counted = all_rep_starts(&points, LiftType::Squat);
+    assert_starts("v4 without x", &counted, &with_the_phone);
+}
+
+/// The sideways range of the recorded squats as a share of their depth, as
+/// docs/theory.md, section 6, gives it. In the fourth rep of v4 the point slips.
+#[test]
+fn recorded_squats_go_up_and_down_and_not_sideways() {
+    for (name, recording, starts, largest) in [
+        ("v3", V3, &V3_STARTS[..], 0.3),
+        ("v4", V4, &V4_STARTS[..], 0.5),
+    ] {
+        let points = recording.points();
+        let velocity = recording.velocity();
+        let config = RepSegmentationConfig::default_config();
+        let reps = segment_reps_for_lift(LiftType::Squat, &velocity, config);
+        let ratios: Vec<f64> = reps
+            .iter()
+            .map(|rep| {
+                let rep = &points[rep.start_frame_index()..=rep.end_index()];
+                let range = |of: fn(&PathPoint) -> f64| {
+                    let (least, most) = rep
+                        .iter()
+                        .map(of)
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), at| {
+                            (least.min(at), most.max(at))
+                        });
+                    most - least
+                };
+                range(|p| p.position.x) / range(|p| p.position.y)
+            })
+            .collect();
+        assert_eq!(ratios.len(), starts.len(), "{name}: {ratios:?}");
+        assert!(ratios.iter().all(|&r| r <= largest), "{name}: {ratios:?}");
+        let over = ratios.iter().filter(|&&r| r > 0.3).count();
+        assert!(over <= 1, "{name}: {ratios:?}");
+    }
+}
+
+/// The margin that docs/theory.md, section 6, gives for a ratio of 0.3.
+#[test]
+fn recorded_squats_count_with_the_phone_turned_by_28_degrees() {
+    for (name, recording, starts) in [("v3", V3, &V3_STARTS[..]), ("v4", V4, &V4_STARTS[..])] {
+        for degrees in [-28.0_f64, 28.0] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let mut points = recording.points();
+            for point in &mut points {
+                let (x, y) = (point.position.x, point.position.y);
+                point.position = Point::new(cos * x - sin * y, sin * x + cos * y);
+            }
+            let counted = all_rep_starts(&points, LiftType::Squat);
+            for start in starts {
+                let found = counted.iter().any(|t| (t - start).abs() < 1.0);
+                assert!(found, "{name}, {degrees}: {start} is not in {counted:?}");
+            }
+        }
     }
 }
 

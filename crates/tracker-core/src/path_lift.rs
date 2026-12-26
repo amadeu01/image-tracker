@@ -83,12 +83,13 @@ fn first_pull_top(track: &[TrackPoint], slack: f64) -> f64 {
 }
 
 /// Median way up of the reps that travel at least `min_travel`, in pixels, as
-/// they are counted if the answer is a squat. The way up is whole even when the
+/// they are counted if the answer is a bench press: it may still be one, and a
+/// squat may move less to the side. The way up is whole even when the
 /// bar is first seen on its way down.
 fn usual_rep_travel(path: &[PathPoint], min_travel: f64) -> Option<f64> {
     let velocity = velocity_series(path, VELOCITY_WINDOW, None).ok()?;
     let reps = segment_reps_for_lift(
-        LiftType::Squat,
+        LiftType::Bench,
         &velocity,
         RepSegmentationConfig::builder()
             .min_displacement(min_travel)
@@ -143,6 +144,20 @@ mod tests {
         let wobbles = [(1.0, 260.0), (0.4, 275.0), (0.4, 260.0)];
         let moves = [&[(0.7, 260.0)], &wobbles.repeat(40)[..], &[(0.7, 200.0)]];
         assert_eq!(answer(&path(200.0, &moves.concat())), None);
+    }
+
+    /// The bar goes 1.2 times as far to the side as down, more than a squat may.
+    #[test]
+    fn a_strongly_curved_press_is_still_one_of_the_two() {
+        let press = [(1.0, 275.0), (1.0, 200.0), (1.0, 200.0)].repeat(3);
+        let mut path = path(200.0, &press);
+        for point in &mut path {
+            point.position.x = 1.2 * (point.position.y - 200.0);
+        }
+        assert_eq!(
+            answer(&path).and_then(|l| l.hint),
+            Some(LiftHint::SquatOrBench)
+        );
     }
 
     fn lift(path: &[PathPoint]) -> Option<LiftType> {
