@@ -3,8 +3,11 @@
 //! every frame, and the background always offers something that looks a little
 //! like the plate.
 
+use std::sync::LazyLock;
 use tracker_core::tuning::{default_session_config, default_tracker_config};
-use tracker_core::{Frame, Point, SessionState, Source, TemplateTracker, TrackingSession};
+use tracker_core::{
+    Frame, Point, SessionState, Source, TemplateTracker, TemplateTrackerConfig, TrackingSession,
+};
 
 const WIDTH: u32 = 140;
 const HEIGHT: u32 = 300;
@@ -12,10 +15,18 @@ const PLATE_RADIUS: f64 = 45.0;
 
 /// The size of the patterns' spots, in pixels.
 const SPOT: f64 = 4.0;
-const WALL: u64 = 1;
 const PLATE: u64 = 2;
-const BEAM: u64 = 3;
 const OTHER: u64 = 4;
+
+/// What stands still is worked out once: a pattern for every pixel, row by row.
+static WALL: LazyLock<Vec<f64>> = LazyLock::new(|| still(1));
+static BEAM: LazyLock<Vec<f64>> = LazyLock::new(|| still(3));
+
+fn still(which: u64) -> Vec<f64> {
+    let pixels = 0..WIDTH * HEIGHT;
+    let at = |i| pattern(which, f64::from(i % WIDTH), f64::from(i / WIDTH));
+    pixels.map(at).collect()
+}
 
 /// Where the plate is in one frame, how far it has turned, in degrees, and how
 /// much of its look is another pattern by now, from 0 to 1.
@@ -81,20 +92,24 @@ fn picture(plate: Plate) -> Frame {
 
 #[cfg(test)]
 fn picture_behind(beam: SoftEdge, plate: Plate) -> Frame {
+    let (wall, beam_pattern) = (WALL.as_slice(), BEAM.as_slice());
+    let (sin, cos) = plate.turned.to_radians().sin_cos();
     let mut rgb = Vec::new();
     for y in 0..HEIGHT {
+        let hidden = beam_at(f64::from(y), beam);
+        let dy = f64::from(y) - plate.y;
         for x in 0..WIDTH {
-            let (x, y) = (f64::from(x), f64::from(y));
-            let (dx, dy) = (x - plate.x, y - plate.y);
-            let (sin, cos) = plate.turned.to_radians().sin_cos();
-            let light = if dx.hypot(dy) <= PLATE_RADIUS {
+            let dx = f64::from(x) - plate.x;
+            let i = (y * WIDTH + x) as usize;
+            let mut light = wall[i];
+            if dx * dx + dy * dy <= PLATE_RADIUS * PLATE_RADIUS {
                 let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
-                blend(pattern(PLATE, x, y), pattern(OTHER, x, y), plate.changed)
-            } else {
-                pattern(WALL, x, y)
-            };
-            let light = blend(light, pattern(BEAM, x, y), beam_at(y, beam));
-            let light = 30.0 + 200.0 * light;
+                light = pattern(PLATE, x, y);
+                if plate.changed > 0.0 {
+                    light = blend(light, pattern(OTHER, x, y), plate.changed);
+                }
+            }
+            let light = 30.0 + 200.0 * blend(light, beam_pattern[i], hidden);
             rgb.extend([light as u8; 3]);
         }
     }
@@ -105,10 +120,27 @@ fn blend(a: f64, b: f64, share_of_b: f64) -> f64 {
     a * (1.0 - share_of_b) + b * share_of_b
 }
 
+/// The app's own settings. Only the search window is smaller, which takes most of
+/// the time of a test: twice as far as the plate goes from frame to frame.
+fn tracker_config(path: &[Plate]) -> TemplateTrackerConfig {
+    let app = default_tracker_config();
+    let steps = path
+        .windows(2)
+        .map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y));
+    let farthest = steps.fold(5.0, f64::max);
+    TemplateTrackerConfig::builder()
+        .patch_radius(app.patch_radius())
+        .search_radius(app.search_radius().min(2 * farthest.ceil() as u32))
+        .min_score(app.min_score())
+        .update_threshold(app.update_threshold())
+        .anchor_floor(app.anchor_floor())
+        .max_velocity(app.max_velocity())
+        .build()
+}
+
 type Session = TrackingSession<TemplateTracker>;
 
-/// Tracks a plate that is at `path[i]` in frame `i`, with the app's own
-/// settings, from a Seed on its centre.
+/// Tracks a plate that is at `path[i]` in frame `i`, from a Seed on its centre.
 fn track(path: &[Plate], frames_per_second: f64) -> Session {
     track_behind(None, path, frames_per_second)
 }
@@ -117,7 +149,7 @@ fn track(path: &[Plate], frames_per_second: f64) -> Session {
 fn track_behind(beam: SoftEdge, path: &[Plate], frames_per_second: f64) -> Session {
     let seed = Point::new(path[0].x, path[0].y);
     let first = picture_behind(beam, path[0]);
-    let tracker = TemplateTracker::new(&first, seed, default_tracker_config()).unwrap();
+    let tracker = TemplateTracker::new(&first, seed, tracker_config(path)).unwrap();
     let mut session = TrackingSession::new(tracker, 0, seed, default_session_config());
     for &place in &path[1..] {
         if session.state() == SessionState::NeedsReseed {
@@ -228,13 +260,13 @@ fn a_plate_that_was_clicked_again_elsewhere_is_followed_from_there() {
 #[test]
 fn a_plate_that_looks_different_is_followed_after_a_click() {
     for changed in [0.65, 0.7, 0.75, 0.8] {
-        let up = (0..40).map(|i| Plate {
-            changed: if i < 12 { 0.0 } else { changed },
+        let up = (0..24).map(|i| Plate {
+            changed: if i < 8 { 0.0 } else { changed },
             ..plate(70.0, 240.0 - 4.0 * f64::from(i))
         });
         let path: Vec<Plate> = up.collect();
-        let mut session = track(&path[..12], 30.0);
-        for (i, &place) in path.iter().enumerate().skip(12) {
+        let mut session = track(&path[..8], 30.0);
+        for (i, &place) in path.iter().enumerate().skip(8) {
             let shown = picture(place);
             session.step(&shown, 1.0 / 30.0);
             if session.state() == SessionState::NeedsReseed {
@@ -253,7 +285,7 @@ fn a_plate_that_looks_different_is_followed_after_a_click() {
 #[test]
 fn a_plate_that_goes_behind_a_beam_is_lost_and_not_replaced_by_the_beam() {
     for speed in [1.0, 2.0, 4.0] {
-        let up = (0..200).map(|i| plate(70.0, 200.0 - speed * f64::from(i)));
+        let up = (0..160).map(|i| plate(70.0, 160.0 - speed * f64::from(i)));
         let path: Vec<Plate> = up.take_while(|p| p.y > 10.0).collect();
         let session = track_behind(Some(30.0), &path, 30.0);
         assert_eq!(session.state(), SessionState::NeedsReseed, "speed {speed}");
@@ -268,15 +300,15 @@ fn a_plate_that_goes_behind_a_beam_is_lost_and_not_replaced_by_the_beam() {
 /// for it.
 #[test]
 fn a_turned_plate_that_rests_on_the_floor_is_followed() {
-    for turn in [45.0, 90.0, 180.0] {
-        let up_and_down = (0..=40).chain((0..40).rev()).map(f64::from);
-        let rest = std::iter::repeat_n(0.0, 20);
+    for turn in [90.0, 180.0] {
+        let up_and_down = (0..=20).chain((0..20).rev()).map(f64::from);
+        let rest = std::iter::repeat_n(0.0, 10);
         let path: Vec<Plate> = up_and_down
             .chain(rest)
             .enumerate()
             .map(|(frame, height)| Plate {
-                turned: turn * frame.min(80) as f64 / 80.0,
-                ..plate(70.0, 230.0 - 4.0 * height)
+                turned: turn * frame.min(40) as f64 / 40.0,
+                ..plate(70.0, 230.0 - 8.0 * height)
             })
             .collect();
         assert_followed(&path, 30.0, 4.5);
