@@ -25,7 +25,7 @@ Track your barbell from a phone video. **image-tracker** takes an ordinary MP4 o
 No special hardware. No subscription. A tripod, your phone, and `ffmpeg`.
 
 <p align="center">
-  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and a card that says 8 reps in 31.0 s" width="880"/></a>
+  <a href="https://amadeu01.github.io/image-tracker/guide.html#results-screen"><img src="site/assets/video/guide-results.jpg" alt="The app after tracking: the bar path over the video, the rep table and a card that says 8 reps in 31.1 s" width="880"/></a>
 </p>
 
 **[Download the latest release](https://github.com/amadeu01/image-tracker/releases/latest)** (macOS on Apple Silicon, Linux x86_64) · **[App manual with videos](https://amadeu01.github.io/image-tracker/guide.html#first-video)** · **[Command line manual](https://amadeu01.github.io/image-tracker/guide.html#cli)** · **[Troubleshooting](https://amadeu01.github.io/image-tracker/guide.html#troubleshooting)**
